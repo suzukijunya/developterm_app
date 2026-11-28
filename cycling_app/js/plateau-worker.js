@@ -2,15 +2,21 @@
 // 重い計算(Draco の展開・座標変換・走る道に重なる建物の除外)を、画面を止めずにここでやる。
 // 入力: { type: "init", route: { xy, lat0, lon0, kx, kz }, clear }  /  { type: "tile", id, buf, key }  /  { type: "load", id, key, kind }
 //   key つきの結果は端末に保存し、次からは load で読むだけにする(下の SHAPE_VER を参照)
+//   { type: "osm", id, part: { pos, idx, bid } }: PLATEAU の無い所の、地図(OSM)の建物(アプリ座標の箱)。写真のない建物と同じ作り方(外壁の模様・細部の部品)で返す
 // 出力: { id, groups: [{ kind: "t"(写真)/"c"(色つき)/"p"(色なし), img(写真の番号), pos, nor, uv, col }], images: [{ bitmap | bytes, mime }], names, n, skipped }
+//   foot: 建物の輪郭(凸包)。画面側で、戸建ての前のブロック塀・門を道の形に合わせて置くのに使う(下の build の foot を参照)
 //   inst: 建物の細部(窓枠・ベランダ・室外機など)の部品の置き方。1つぶん15個の数(下の KIT_* を参照)
 //   壁の写真つきの版(LOD2/3/4)は、写真をそのまま貼る(大きすぎる写真は texMax の幅に縮める)
 
 importScripts("vendor/draco/draco_wasm_wrapper.js");
 
-const dracoP = fetch("vendor/draco/draco_decoder.wasm")
-  .then((r) => r.arrayBuffer())
-  .then((wasmBinary) => new Promise((res) => DracoDecoderModule({ wasmBinary, onModuleLoaded: (m) => res({ m }) })));
+// (地図の建物だけを作るワーカーでは要らないので、初めて使うときに読む)
+let dracoP = null;
+const dracoGet = () =>
+  dracoP ||
+  (dracoP = fetch("vendor/draco/draco_decoder.wasm")
+    .then((r) => r.arrayBuffer())
+    .then((wasmBinary) => new Promise((res) => DracoDecoderModule({ wasmBinary, onModuleLoaded: (m) => res({ m }) }))));
 // ↑ モジュール自体が then を持つので、そのまま返すと Promise が待ち続ける。{ m } に包んだまま使う
 
 let R = null; // 走るルート { xy, lat0, lon0, kx, kz, grid }
@@ -22,7 +28,7 @@ let TERRAIN = false;
 // 2回目からは、ここで保存した形を読むだけにして、展開と組み立てを飛ばす。読み書きはワーカーの中でやる(画面を止めない)。
 // 保存するのは PLATEAU から自前で組み立てた結果だけ。
 // ★ 出力の形式や作り方(建物・道の形に関わる所)を変えたら、SHAPE_VER を上げる。古い版の保存は使われず、消される。
-const SHAPE_VER = 2;
+const SHAPE_VER = 3;
 const SHAPE_MAX = 600 * 1048576; // 上限(約600MB)。超えたら、使っていない古い順に消す
 const Shapes = (() => {
   const PRE = "s" + SHAPE_VER + ":";
@@ -139,6 +145,7 @@ self.onmessage = async (e) => {
       out.saved = true;
       for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer);
       if (out.inst) tr.push(out.inst.buffer);
+      if (out.foot) tr.push(out.foot.buffer);
       for (const im of out.images) tr.push(im.bitmap || im.bytes);
       self.postMessage(out, tr);
     } catch (err) {
@@ -161,6 +168,19 @@ self.onmessage = async (e) => {
     }
     return;
   }
+  if (d.type === "osm") {
+    // 地図の建物: もうアプリ座標(y は本当の高さ)なので、座標の変換はしない。保存もしない(地図のデータから毎回すぐ作れる)
+    try {
+      const out = build([d.part], null, {}, true);
+      const tr = [];
+      for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer);
+      tr.push(out.inst.buffer, out.foot.buffer);
+      self.postMessage({ id: d.id, groups: out.groups, inst: out.inst, foot: out.foot }, tr);
+    } catch (err) {
+      self.postMessage({ id: d.id, error: String((err && err.message) || err) });
+    }
+    return;
+  }
   if (d.type === "tile") {
     try {
       const out = await tile(d.buf);
@@ -168,6 +188,7 @@ self.onmessage = async (e) => {
       let size = 0;
       for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer), (size += g.pos.byteLength + g.nor.byteLength + g.uv.byteLength + g.col.byteLength + g.anc.byteLength);
       if (out.inst) tr.push(out.inst.buffer), (size += out.inst.byteLength);
+      if (out.foot) tr.push(out.foot.buffer), (size += out.foot.byteLength);
       // 保存: 形と、写真のもとの画像(縮める前のバイト列)。配列を画面側へ渡す前に写し取らせる
       const raws = out.raws;
       delete out.raws;
@@ -205,7 +226,7 @@ async function tile(buf) {
   const gj = JSON.parse(td.decode(u8.subarray(glb + 20, glb + 20 + jsonLen)));
   const binStart = glb + 20 + jsonLen + 8;
   const center = (gj.extensions && gj.extensions.CESIUM_RTC && gj.extensions.CESIUM_RTC.center) || ft.RTC_CENTER || [0, 0, 0];
-  const draco = (await dracoP).m;
+  const draco = (await dracoGet()).m;
 
   const parts = [];
   const usedImg = new Set();
@@ -336,8 +357,9 @@ function geodetic(x, y, z) {
   return { lat, lon, h };
 }
 
-function build(parts, center, bt) {
-  const { lat, lon, h: hc } = geodetic(center[0], center[1], center[2]);
+// raw: parts の頂点が、もうアプリの座標(地図の建物)
+function build(parts, center, bt, raw) {
+  const { lat, lon, h: hc } = raw ? { lat: 0, lon: 0, h: 0 } : geodetic(center[0], center[1], center[2]);
   const sl = Math.sin(lat), cl = Math.cos(lat), so = Math.sin(lon), co = Math.cos(lon);
   const N = A / Math.sqrt(1 - E2 * sl * sl), M = (A * (1 - E2)) / Math.pow(1 - E2 * sl * sl, 1.5);
   const D = Math.PI / 180;
@@ -354,6 +376,11 @@ function build(parts, center, bt) {
   let o = 0;
   for (const pt of parts) {
     const q = pt.pos;
+    if (raw) {
+      P.set(q, o * 3);
+      for (let i = 0; i < q.length; i += 3) B[o++] = pt.bid[i / 3] | 0;
+      continue;
+    }
     for (let i = 0; i < q.length; i += 3) {
       // glTF は y が上 → 3D Tiles は z が上: (x, y, z) → (x, -z, y)
       const dx = q[i], dy = -q[i + 2], dz = q[i + 1];
@@ -901,7 +928,19 @@ function build(parts, center, bt) {
   // 地面の高さ合わせ用: 建物の足もと(楕円体高 = hc + minY)と場所を、いくつか返す
   const feet = [];
   for (let b = 0; b < NB && feet.length < 80; b += Math.max(1, Math.floor(NB / 80))) if (pts[b].length && !skip[b]) feet.push([(bx0[b] + bx1[b]) / 2, (bz0[b] + bz1[b]) / 2, hc + minY[b]]);
-  return { groups: out, inst: new Float32Array(INST), names: lm, n: NB - skipped, skipped, hc, feet, terrain: TERRAIN };
+  // 建物の輪郭(凸包): [種類(1=戸建て 0=ほか), 足もとy, 選びの値, 点の数 n, x0, z0, … ] を建物ごとに続ける。
+  // 戸建ての前の塀・門扉は、道の形(画面側にしかない)を見て置くので、ここでは輪郭だけ渡す
+  const FT = [];
+  for (let b = 0; b < NB; b++) {
+    if (skip[b] || !pts[b].length) continue;
+    const h = hull(pts[b]);
+    if (h.length < 3) continue;
+    const w = bx1[b] - bx0[b], d = bz1[b] - bz0[b], hh = maxY[b] - minY[b];
+    const yard = (style[b] === 0 || style[b] === 5) && hh >= 2.6 && hh < 10.5 && w >= 3 && d >= 3 && w < 22 && d < 22 && w * d < 260 ? 1 : 0;
+    FT.push(yard, TERRAIN ? minY[b] : 0, hash(b * 271 + Math.round(bx0[b] * 5)), h.length);
+    for (const q of h) FT.push(q[0], q[1]);
+  }
+  return { groups: out, inst: new Float32Array(INST), foot: new Float32Array(FT), names: lm, n: NB - skipped, skipped, hc, feet, terrain: TERRAIN };
 }
 
 // 細部の部品の番号(city.js の KIT と同じ並び)。1つぶんの書き出し: [部品, x, y, z, 向き, 大きさx, y, z, 色r, g, b, 建物の中心x, 足もとy, 中心z, fl]

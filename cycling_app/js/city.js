@@ -1328,9 +1328,10 @@ const City = (() => {
   }
   // ---------- 建物の細部の部品(窓枠・庇・室外機・手すり・階段など) ----------
   // ワーカー(plateau-worker.js)が書き出した「部品・場所・向き・大きさ・色」から、区画ごと・部品ごとに1つのインスタンス描画にする。
-  // 部品の uv.x は面の種類(-1=色だけ -2=ガラス -3=夜に光る -6=縦格子(すき間を抜く) -7=しまのテント)、uv.y は部品の中の高さ(0〜1)
+  // 部品の uv.x は面の種類(-1=色だけ -2=ガラス -3=夜に光る -6=縦格子(すき間を抜く) -7=しまのテント -8=ブロックの目地 -9=生け垣の葉)、uv.y は部品の中の高さ(0〜1)
   // kofs: 大きさで伸び縮みしない、ずらし(m)。窓の大きさによらず、枠の太さが同じになるように
-  const KIT = { BOX: 0, GBOX: 1, EBOX: 2, BARS: 3, AWN: 4, WIN1: 5, WIN2: 6, WIN3: 7, DOOR: 8, AC: 9, STAIR: 10, BOX6: 11 };
+  // (12, 13 は画面側だけで使う: 戸建ての前のブロック塀・生け垣。下の Yard)
+  const KIT = { BOX: 0, GBOX: 1, EBOX: 2, BARS: 3, AWN: 4, WIN1: 5, WIN2: 6, WIN3: 7, DOOR: 8, AC: 9, STAIR: 10, BOX6: 11, BLOCK: 12, HEDGE: 13 };
   const kitU = { uWin: { value: 0 } };
   let kitGeo = null, kitMatL = null;
   function kitGeos() {
@@ -1437,7 +1438,13 @@ const City = (() => {
       }
       return G;
     };
-    const list = [unit(-1), unit(-2), unit(-3), unit(-6), awn(), win([]), win([0]), win([-1 / 6, 1 / 6]), door(), ac(), stair(), unit(-1, true)];
+    // 塀・生け垣: どこにも付かずに立つので、下の面だけ省く
+    const free = (flag) => {
+      const G = mk();
+      box(G, [[-0.5, 0], [0.5, 0]], [[0, 0], [1, 0]], [0, 1], W1, flag, [5]);
+      return G;
+    };
+    const list = [unit(-1), unit(-2), unit(-3), unit(-6), awn(), win([]), win([0]), win([-1 / 6, 1 / 6]), door(), ac(), stair(), unit(-1, true), free(-8), free(-9)];
     kitGeo = list.map((G) => {
       const g = new THREE.BufferGeometry();
       g.setIndex(G.i);
@@ -1492,7 +1499,19 @@ const City = (() => {
             "#include <color_fragment>",
             `#include <color_fragment>
         float kGlass = 0.0;
-        if (vKf.x < -6.5) {
+        if (vKf.x < -8.5) {
+          // 生け垣: 葉のかたまりの明るさのむら(細かい葉と、大きなふくらみ)
+          // (細かい葉は 6cm ごとのむら、ふくらみはゆるい波。下の方は影で暗く)
+          float h1 = fract(sin(dot(floor(vKw * 16.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          float bl = sin(vKw.x * 4.3 + vKw.z * 3.1 + sin(vKw.y * 5.0)) * sin(vKw.y * 6.1 - vKw.x * 1.7 + vKw.z * 2.3);
+          diffuseColor.rgb *= (0.8 + 0.3 * h1) * (0.86 + 0.18 * bl) * (0.72 + 0.28 * vKf.y);
+        } else if (vKf.x < -7.5) {
+          // ブロック塀: 0.4×0.2m のブロックの目地(段ごとに半分ずらす)。目地が細かすぎる遠くでは消す
+          float r = vKw.y / 0.2, c = dot(vKw.xz, normalize(vKt.xz)) / 0.4 + 0.5 * floor(r);
+          float jr = abs(fract(r + 0.5) - 0.5), jc = abs(fract(c + 0.5) - 0.5), fw = fwidth(r);
+          float j = max(step(jr, 0.06), step(jc, 0.03)) * (1.0 - smoothstep(0.12, 0.4, fw));
+          diffuseColor.rgb *= (1.0 - 0.2 * j) * (0.97 + 0.05 * fract(sin(dot(floor(vec2(r, c)), vec2(12.9898, 78.233))) * 43758.5453));
+        } else if (vKf.x < -6.5) {
           // しまのテント(0.5mごとに白)
           float s = dot(vKw.xz, normalize(vKt.xz)) / 0.5;
           if (fract(s) > 0.5) diffuseColor.rgb = vec3(0.9, 0.89, 0.86);
@@ -1523,10 +1542,11 @@ const City = (() => {
     return (kitMatL = m);
   }
   // ワーカーの書き出し(1つぶん15個の数)から、部品ごとのインスタンス描画を作る
-  const KIT_STRIDE = 15, KIT_SHADOW = [false, false, false, false, true, false, false, false, false, false, true, true]; // 影を落とすのは、大きな物(床・庇・テント・階段・屋上の物)だけ
+  const KIT_STRIDE = 15, KIT_SHADOW = [false, false, false, false, true, false, false, false, false, false, true, true, true, true]; // 影を落とすのは、大きな物(床・庇・テント・階段・屋上の物・塀・生け垣)だけ
   // 数の多い部品は、160m のます目ごとに分けて、画面に入らないます目は描かない(見た目は変わらない)
   const KIT_CELL = 160;
-  function kitMeshes(a) {
+  // now: すぐに出す(立ち上がる動きなし。置き直し・地図の建物)
+  function kitMeshes(a, now) {
     const THREE = T(), K = kitGeos(), n = Math.floor(a.length / KIT_STRIDE), cnt = new Array(K.length).fill(0);
     for (let i = 0; i < n; i++) cnt[a[i * KIT_STRIDE]]++;
     // 組: 部品(+ます目) → その部品の番号の並び
@@ -1539,7 +1559,7 @@ const City = (() => {
       l.list.push(o);
     }
     const out = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
-    const t0 = popU.uPopT.value + 0.05;
+    const t0 = now ? -100 : popU.uPopT.value + 0.05;
     for (const { k, list } of sets.values()) {
       const g = K[k].clone(), N = list.length;
       const anc = new Float32Array(N * 4), kfl = new Float32Array(N);
@@ -1597,6 +1617,64 @@ const City = (() => {
       t0 = performance.now();
     };
   };
+  // 地図の建物を、PLATEAU と同じワーカー(plateau-worker.js の "osm")で仕上げる。ワーカーは地図の建物だけの別のもの(高さは本当の高さのまま)
+  let osmW = null;
+  const osmWait = new Map();
+  function osmBld(part) {
+    if (!osmW) {
+      const me = document.querySelector('script[src*="js/city.js"]');
+      const v = me && me.src.includes("?") ? "?" + me.src.split("?")[1] : "";
+      osmW = new Worker("js/plateau-worker.js" + v);
+      osmW.postMessage({ type: "init", route: { xy: route.xy, lat0: route.lat0, lon0: route.lon0, kx: route.kx, kz: route.kz }, clear: CLEAR, terrain: true });
+      osmW.onmessage = (e) => {
+        const w = osmWait.get(e.data.id);
+        osmWait.delete(e.data.id);
+        if (w) w(e.data);
+      };
+      osmW.onerror = () => {
+        for (const w of osmWait.values()) w({ error: "worker" });
+        osmWait.clear();
+      };
+    }
+    return new Promise((res) => {
+      const id = Math.random();
+      osmWait.set(id, res);
+      osmW.postMessage({ type: "osm", id, part }, [part.pos.buffer, part.idx.buffer, part.bid.buffer]);
+    });
+  }
+  // 地図の建物の塊(rec)を、仕上げた形にする。PLATEAU の実物の建物が来る所(読む区画の中)では、どうせ隠れるので仕上げない
+  // (PLATEAU を切ったときや、区画の外・読めなかった所で見えるようになったら、そのときに仕上げる)
+  function osmDetailMaybe(rec) {
+    if (!rec.raw || rec.busy || rec.dead || !rec.mesh.visible || (plateauOn && Plateau.leafAt(rec.cx, rec.cz))) return;
+    rec.busy = true;
+    const raw = rec.raw;
+    rec.raw = null;
+    osmBld(raw).then((d) => {
+      rec.busy = false;
+      if (rec.dead || !d || d.error || !d.groups) return;
+      const THREE = T(), cg = rec.mesh;
+      // 外壁の種類ごとに1つ(PLATEAU の写真のない建物と同じ材質)。立ち上がる動きは塊ごと(riseIn)なので、anc の時刻は昔にしておく
+      for (const g of d.groups) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(g.pos, 3));
+        geo.setAttribute("normal", new THREE.BufferAttribute(g.nor, 3, true));
+        geo.setAttribute("uv", new THREE.BufferAttribute(g.uv, 2));
+        geo.setAttribute("color", new THREE.BufferAttribute(g.col, 3, true));
+        const n = g.anc.length / 3, a4 = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) (a4[i * 4] = g.anc[i * 3]), (a4[i * 4 + 1] = g.anc[i * 3 + 1]), (a4[i * 4 + 2] = g.anc[i * 3 + 2]), (a4[i * 4 + 3] = -100);
+        geo.setAttribute("anc", new THREE.BufferAttribute(a4, 4));
+        geo.computeBoundingSphere();
+        const m = new THREE.Mesh(geo, mats.fac[g.style] || mats.bld);
+        m.castShadow = m.receiveShadow = true;
+        cg.add(m);
+      }
+      if (d.inst && d.inst.length) for (const km of kitMeshes(d.inst, true)) cg.add(km);
+      cg.remove(rec.simple);
+      rec.simple.geometry.dispose();
+      rec.simple = null;
+      if (d.foot && d.foot.length) Yard.attach(rec.yk, d.foot, cg, true);
+    });
+  }
   async function buildTile(data, ix, iy) {
     const THREE = T();
     const group = new THREE.Group();
@@ -1612,14 +1690,16 @@ const City = (() => {
       console.error(e);
       xp = null;
     }
-    // 建物(250m の塊ごとに別のメッシュにする。実物の建物=PLATEAU が届いた塊は隠す)
+    // 建物(250m の塊ごとに別の組にする。実物の建物=PLATEAU が届いた塊は隠す)
+    // 形(箱)はここで作り、外壁の模様・寄棟の屋根・窓枠などの細部は、PLATEAU の写真のない建物と同じ作り方(ワーカー)で足す。
+    // ワーカーが使えないときだけ、前の簡単な材質(mats.bld)で描く
     {
       const chunks = new Map();
-      let pos, nor, uv, col;
+      let pos, nor, uv, col, wp, wi, wb, nb;
       const chunkOf = (x, z) => {
         const key = Math.floor(x / 250) + ":" + Math.floor(z / 250);
         let ch = chunks.get(key);
-        if (!ch) chunks.set(key, (ch = { key, cx: (Math.floor(x / 250) + 0.5) * 250, cz: (Math.floor(z / 250) + 0.5) * 250, pos: [], nor: [], uv: [], col: [] }));
+        if (!ch) chunks.set(key, (ch = { key, cx: (Math.floor(x / 250) + 0.5) * 250, cz: (Math.floor(z / 250) + 0.5) * 250, pos: [], nor: [], uv: [], col: [], wp: [], wi: [], wb: [], nb: 0 }));
         return ch;
       };
       const push = (x, y, z, nx, ny, nz, u, v, c) => {
@@ -1643,7 +1723,9 @@ const City = (() => {
         }
         if (Math.abs(area) < 8) continue; // とても小さいものは省く
         if (area < 0) pts.reverse();
-        ({ pos, nor, uv, col } = chunkOf(pts[0][0], pts[0][1]));
+        const chq = chunkOf(pts[0][0], pts[0][1]);
+        ({ pos, nor, uv, col, wp, wi, wb } = chq);
+        nb = chq.nb++;
         // 地面の高さ: 輪郭のいちばん低い所に建てて、少し埋める(坂で浮かないように)
         let gb = 1e9;
         for (const q of pts) gb = Math.min(gb, H(q[0], q[1]));
@@ -1667,14 +1749,27 @@ const City = (() => {
           push(a[0], gb, a[1], nx, 0, nz, u0, 0, c);
           push(b[0], gb + h, b[1], nx, 0, nz, u1, v1, c);
           push(a[0], gb + h, a[1], nx, 0, nz, u0, v1, c);
+          // ワーカーへ渡す形: 面の向きは点の順(外向き)で決まる
+          const v = wp.length / 3;
+          wp.push(a[0], gb, a[1], b[0], gb, b[1], b[0], gb + h, b[1], a[0], gb + h, a[1]);
+          wi.push(v, v + 2, v + 1, v, v + 3, v + 2);
+          wb.push(nb, nb, nb, nb);
         }
         const tri = THREE.ShapeUtils.triangulateShape(pts.map((p) => new THREE.Vector2(p[0], p[1])), []);
         for (const t of tri) for (const i of [t[0], t[2], t[1]]) push(pts[i][0], gb + h, pts[i][1], 0, 1, 0, 0.004, 0.004, cr);
+        const v0 = wp.length / 3;
+        for (const q of pts) wp.push(q[0], gb + h, q[1]), wb.push(nb);
+        for (const t of tri) {
+          const A = pts[t[0]], B = pts[t[1]], Cq = pts[t[2]], up = (B[1] - A[1]) * (Cq[0] - A[0]) - (B[0] - A[0]) * (Cq[1] - A[1]) > 0;
+          wi.push(v0 + t[0], up ? v0 + t[1] : v0 + t[2], up ? v0 + t[2] : v0 + t[1]);
+        }
       }
       group.userData.chunks = [];
       for (const ch of chunks.values()) {
         if (!ch.pos.length) continue;
         await rest();
+        // まずは前の簡単な形(すぐ出せる)。PLATEAU の無い所で見えるようになったら、ワーカーで仕上げた形に取りかえる(osmDetail)
+        const cg = new THREE.Group();
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.Float32BufferAttribute(ch.pos, 3));
         geo.setAttribute("normal", new THREE.Float32BufferAttribute(ch.nor, 3));
@@ -1682,9 +1777,12 @@ const City = (() => {
         geo.setAttribute("color", new THREE.Float32BufferAttribute(ch.col, 3));
         const m = new THREE.Mesh(geo, mats.bld);
         m.castShadow = true;
-        m.visible = !G3.on() && !(plateauOn && Plateau.hasAt(ch.cx, ch.cz));
-        group.add(m);
-        group.userData.chunks.push({ cx: ch.cx, cz: ch.cz, mesh: m });
+        cg.add(m);
+        cg.visible = !G3.on() && !(plateauOn && Plateau.hasAt(ch.cx, ch.cz));
+        group.add(cg);
+        const rec = { cx: ch.cx, cz: ch.cz, mesh: cg, simple: m, yk: "o:" + ix + ":" + iy + ":" + ch.key, raw: { pos: new Float32Array(ch.wp), idx: new Uint32Array(ch.wi), bid: new Int32Array(ch.wb) } };
+        group.userData.chunks.push(rec);
+        osmDetailMaybe(rec);
       }
     }
     // 道
@@ -2193,7 +2291,8 @@ const City = (() => {
       if (t.state !== "ok") continue;
       if (tileDist(t.ix, t.iy, p0) > DROP_R) {
         scene.remove(t.group);
-        t.group.traverse((o) => o.geometry && o.geometry.dispose());
+        for (const rec of t.group.userData.chunks || []) (rec.dead = true), Yard.detach(rec.yk);
+        t.group.traverse((o) => (o.isInstancedMesh && o.dispose(), o.geometry && o.geometry.dispose()));
         tiles.delete(key);
         Curb.dropOsm(key);
         Land.touch();
@@ -2421,6 +2520,8 @@ const City = (() => {
           }
           // 建物の細部(窓枠・ベランダ・室外機・看板など)。部品ごとに1つのインスタンス描画
           if (d.inst && d.inst.length) for (const km of kitMeshes(d.inst)) t.mesh.add(km);
+          // 戸建ての前の塀・門(道の形を見て、あとから少しずつ置く)
+          if (d.foot && d.foot.length) Yard.attach((t.yk = "p:" + L.key), d.foot, t.mesh, false);
           // 坂: 建物の足もとの高さを、標高タイルの地面にそろえる(楕円体高とのずれ=ジオイド高 を中央値で出す)
           if (d.terrain && d.feet && d.feet.length) {
             const diffs = d.feet.map(([x, z, he]) => he - Terrain.abs(x, z)).sort((a, b) => a - b);
@@ -2480,8 +2581,10 @@ const City = (() => {
     }
     function drop(t) {
       if (!t.mesh) return;
+      if (t.yk) Yard.detach(t.yk);
       scene.remove(t.mesh);
       t.mesh.traverse((o) => {
+        if (o.isInstancedMesh) o.dispose();
         if (o.geometry) o.geometry.dispose();
         if (o.material && o.material.map && o.material !== mats.bld) o.material.dispose();
       });
@@ -2497,7 +2600,10 @@ const City = (() => {
     }
     return {
       covers,
+      _loaded: () => loaded,
       hasAt,
+      // (x, z) が、実物の建物を読む区画の中か(区画の一覧がまだ無いときは、中とみなす)
+      leafAt: (x, z) => !broken && (!leaves || leaves.some((L) => x >= L.rect[0] && x <= L.rect[2] && z >= L.rect[1] && z <= L.rect[3])),
       setVisible: (v) => {
         for (const [, t] of loaded) if (t.mesh) t.mesh.visible = v;
       },
@@ -5316,6 +5422,7 @@ const City = (() => {
         t.group.visible = visible;
         scene.add(t.group);
         t.state = "ok";
+        Yard.dirty(t.rect); // 塀・門も、この区画の道の形を見て置き直す
         // となりの区画の道ばたの物は、この区画の道の形を知らずに置かれている(区画のふちの交差点・横切る道の上に
         // 立っていることがある)。この区画にかかる所の物を、あとで1区画ずつ置き直す
         for (const [k2, t2] of tl) {
@@ -5380,13 +5487,14 @@ const City = (() => {
     const osm = new Map(); // 地図タイルの区画 → 車の通る道の線のマス目(16m)
     const C = 16;
     function addOsm(key, data) {
-      const g = new Map();
+      const g = new Map(), bb = [1e9, 1e9, -1e9, -1e9];
       for (const e of (data && data.r) || []) {
         const [, kind, ll, tunnel, lv] = e;
         const w = ROAD_W[kind];
         if (tunnel || lv > 0 || kind === "rail" || !w || w <= 3 || kind === "pedestrian" || kind === "track") continue;
         const pts = [];
         for (let i = 0; i < ll.length; i += 2) pts.push(project(ll[i], ll[i + 1]));
+        for (const q of pts) (bb[0] = Math.min(bb[0], q[0])), (bb[1] = Math.min(bb[1], q[1])), (bb[2] = Math.max(bb[2], q[0])), (bb[3] = Math.max(bb[3], q[1]));
         for (let i = 0; i + 1 < pts.length; i++) {
           const a = pts[i], b = pts[i + 1], s = [a[0], a[1], b[0], b[1], w / 2], m = w / 2 + 3;
           for (let x = Math.floor((Math.min(a[0], b[0]) - m) / C); x <= Math.floor((Math.max(a[0], b[0]) + m) / C); x++)
@@ -5399,6 +5507,7 @@ const City = (() => {
         }
       }
       osm.set(key, g);
+      if (bb[0] < bb[2]) Yard.dirty(bb); // 先に置いた塀・門も、この道の線を見て置き直す
     }
     const dropOsm = (key) => osm.delete(key);
     const segD = (x, z, ax, az, bx, bz) => {
@@ -5462,6 +5571,246 @@ const City = (() => {
       return null;
     }
     return { addOsm, dropOsm, onCar, spot, osmCar, routeCar };
+  })();
+  // ---------- 戸建ての前の塀・門・生け垣 ----------
+  // 建物の輪郭(凸包。ワーカーの foot)から、道に向いた辺を探して、その前(敷地のふち)にブロック塀・フェンス・生け垣と、
+  // 門柱(灯りと表札)・門扉を置く。車の出入りする所(駐車場)と門は、すき間をあける。
+  // 道の形は画面側にしかないので、ここで調べる。車道・歩道・走るルートの上(道ばたの物と同じ Curb の判定)と、ほかの建物には置かない。
+  // 道の形が後から届いたら(Yard.dirty)、その辺りを置き直す。作るのは1コマに少しずつ(画面を止めない)
+  const Yard = (() => {
+    const C = 20, grid = new Map(), owners = new Map(), queue = [], gates = [];
+    let job = null;
+    const ck = (x, z) => Math.floor(x / C) + ":" + Math.floor(z / C);
+    // 凸包の中か(r: 外へ r m まで中とみなす)
+    function inHull(h, x, z, r) {
+      const b = h.box;
+      if (x < b[0] - r || x > b[2] + r || z < b[1] - r || z > b[3] + r) return false;
+      const p = h.p;
+      for (let i = 0; i < p.length; i++) {
+        const a = p[i], q = p[(i + 1) % p.length], ex = q[0] - a[0], ez = q[1] - a[1];
+        if (ex * (z - a[1]) - ez * (x - a[0]) < -r * Math.hypot(ex, ez)) return false;
+      }
+      return true;
+    }
+    // ほかの建物(見えている物だけ)にかかるか。self: 調べない建物
+    function blocked(x, z, r, self) {
+      for (const h of grid.get(ck(x, z)) || []) if (h !== self && h.o.parent.visible && inHull(h, x, z, r)) return true;
+      return false;
+    }
+    // 道の上か: 車道(Curb.onCar)・歩道や島(PLATEAU の道の形)・走るルートの車道と歩道のぶん
+    function road(x, z, r) {
+      const k = Roads.kindAt(x, z);
+      return k === 2 || k === 3 || Curb.onCar(x, z, r) || Curb.routeCar(x, z, r + 2.6);
+    }
+    function parse(foot, o) {
+      const list = [];
+      for (let i = 0; i + 4 <= foot.length; ) {
+        const n = foot[i + 3], p = [];
+        let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+        for (let k = 0; k < n; k++) {
+          const x = foot[i + 4 + k * 2], z = foot[i + 5 + k * 2];
+          p.push([x, z]);
+          (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (z0 = Math.min(z0, z)), (z1 = Math.max(z1, z));
+        }
+        list.push({ yard: foot[i], y0: foot[i + 1], seed: foot[i + 2], p, box: [x0, z0, x1, z1], o });
+        i += 4 + n * 2;
+      }
+      return list;
+    }
+    const cells = (h, fn) => {
+      for (let x = Math.floor((h.box[0] - 1) / C); x <= Math.floor((h.box[2] + 1) / C); x++) for (let z = Math.floor((h.box[1] - 1) / C); z <= Math.floor((h.box[3] + 1) / C); z++) fn(x + ":" + z);
+    };
+    // parent: 置く先(見えないときは、その建物は無いものとする)。abs: 高さを地面から取る(地図の建物)
+    function attach(key, foot, parent, abs) {
+      detach(key);
+      const o = { key, parent, abs, group: null };
+      o.list = parse(foot || [], o);
+      if (!o.list.length) return;
+      let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+      for (const h of o.list) {
+        (x0 = Math.min(x0, h.box[0])), (z0 = Math.min(z0, h.box[1])), (x1 = Math.max(x1, h.box[2])), (z1 = Math.max(z1, h.box[3]));
+        cells(h, (k) => {
+          let l = grid.get(k);
+          if (!l) grid.set(k, (l = []));
+          l.push(h);
+        });
+      }
+      o.rect = [x0, z0, x1, z1];
+      owners.set(key, o);
+      queue.push(o);
+    }
+    function clearMesh(o) {
+      if (!o.group) return;
+      o.parent.remove(o.group);
+      o.group.traverse((m) => (m.geometry && m.geometry.dispose(), m.isInstancedMesh && m.dispose()));
+      o.group = null;
+    }
+    function detach(key) {
+      const o = owners.get(key);
+      if (!o) return;
+      owners.delete(key);
+      clearMesh(o);
+      for (const h of o.list)
+        cells(h, (k) => {
+          const l = grid.get(k);
+          if (!l) return;
+          const i = l.indexOf(h);
+          if (i >= 0) l.splice(i, 1);
+          if (!l.length) grid.delete(k);
+        });
+      const qi = queue.indexOf(o);
+      if (qi >= 0) queue.splice(qi, 1);
+      if (job && job.o === o) job = null;
+    }
+    // 道の形が届いた範囲 [x0, z0, x1, z1] の塀を、置き直す
+    function dirty(r) {
+      for (const o of owners.values())
+        if (o.rect[0] < r[2] + 20 && o.rect[2] > r[0] - 20 && o.rect[1] < r[3] + 20 && o.rect[3] > r[1] - 20) {
+          // 作っている途中なら、作り終えてからもう一度
+          if (job && job.o === o) o.redo = true;
+          else if (!queue.includes(o)) (o.again = !!o.group || o.again), queue.push(o);
+        }
+    }
+    const BLK = [[158, 156, 150], [178, 170, 156], [138, 136, 132], [196, 186, 166]], FEN = [[84, 70, 58], [176, 180, 184], [46, 46, 48]], HED = [[50, 82, 40], [62, 94, 46], [44, 72, 38]];
+    // 1軒ぶん。out: 部品の15個の数の並び(ワーカーの inst と同じ)
+    function house(h, out) {
+      const P = h.p, n = P.length, s = h.seed, si = Math.floor(s * 1e6);
+      if (s < 0.12) return; // 塀のない家(前が開いている)
+      let cx = 0, cz = 0;
+      for (const q of P) (cx += q[0]), (cz += q[1]);
+      (cx /= n), (cz /= n);
+      // 道に向いた辺: 外へまっすぐ進んで、ほかの建物に当たらずに道に出る辺のうち、道がいちばん近いもの(2か所から調べる)
+      let best = null;
+      for (let i = 0; i < n; i++) {
+        const a = P[i], b = P[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (L < 3) continue;
+        const ex = (b[0] - a[0]) / L, ez = (b[1] - a[1]) / L, nx = ez, nz = -ex;
+        let D0 = 1e9, D1 = 0;
+        for (const f of [0.25, 0.75]) {
+          const sx = a[0] + ex * L * f, sz = a[1] + ez * L * f;
+          let hit = 1e9;
+          for (let d = 0.5; d < 9.6; d += 1) {
+            const x = sx + nx * d, z = sz + nz * d;
+            if (blocked(x, z, 0, h)) break;
+            if (road(x, z, 0)) {
+              hit = d;
+              for (let e = d - 0.25; e > d - 1 && e > 0; e -= 0.25) if (road(sx + nx * e, sz + nz * e, 0)) hit = e;
+              break;
+            }
+          }
+          (D0 = Math.min(D0, hit)), (D1 = Math.max(D1, hit));
+        }
+        if (D0 < 1.6 || D1 > 9.6) continue;
+        if (!best || D0 < best.D) best = { a, L, ex, ez, nx, nz, D: D0 };
+      }
+      if (!best) return;
+      const { a, L, ex, ez, nx, nz, D } = best, dw = D - 0.4;
+      const put = (kit, t, d, y, sx, sy, sz, c, rx, rz) => {
+        const x = a[0] + ex * t + nx * d, z = a[1] + ez * t + nz * d, yy = h.o.abs ? H(x, z) - 0.08 : h.y0 - 0.06;
+        // 色は見た目の色(sRGB)で書いてあるので、描く色(リニア)に直す
+        out.push(kit, x, yy + y, z, Math.atan2(rx == null ? nx : rx, rz == null ? nz : rz), sx, sy, sz, (c[0] / 255) ** 2.2, (c[1] / 255) ** 2.2, (c[2] / 255) ** 2.2, cx, yy, cz, 0);
+      };
+      const free = (t, d, r) => {
+        const x = a[0] + ex * t + nx * d, z = a[1] + ez * t + nz * d;
+        return !road(x, z, r) && !blocked(x, z, r, null);
+      };
+      // 塀の線(辺から dw 外)の上で、置ける所を 0.4m ごとに調べる。家の角より少し外まで(となりとの境)
+      const ext = 0.4 + hash(si + 3) * 1.4, ST = 0.4, ok = [];
+      for (let t = -ext; t <= L + ext + 1e-6; t += ST) ok.push(free(t, dw, 0.22));
+      // 門と駐車場の場所(すき間)
+      const s2 = hash(si + 7), s3 = hash(si + 11), s4 = hash(si + 13), gaps = [];
+      let td = null;
+      if (L + ext * 2 >= 7.5 && s3 < 0.7) (td = s4 < 0.5 ? 1.5 : L - 1.5), gaps.push([td - 1.4, td + 1.4]);
+      let te = L * (0.3 + 0.4 * s2);
+      if (td != null && Math.abs(te - td) < 2.4) te = td < L / 2 ? Math.min(L - 0.7, td + 2.5) : Math.max(0.7, td - 2.5);
+      const gw = 1.0;
+      gaps.push([te - gw / 2 - 0.25, te + gw / 2 + 0.25]); // 門(門柱のぶんも)
+      const inGap = (t) => gaps.some(([g0, g1]) => t > g0 && t < g1);
+      // 種類: 0=ブロック塀 1=低いブロック+フェンス 2=低いブロック+生け垣 3=高めのブロック塀(色ちがい)
+      const kind = s < 0.55 ? 0 : s < 0.74 ? 1 : s < 0.92 ? 2 : 3;
+      const bc = kind === 3 ? BLK[3] : BLK[Math.floor(s2 * 3)], th = 0.12, hw = kind === 3 ? 1.35 : 0.95 + s3 * 0.25;
+      const fc = FEN[Math.floor(s4 * FEN.length)], gc = HED[Math.floor(s3 * HED.length)];
+      const seg = (t0, t1) => {
+        const len = t1 - t0, tm = (t0 + t1) / 2;
+        if (len < 0.3) return;
+        if (kind === 0 || kind === 3) {
+          put(KIT.BLOCK, tm, dw - th / 2, 0, len, hw, th, bc);
+          put(KIT.BOX6, tm, dw - th / 2 - 0.02, hw, len + 0.02, 0.05, th + 0.04, [190, 188, 182]); // 笠木
+        } else {
+          put(KIT.BLOCK, tm, dw - th / 2, 0, len, 0.45, th, bc);
+          if (kind === 1) {
+            put(KIT.BARS, tm, dw - 0.02, 0.45, len, 0.75, 0.04, fc); // アルミのフェンス
+            put(KIT.BOX6, tm, dw - 0.03, 1.18, len, 0.04, 0.06, fc);
+          } else put(KIT.HEDGE, tm, dw - 0.64, 0.25, len, 0.95 + s4 * 0.45, 0.56, gc); // 生け垣(低いブロックの内側)
+        }
+      };
+      // 区間の端が家の角より外なら、家の方へ曲げる(となりとの境の塀)
+      const ret = (t) => {
+        for (let d = 0.2; d <= dw - 0.1; d += ST) if (!free(t, d, 0.18)) return;
+        if (kind === 2) put(KIT.HEDGE, t - 0.25, (0.2 + dw) / 2, 0, dw - 0.3, 1.1, 0.5, gc, ex, ez);
+        else put(KIT.BLOCK, t - th / 2, (0.2 + dw) / 2, 0, dw - 0.2, kind === 1 ? 0.45 : hw, th, bc, ex, ez);
+      };
+      // 置ける所が続く区間ごとに塀を立てる
+      let r0 = null;
+      const N = ok.length;
+      for (let i = 0; i <= N; i++) {
+        const t = -ext + i * ST, good = i < N && ok[i] && !inGap(t);
+        if (good && r0 == null) r0 = t;
+        if (!good && r0 != null) {
+          const t1 = t - ST;
+          seg(Math.max(-ext, r0 - ST / 2), Math.min(L + ext, t1 + ST / 2));
+          if (r0 <= -ext + 1e-6 && ext > 0.6) ret(-ext + 0.06);
+          if (t1 >= L + ext - ST - 1e-6 && ext > 0.6) ret(L + ext - 0.06);
+          r0 = null;
+        }
+      }
+      // 門: 門柱(両側。片方に灯り・表札・インターホン)と門扉(アルミの格子)。門の所が置けるときだけ
+      if (free(te - gw / 2 - 0.2, dw, 0.25) && free(te + gw / 2 + 0.2, dw, 0.25) && free(te, dw, 0.25)) {
+        const pc = kind === 3 ? BLK[3] : s4 < 0.4 ? [92, 88, 84] : bc, ph = 1.3, sg0 = s2 < 0.5 ? -1 : 1;
+        for (const sg of [-1, 1]) {
+          const tp = te + sg * (gw / 2 + 0.2);
+          put(KIT.BLOCK, tp, dw - 0.2, 0, 0.4, ph, 0.4, pc);
+          put(KIT.BOX6, tp, dw - 0.22, ph, 0.46, 0.06, 0.44, [204, 202, 196]);
+        }
+        const tl = te + sg0 * (gw / 2 + 0.2);
+        put(KIT.EBOX, tl, dw + 0.2, ph - 0.36, 0.16, 0.2, 0.06, [255, 232, 184]); // 門灯
+        put(KIT.BOX, tl, dw + 0.2, ph - 0.72, 0.26, 0.12, 0.02, [222, 214, 196]); // 表札(文字なし)
+        put(KIT.BOX, tl + sg0 * 0.1, dw + 0.2, 0.62, 0.1, 0.15, 0.03, [70, 72, 76]); // インターホン
+        put(KIT.BARS, te, dw - 0.02, 0.06, gw, 1.0, 0.04, fc); // 門扉
+        if (gates.length < 4000) gates.push([a[0] + ex * te + nx * dw, a[1] + ez * te + nz * dw, nx, nz, h.o]); // (調べる用: 門の場所)
+        put(KIT.BOX6, te, dw - 0.03, 1.06, gw, 0.04, 0.06, fc);
+        put(KIT.BOX6, te, dw - 0.03, 0.04, gw, 0.04, 0.06, fc);
+      }
+      // 駐車場: 車止めだけ置く(塀のすき間が車の出入り口とわかるように)
+      if (td != null && free(td, 1.4, 0.3)) for (const o of [-0.7, 0.7]) put(KIT.BOX6, td + o, 1.4, 0, 0.5, 0.1, 0.14, [176, 174, 168]);
+    }
+    // 1コマに ms ミリ秒まで進める
+    function update(ms = 2.5) {
+      const t0 = performance.now();
+      while (performance.now() - t0 < ms) {
+        if (!job) {
+          const o = queue.shift();
+          if (!o) return;
+          job = { o, i: 0, out: [] };
+        }
+        const { o } = job;
+        for (; job.i < o.list.length && performance.now() - t0 < ms; job.i++) if (o.list[job.i].yard) house(o.list[job.i], job.out);
+        if (job.i < o.list.length) return;
+        clearMesh(o);
+        if (job.out.length) {
+          const g = new (T().Group)();
+          g.userData.yard = true;
+          // 建物の形を1コマに少しずつ見せている途中なら、そのあとに見せる(建物より先に塀だけが出ないように)
+          if (!o.again) (g.visible = false), reveal.push(g);
+          for (const km of kitMeshes(new Float32Array(job.out), o.again)) g.add(km);
+          o.group = g;
+          o.parent.add(g);
+        }
+        job = null;
+        if (o.redo) (o.redo = false), (o.again = true), queue.push(o);
+      }
+    }
+    return { attach, detach, dirty, update, left: () => queue.length + (job ? 1 : 0), gates: () => gates.filter((g) => owners.get(g[4].key) === g[4]) };
   })();
   // ルートの帯(走る位置にそって細く)
   function rebuildStrip() {
@@ -9227,7 +9576,11 @@ const City = (() => {
   // 実物の建物が届いた所では、地図の(仮の)建物を隠す
   function syncPlaceholders() {
     const g = typeof G3 !== "undefined" && G3.on();
-    for (const t of tiles.values()) for (const ch of (t.group && t.group.userData.chunks) || []) ch.mesh.visible = !g && !(plateauOn && Plateau.hasAt(ch.cx, ch.cz));
+    for (const t of tiles.values())
+      for (const ch of (t.group && t.group.userData.chunks) || []) {
+        ch.mesh.visible = !g && !(plateauOn && Plateau.hasAt(ch.cx, ch.cz));
+        osmDetailMaybe(ch);
+      }
   }
 
   // ---------- Googleの3D(Photorealistic 3D Tiles: Googleマップの3Dと同じ写真の街) ----------
@@ -14117,6 +14470,7 @@ const City = (() => {
     }
     Perf.lap("カメラ・地面");
     Roads.update(s.along, real);
+    Yard.update();
     Perf.lap("道");
     SV.update(real, p, s);
     // ストリートビューのときは、3Dの街は描かない(下に隠れて見えないので、その分軽くする)
@@ -14536,5 +14890,5 @@ const City = (() => {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ Curb, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
+  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
 })();
