@@ -1086,8 +1086,9 @@ const View3D = (() => {
     // スプロケット(11〜28T): 肉抜き穴つきの歯車を、スペーサーをはさんで重ねる
     const rx = bk.rearAxle.x, ry = bk.rearAxle.y;
     const cogs = [11, 12, 13, 14, 15, 17, 19, 21, 24, 28];
-    const cogRad = (t) => 0.0042 * t + 0.002;
-    const cogZ = (i) => 0.052 - i * 0.0039;
+    // real: 実寸(ピッチ 12.7mm の歯数から外径を出す。28T で約118mm)、10速の間隔 3.95mm
+    const cogRad = m.real ? (t) => 0.0127 / (2 * Math.sin(Math.PI / t)) + 0.0023 : (t) => 0.0042 * t + 0.002;
+    const cogZ = m.real ? (i) => 0.052 - i * 0.00395 : (i) => 0.052 - i * 0.0039;
     cogs.forEach((t, i) => {
       const r = cogRad(t);
       const cog = gear(r, t, 0.0017, m.cogMat || steel, 0.0175, t >= 17 ? { n: t >= 24 ? 8 : 6, r: (r - 0.0275) * 0.36, at: 0.0175 + (r - 0.0215) * 0.5 } : null);
@@ -1096,6 +1097,29 @@ const View3D = (() => {
       gg.add(cog);
     });
     gg.add(cylZ(rx, ry, cogZ(4.5), 0.0172, 0.041, darkAl, 24)); // フリーボディ
+    // 大きい歯車(21〜28T)を支えるスパイダー(5本腕・少し暗い灰色)。いちばん内側の歯車の奥に置く
+    if (m.spiderMat) {
+      const sh = new THREE.Shape();
+      sh.absarc(0, 0, 0.0185, 0, Math.PI * 2, false);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const arm = new THREE.Shape();
+        const c = Math.cos(a), sn = Math.sin(a), w = 0.0055;
+        arm.moveTo(c * 0.016 - sn * w, sn * 0.016 + c * w);
+        arm.lineTo(c * 0.044 - sn * w * 0.8, sn * 0.044 + c * w * 0.8);
+        arm.lineTo(c * 0.044 + sn * w * 0.8, sn * 0.044 - c * w * 0.8);
+        arm.lineTo(c * 0.016 + sn * w, sn * 0.016 - c * w);
+        arm.closePath();
+        const ag = new THREE.ExtrudeGeometry(arm, { depth: 0.0024, bevelEnabled: false });
+        const am = new THREE.Mesh(ag, m.spiderMat);
+        am.position.set(rx, ry, cogZ(cogs.length - 1) - 0.0032);
+        am.userData.spin = true;
+        gg.add(am);
+      }
+      const hub = gear(0.0205, 20, 0.0024, m.spiderMat, 0.0172);
+      hub.position.set(rx, ry, cogZ(cogs.length - 1) - 0.002);
+      gg.add(hub);
+    }
     const lock = gear(0.0165, 12, 0.003, steel, 0.006); // ロックリング
     lock.position.set(rx, ry, cogZ(0) + 0.003);
     gg.add(lock);
@@ -1259,9 +1283,9 @@ const View3D = (() => {
 
     // 材質(同じ物は1つを使い回す)
     const M = {
-      frame: paint(0x060607, { roughness: 0.68, metalness: 0.02, clearcoat: 0.12, clearcoatRoughness: 0.55, envMapIntensity: 0.4 }), // つや消しの黒
+      frame: paint(0x030304, { roughness: 0.82, metalness: 0, clearcoat: 0.05, clearcoatRoughness: 0.75, envMapIntensity: 0.22 }), // つや消しの深い黒(街の光でも灰色に浮かない)
       top: paint(0x2b2d31, { roughness: 0.42, metalness: 0.55, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 0.5 }), // トップチューブ(濃いガンメタ)
-      down: paint(0x0f1012, { roughness: 0.6, metalness: 0.1, clearcoat: 0.15, clearcoatRoughness: 0.5, envMapIntensity: 0.45 }), // ダウンチューブ(灰色がかった黒)
+      down: paint(0x08090a, { roughness: 0.74, metalness: 0.04, clearcoat: 0.08, clearcoatRoughness: 0.65, envMapIntensity: 0.3 }), // ダウンチューブ(ほんの少し灰色がかった黒)
       fork: new THREE.MeshPhysicalMaterial({ map: carbonTex(), color: new THREE.Color().setRGB(1.6, 1.62, 1.68), roughness: 0.4, metalness: 0.1, clearcoat: 0.6, clearcoatRoughness: 0.15, envMapIntensity: 0.5 }), // カーボン調の灰色
       black: mat(0x0c0d0f, { metalness: 0.35, roughness: 0.45, envMapIntensity: 0.5 }), // 黒い小物(ディレイラー・ケージなど)
       gloss: paint(0x0b0c0e, { roughness: 0.25, metalness: 0.2 }), // つやのある黒(ヘッドパーツ・キャップ)
@@ -1269,7 +1293,8 @@ const View3D = (() => {
       steel: mat(0xc4c9d0, { metalness: 0.95, roughness: 0.22 }),
       white: mat(0xe4e6e8, { metalness: 0.55, roughness: 0.3 }), // シートクランプ(白っぽい銀)
       ring: mat(0x17181b, { metalness: 0.6, roughness: 0.34 }), // 黒いチェーンリング
-      cog: mat(0x8f959c, { metalness: 0.9, roughness: 0.32 }), // スプロケット(少しくすんだ銀)
+      cog: mat(0xb4b9bf, { metalness: 0.85, roughness: 0.3 }), // スプロケット(鋼の銀灰色)
+      cogSpider: mat(0x6c7178, { metalness: 0.8, roughness: 0.38 }), // スプロケットのスパイダー(少し暗い灰色)
       chain: mat(0x868c94, { metalness: 0.92, roughness: 0.34 }),
       housing: mat(0x0d0e10, { roughness: 0.5, metalness: 0.1 }), // ワイヤーのアウター
       wire: mat(0xb9bec4, { metalness: 0.95, roughness: 0.3 }), // むき出しのインナー
@@ -1361,32 +1386,35 @@ const View3D = (() => {
     }
     gw.add(bake(qr, M.silver));
 
-    // ===== 駆動系: 銀のアルミクランク(4本腕の X 形)・黒いチェーンリング1枚(フロントシングル)・黒い変速機 =====
+    // ===== 駆動系: 銀のアルミクランク(スクエアテーパー風・5本腕のスパイダー)・黒いチェーンリング1枚・黒い変速機 =====
+    // 歯数は groupset の ringTeeth で変えられる(初期値 42T。130BCD の 52T にも付け替えられる)。外径はピッチ 12.7mm から出す
     const gg = group("groupset");
-    const ringR = 0.0875, ringZ = 0.049; // 42T(ナローワイドの1枚)
-    const ring = gear(ringR, 42, 0.0038, M.ring, 0.066);
+    const ringT = Math.max(38, Math.min(56, Math.round(at("groupset").ringTeeth || 42)));
+    const ringR = 0.0127 / (2 * Math.sin(Math.PI / ringT)) + 0.0025, ringZ = 0.049; // 42T で外径約175mm
+    const ring = gear(ringR, ringT, 0.0038, M.ring, 0.0575);
     ring.position.z = ringZ;
+    ring.userData.crank = true;
     gg.add(ring);
     const spider = new THREE.Group();
     spider.userData.crank = true;
-    const bcd = 0.0415; // 104mm の PCD(ボルトは中心から 52mm)
+    const boltR = 0.065; // 130mm の BCD(ボルトは中心から 65mm)
     const spiderParts = [], bolts = [];
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + Math.PI / 2; // 1本はクランクの腕の向き
       const sh = new THREE.Shape();
-      sh.moveTo(0.014, -0.0125);
-      sh.lineTo(bcd + 0.0105, -0.0075);
-      sh.absarc(bcd + 0.0105, 0, 0.0075, -Math.PI / 2, Math.PI / 2, false);
-      sh.lineTo(0.014, 0.0125);
+      sh.moveTo(0.016, -0.0105);
+      sh.lineTo(boltR, -0.0062);
+      sh.absarc(boltR, 0, 0.0062, -Math.PI / 2, Math.PI / 2, false);
+      sh.lineTo(0.016, 0.0105);
       sh.closePath();
-      const arm = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.005, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 8 }));
+      const arm = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.0045, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 8 }));
       arm.rotation.z = a;
       arm.position.z = ringZ + 0.002;
       spiderParts.push(arm);
-      bolts.push(cylZ(Math.cos(a) * (bcd + 0.0105), Math.sin(a) * (bcd + 0.0105), ringZ + 0.0085, 0.0042, 0.003, null, 12));
+      bolts.push(cylZ(Math.cos(a) * boltR, Math.sin(a) * boltR, ringZ + 0.0085, 0.0042, 0.003, null, 12));
     }
     spiderParts.push(cylZ(0, 0, ringZ + 0.004, 0.024, 0.009, null, 32));
-    spider.add(bake(spiderParts, M.silver), bake(bolts, M.black));
+    spider.add(bake(spiderParts, M.silver), bake(bolts, M.steel));
     gg.add(spider);
     // BB(カップと軸)
     gg.add(bake([cylZ(0, 0, -0.0385, 0.0225, 0.009, null, 32), cylZ(0, 0, 0.0385, 0.0225, 0.009, null, 32)], M.black));
@@ -1412,7 +1440,7 @@ const View3D = (() => {
     crank.add(bake([cylZ(0, 0, 0.0845, 0.0105, 0.003, null, 20), cylZ(0, 0, -0.0825, 0.0105, 0.003, null, 20)], M.black));
     gg.add(crank);
     // スプロケット・リアディレイラー(黒)・チェーン
-    rearDrive(gg, bk, ringR, ringZ, { steel: M.steel, darkAl: M.black, blackM: M.black, chainM: M.chain, cogMat: M.cog });
+    rearDrive(gg, bk, ringR, ringZ, { steel: M.steel, darkAl: M.black, blackM: M.black, chainM: M.chain, cogMat: M.cog, spiderMat: M.cogSpider, real: true });
 
     // ===== ブレーキ: 銀と黒のデュアルピボットのキャリパー(前後) =====
     // c: 台座の中心、axle: 車軸。シューはリムのブレーキ面(車軸から約30cm)に当てる
