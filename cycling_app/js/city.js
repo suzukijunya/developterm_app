@@ -1099,7 +1099,7 @@ const City = (() => {
   const facU = { uZen: { value: null }, uHor: { value: null }, uRefl: { value: 1 } };
   // 写真の街(PV)と共有する値: 使っている写真3枚の、撮った場所と向き(p: 世界の座標)・距離の絵(d)・小さくぼかした写真(s)・重み(k)
   // on>0 のコマだけ、建物の細部を写真に合わせる(写真がしっかり貼れる壁の細部は消し、壁の色を写真の色に寄せる)。on は写真全体の出具合
-  const pvU = { on: { value: 0 }, p: [{ value: null }, { value: null }, { value: null }], d: [{ value: null }, { value: null }, { value: null }], s: [{ value: null }, { value: null }, { value: null }], k: { value: null } };
+  const pvU = { on: { value: 0 }, m: { value: 0.0026 }, p: [{ value: null }, { value: null }, { value: null }], d: [{ value: null }, { value: null }, { value: null }], s: [{ value: null }, { value: null }, { value: null }], k: { value: null } };
   function pvUinit() {
     const THREE = T();
     if (!pvU.k.value) {
@@ -1110,7 +1110,7 @@ const City = (() => {
   // シェーダーで使う、写真の見え方の計算(PV の写真の重ね方と同じ決まり)。頂点シェーダー用
   const PV_GLSL = `
     uniform float uPvOn; uniform vec4 uPp0; uniform vec4 uPp1; uniform vec4 uPp2; uniform samplerCube uPd0; uniform samplerCube uPd1; uniform samplerCube uPd2;
-    uniform sampler2D uPs0; uniform sampler2D uPs1; uniform sampler2D uPs2; uniform vec3 uPk;
+    uniform sampler2D uPs0; uniform sampler2D uPs1; uniform sampler2D uPs2; uniform vec3 uPk; uniform float uPm;
     #if __VERSION__ >= 300
       #define pvCube texture
     #else
@@ -1130,7 +1130,13 @@ const City = (() => {
       float dist = length(v);
       vec3 d = v / dist;
       float gz = -dot(n, d);
-      return pvSeen(c, dm, p, 0.0) * clamp((gz - 0.22) / 0.22, 0.0, 1.0) * clamp((60.0 - dist) / 22.0, 0.0, 1.0) * smoothstep(-0.1, 0.35, dot(normalize(p - cameraPosition), d));
+      vec3 vc = p - cameraPosition;
+      float dc = length(vc);
+      // カメラの近くで写真が引きのばされてぼやける所(写真の1目が画面の高さの約1/330より大きい所)は、写真より部品を見せる。
+      // 写真を重ねる側(PV の材質)と同じ決まり。1目の大きさは、撮った場所・カメラから面を見る角度もふくめた平均
+      float gc = max(abs(dot(n, vc / dc)), 0.08);
+      float scr = uPm * dist / max(dc, 0.3) * sqrt(gc / max(gz, 0.08));
+      return pvSeen(c, dm, p, 0.0) * clamp((gz - 0.22) / 0.22, 0.0, 1.0) * clamp((60.0 - dist) / 22.0, 0.0, 1.0) * smoothstep(-0.1, 0.35, dot(vc / dc, d)) * (1.0 - smoothstep(1.0 / 330.0, 1.0 / 150.0, scr));
     }
     float pvVisAll(vec3 p, vec3 n) {
       float v = 0.0;
@@ -1163,7 +1169,7 @@ const City = (() => {
       return t.a > 0.01 ? vec4(t.rgb / t.a, min(1.0, t.a) * uPvOn) : vec4(0.0);
     }
 `;
-  const pvUniforms = () => ({ uPvOn: pvU.on, uPp0: pvU.p[0], uPp1: pvU.p[1], uPp2: pvU.p[2], uPd0: pvU.d[0], uPd1: pvU.d[1], uPd2: pvU.d[2], uPs0: pvU.s[0], uPs1: pvU.s[1], uPs2: pvU.s[2], uPk: pvU.k });
+  const pvUniforms = () => ({ uPvOn: pvU.on, uPp0: pvU.p[0], uPp1: pvU.p[1], uPp2: pvU.p[2], uPd0: pvU.d[0], uPd1: pvU.d[1], uPd2: pvU.d[2], uPs0: pvU.s[0], uPs1: pvU.s[1], uPs2: pvU.s[2], uPk: pvU.k, uPm: pvU.m });
   // 模様の線(antialias つき)。x の整数の所に、太さ th(0〜0.5)の線。細かすぎて見分けられない所は、平均の濃さにならす
   const LINE_GLSL = `
     float fLine(float x, float th) {
@@ -1331,7 +1337,7 @@ const City = (() => {
   // 部品の uv.x は面の種類(-1=色だけ -2=ガラス -3=夜に光る -6=縦格子(すき間を抜く) -7=しまのテント -8=ブロックの目地 -9=生け垣の葉)、uv.y は部品の中の高さ(0〜1)
   // kofs: 大きさで伸び縮みしない、ずらし(m)。窓の大きさによらず、枠の太さが同じになるように
   // (12, 13 は画面側だけで使う: 戸建ての前のブロック塀・生け垣。下の Yard)
-  const KIT = { BOX: 0, GBOX: 1, EBOX: 2, BARS: 3, AWN: 4, WIN1: 5, WIN2: 6, WIN3: 7, DOOR: 8, AC: 9, STAIR: 10, BOX6: 11, BLOCK: 12, HEDGE: 13 };
+  const KIT = { BOX: 0, GBOX: 1, EBOX: 2, BARS: 3, AWN: 4, WIN1: 5, WIN2: 6, WIN3: 7, DOOR: 8, AC: 9, STAIR: 10, BOX6: 11, BLOCK: 12, HEDGE: 13, CANOPY: 14, BRK: 15, VENT: 16 };
   const kitU = { uWin: { value: 0 } };
   let kitGeo = null, kitMatL = null;
   function kitGeos() {
@@ -1438,13 +1444,56 @@ const City = (() => {
       }
       return G;
     };
+    // 角ごとに、大きさで伸ばす値と、伸ばさないずらし(m)を持つ箱。X/Y/Z = [[v0, ずらし0], [v1, ずらし1]]
+    const box3 = (G, X, Y, Z, col, skip) => {
+      const C = [];
+      for (let k = 0; k < 8; k++) {
+        const ix = k & 1, iy = (k >> 1) & 1, iz = k >> 2;
+        C.push([X[ix][0], Y[iy][0], Z[iz][0], X[ix][1], Y[iy][1], Z[iz][1]]);
+      }
+      hex(G, C, col, -1, skip);
+    };
+    // 庇(ひさし): 厚みのある板(上の面は前へ少し下がって雨を流す)と、前の端の水切り(少したれた細い金物)、
+    // 板の下の見切り(壁ぎわの細い縁)。大きさ x=長さ・y=厚み・z=出
+    const canopy = () => {
+      const G = mk(), C = [];
+      for (let k = 0; k < 8; k++) {
+        const ix = k & 1, iy = (k >> 1) & 1, iz = k >> 2;
+        C.push([ix - 0.5, iy, iz, 0, iy && iz ? -0.025 : 0, 0]);
+      }
+      hex(G, C, W1, -1, [1]);
+      box3(G, [[-0.5, -0.012], [0.5, 0.012]], [[0, -0.045], [1, -0.012]], [[1, -0.012], [1, 0.014]], [0.8, 0.8, 0.82], [1]); // 水切り
+      box3(G, [[-0.5, 0], [0.5, 0]], [[0, -0.03], [0, 0]], [[0, 0], [0, 0.03]], [0.86, 0.86, 0.86], [1, 2, 3, 4]); // 壁ぎわの見切り
+      return G;
+    };
+    // 庇・ベランダを下から支える腕(三角の板)。大きさ x=板の厚み・y=高さ・z=出。壁側が高く、先が細い
+    const brk = () => {
+      const G = mk(), C = [];
+      for (let k = 0; k < 8; k++) {
+        const ix = k & 1, iy = (k >> 1) & 1, iz = k >> 2;
+        C.push([ix - 0.5, iy || iz ? 1 : 0, iz, 0, !iy && iz ? -0.04 : 0, 0]);
+      }
+      hex(G, C, W1, -1, [1, 4]);
+      return G;
+    };
+    // 換気フード(浴室・台所の換気口のかさ): 上が前へ下がった箱と、下の暗い口
+    const vent = () => {
+      const G = mk(), C = [];
+      for (let k = 0; k < 8; k++) {
+        const ix = k & 1, iy = (k >> 1) & 1, iz = k >> 2;
+        C.push([ix - 0.5, iy ? (iz ? 0.6 : 1) : 0.08, iz, 0, 0, 0]);
+      }
+      hex(G, C, W1, -1, [1]);
+      box3(G, [[-0.42, 0], [0.42, 0]], [[0, 0], [0.08, 0]], [[0.1, 0], [0.92, 0]], [0.22, 0.22, 0.23], [1, 4]);
+      return G;
+    };
     // 塀・生け垣: どこにも付かずに立つので、下の面だけ省く
     const free = (flag) => {
       const G = mk();
       box(G, [[-0.5, 0], [0.5, 0]], [[0, 0], [1, 0]], [0, 1], W1, flag, [5]);
       return G;
     };
-    const list = [unit(-1), unit(-2), unit(-3), unit(-6), awn(), win([]), win([0]), win([-1 / 6, 1 / 6]), door(), ac(), stair(), unit(-1, true), free(-8), free(-9)];
+    const list = [unit(-1), unit(-2), unit(-3), unit(-6), awn(), win([]), win([0]), win([-1 / 6, 1 / 6]), door(), ac(), stair(), unit(-1, true), free(-8), free(-9), canopy(), brk(), vent()];
     kitGeo = list.map((G) => {
       const g = new THREE.BufferGeometry();
       g.setIndex(G.i);
@@ -1542,7 +1591,7 @@ const City = (() => {
     return (kitMatL = m);
   }
   // ワーカーの書き出し(1つぶん15個の数)から、部品ごとのインスタンス描画を作る
-  const KIT_STRIDE = 15, KIT_SHADOW = [false, false, false, false, true, false, false, false, false, false, true, true, true, true]; // 影を落とすのは、大きな物(床・庇・テント・階段・屋上の物・塀・生け垣)だけ
+  const KIT_STRIDE = 15, KIT_SHADOW = [false, false, false, false, true, false, false, false, false, false, true, true, true, true, true, false, false]; // 影を落とすのは、大きな物(床・庇・テント・階段・屋上の物・塀・生け垣)だけ
   // 数の多い部品は、160m のます目ごとに分けて、画面に入らないます目は描かない(見た目は変わらない)
   const KIT_CELL = 160;
   // now: すぐに出す(立ち上がる動きなし。置き直し・地図の建物)
@@ -13027,14 +13076,14 @@ const City = (() => {
           t0: U(null), t1: U(null), t2: U(null), d0: U(null), d1: U(null), d2: U(null),
           c0: U(new THREE.Vector4()), c1: U(new THREE.Vector4()), c2: U(new THREE.Vector4()),
           q0: U(new THREE.Vector4()), q1: U(new THREE.Vector4()), q2: U(new THREE.Vector4()),
-          uO: U(new THREE.Vector3()), uEye: U(new THREE.Vector3()), uFade: U(0), uTex: U(256), uShops: popU.uShops,
+          uO: U(new THREE.Vector3()), uEye: U(new THREE.Vector3()), uFade: U(0), uTex: U(256), uScrH: U(720), uShops: popU.uShops,
         },
         vertexShader: VS,
         // その点が、写真を撮った場所から見てどの向きにあるかで、写真のどこを貼るかを決める(北=-z・東=+x)
-        // c: 撮った場所(カメラからの差)と向き。q: x=いまの重み、y=控えとして使える度合い(読み込み・入れかわりで、なめらかに増減)、w=使うか
+        // c: 撮った場所(カメラからの差)と向き。q: x=いまの重み、y=控えとして使える度合い(読み込み・入れかわりで、なめらかに増減)、z=写真の幅(画素)、w=使うか
         fragmentShader: `uniform sampler2D t0; uniform sampler2D t1; uniform sampler2D t2; uniform samplerCube d0; uniform samplerCube d1; uniform samplerCube d2;
           uniform vec4 c0; uniform vec4 c1; uniform vec4 c2; uniform vec4 q0; uniform vec4 q1; uniform vec4 q2;
-          uniform vec3 uEye; uniform float uFade; uniform float uTex;
+          uniform vec3 uEye; uniform float uFade; uniform float uTex; uniform float uScrH;
           varying vec3 vR;
           vec3 nn;
           // 距離の絵の1点: 撮った場所から、この向きでいちばん手前にある面までの距離とくらべる(0〜1でなめらかに)
@@ -13067,6 +13116,25 @@ const City = (() => {
             // 透かしの文字を消した所は透明(a=0)。色は、まわりとまぜて薄まったぶんを戻す
             float vis = smoothstep(0.5, 0.95, tx.a);
             vec3 col = tx.rgb / max(tx.a, 0.02);
+            // 写真の1目が、画面でどれくらいの大きさに引きのばされているか(縦と横の平均。tpp = 画面の1点あたりの写真の目の数)。
+            // カメラのすぐ近くの壁や道は、写真の目が何点にも広がってぼやけ、写っている電線・電柱やその影が太い黒い帯になる。
+            // 目が画面の高さの約1/330より大きく広がる所から写真をうすくし、約1/150で消して、もとの3Dの外壁・部品・道を見せる
+            // (建物の部品の消し方 pvVis も、同じ決まりで計算する)
+            vec2 tsz = vec2(q.z, q.z * 0.5);
+            float tpp = sqrt(max(min(fwidth(ua), fwidth(ub)) * tsz.x * fwidth(uv.y) * tsz.y, 1e-12));
+            float scr = 1.0 / (tpp * uScrH); // 写真の1目の大きさ(画面の高さに対する割合)
+            vis *= 1.0 - smoothstep(1.0 / 330.0, 1.0 / 150.0, scr);
+            // 細くて暗い線(電線・電柱・その影)は、写真の目が数点に広がると太い帯に見える。となりの目(左右・上下に約1.6目)が
+            // 両側とも明るいのに、ここだけ暗い所は、写真を貼らずにもとの絵を見せる(引きのばされている所だけ)
+            float lw = smoothstep(1.2, 2.6, 1.0 / tpp);
+            if (lw > 0.001) {
+              vec2 o = 1.6 / tsz;
+              float l0 = dot(col, vec3(0.3, 0.59, 0.11));
+              float lx = min(dot(texture2D(t, uv + vec2(o.x, 0.0)).rgb, vec3(0.3, 0.59, 0.11)), dot(texture2D(t, uv - vec2(o.x, 0.0)).rgb, vec3(0.3, 0.59, 0.11)));
+              float ly = min(dot(texture2D(t, uv + vec2(0.0, o.y)).rgb, vec3(0.3, 0.59, 0.11)), dot(texture2D(t, uv - vec2(0.0, o.y)).rgb, vec3(0.3, 0.59, 0.11)));
+              float br = max(lx, ly);
+              vis *= 1.0 - lw * smoothstep(0.07, 0.16, br - l0) * smoothstep(0.75, 0.55, l0 / max(br, 0.02));
+            }
             float gz = abs(dot(nn, d));
             vis *= seen(dm, v, dist, d, gz);
             // いま見ている向きと、写真を撮った向きの近さ(cos)。向きが近いほど、形が実物と少しずれていても崩れが目立たない。
@@ -13183,7 +13251,7 @@ const City = (() => {
     }
     // 写真の街として描く。描けたら true(ふつうの描き方は、この中で済ませる)
     // 写真の入れかわりは、すべて時間をかけてなめらかに(ぱっと切りかわると、その瞬間に建物や道の絵が跳んで、ちらついて見える)
-    let fadeAll = 0, eye = null;
+    let fadeAll = 0, eye = null, tmpV2 = null;
     const ss = (a, b, x) => {
       const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
       return t * t * (3 - 2 * t);
@@ -13260,6 +13328,9 @@ const City = (() => {
       // 建物の細部と壁の色を、この写真に合わせる(ふつうに描く前に入れる)。写真の場所は世界の座標のまま
       pvUinit();
       pvU.on.value = Math.min(1, fadeAll);
+      // 建物の部品の消し方(pvVis)用: 写真の1目の角度 ÷ 画面の高さの角度(写真が近くで引きのばされてぼやける所は、部品を残す)
+      const pw = (use[0].tex && use[0].tex.image && use[0].tex.image.width) || 2048;
+      pvU.m.value = (2 * Math.PI) / pw / (2 * Math.tan(((camera.fov || 60) * Math.PI) / 360));
       for (let j = 0; j < 3; j++) {
         const P = use[j];
         pvU.k.value.setComponent(j, P ? Math.min(1, Math.max(P.w, P.lk)) : 0);
@@ -13279,6 +13350,8 @@ const City = (() => {
       u.uEye.value.copy(eye).sub(cp);
       u.uFade.value = Math.min(1, fadeAll);
       u.uTex.value = (use[0] && use[0].res) || RES();
+      // 画面の高さ(点)。写真がどれくらい引きのばされているかを、画面に対する大きさで決める(画面の細かさによらず同じ見え方に)
+      u.uScrH.value = renderer.getDrawingBufferSize(tmpV2 || (tmpV2 = new (T().Vector2)())).y || 720;
       for (let j = 0; j < 3; j++) {
         const P = use[j], q = u["q" + j].value;
         if (!P) {
@@ -13288,7 +13361,7 @@ const City = (() => {
         u["t" + j].value = P.tex;
         u["d" + j].value = P.rt.texture;
         u["c" + j].value.set(P.x - cp.x, P.y - cp.y, P.z - cp.z, P.hd);
-        q.set(P.w, P.lk, 1, 1);
+        q.set(P.w, P.lk, (P.tex.image && P.tex.image.width) || 2048, 1);
       }
       const bg = scene.background, fog = scene.fog;
       scene.background = null;

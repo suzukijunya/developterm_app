@@ -28,7 +28,7 @@ let TERRAIN = false;
 // 2回目からは、ここで保存した形を読むだけにして、展開と組み立てを飛ばす。読み書きはワーカーの中でやる(画面を止めない)。
 // 保存するのは PLATEAU から自前で組み立てた結果だけ。
 // ★ 出力の形式や作り方(建物・道の形に関わる所)を変えたら、SHAPE_VER を上げる。古い版の保存は使われず、消される。
-const SHAPE_VER = 3;
+const SHAPE_VER = 4;
 const SHAPE_MAX = 600 * 1048576; // 上限(約600MB)。超えたら、使っていない古い順に消す
 const Shapes = (() => {
   const PRE = "s" + SHAPE_VER + ":";
@@ -551,6 +551,13 @@ function build(parts, center, bt, raw) {
     const P = (kit, t, d, y, sx, sy, sz, c, fl) => put(kit, mx + ex * t + nx * d, y0 + y, mz + ez * t + nz * d, nx, nz, sx, sy, sz, c, fl);
     const B = (kit, t, len, d0, d1, ya, yb, c, fl) => P(kit, t, d0, ya, len, yb - ya, d1 - d0, c, fl);
     const house = st === 0 || st === 5;
+    // 庇(厚み・水切りつき)と、下で支える腕(長さ len を、およそ step mごとに)。d: 出、ya〜yb: 板の下と上
+    const CAN = (t, len, d, ya, yb, c, step, fl) => {
+      B(KIT_CANOPY, t, len, 0, d, ya, yb, c, fl);
+      if (!step) return;
+      const nb = Math.max(2, Math.round(len / step) + 1), bc = c.map((v) => v * 0.86), bh = Math.min(0.42, 0.18 + d * 0.22);
+      for (let i = 0; i < nb; i++) B(KIT_BRK, t + (-0.5 + 0.1 / len + (i * (1 - 0.2 / len)) / (nb - 1)) * len, 0.05, 0, d * 0.62, ya - bh, ya, bc, fl);
+    };
     const fc = st === 5 ? [34, 34, 36] : st === 1 ? (bk < 0.6 ? [178, 182, 186] : [112, 96, 80]) : st === 4 ? [186, 188, 190] : FRAME[Math.floor(bk * 4)];
     // 上の階の窓: 枠・水切り・中桟。戸建ては、シャッターボックスや戸袋、小さな窓の面格子
     const W = WINS[st];
@@ -571,6 +578,23 @@ function build(parts, center, bt, raw) {
           })
         );
       }
+      // 窓と窓の間の壁: 浴室・トイレ・階段の小さな窓(面格子つき・くもりガラス)か、換気フード。
+      // 横の壁(道に対して斜め・横向きの面)も同じように作り込む(大きな無地の面が残らないように)
+      const gap = { 0: 129, 5: 83, 1: 128, 4: null }[st];
+      if (gap != null) {
+        const gx = (gap / 256) * FW[st], sw = st === 1 ? 0 : 0.46;
+        along(E, FW[st], gx, Math.max(sw, 0.2) / 2 + 0.05, (t, k) =>
+          rows(st, W[0][2], W[0][3], hB, (yb, yt, j) => {
+            const r = hash(b * 53 + k * 7 + j * 13 + ei);
+            if (sw && r < 0.55) {
+              const y1 = yt - 0.05, y0 = Math.max(yb, y1 - 0.72);
+              B(KIT_GBOX, t, sw, 0, 0.012, y0, y1, [196, 206, 212]);
+              P(KIT_WIN1, t, 0, (y0 + y1) / 2, sw, y1 - y0, 1, fc);
+              B(KIT_BARS, t, sw + 0.06, 0.07, 0.1, y0 - 0.03, y1 + 0.03, [206, 206, 202]); // 面格子
+            } else if (r < 0.85) P(KIT_VENT, t, 0, yt - 0.28, 0.2, 0.2, 0.13, [230, 230, 226]); // 換気フード
+          })
+        );
+      }
     }
     // 1階(外壁の1階の絵と同じ並び)
     if (house) {
@@ -579,8 +603,8 @@ function build(parts, center, bt, raw) {
         const x0 = n * 7;
         along(E, 21, x0 + [1.0, 4.6, 2.9][n] + 0.45, 0.7, (t) => {
           P(KIT_DOOR, t, 0, 0, 0.9, 2.1, 1, dc);
-          B(KIT_BOX, t, 1.4, 0, 0.66, 2.24, 2.32, cc); // 玄関の庇
-          B(KIT_EBOX, t + 0.55, 0.12, 0.06, 0.16, 1.72, 1.92, [255, 232, 184]); // 玄関の灯り
+          CAN(t, 1.4, 0.66, 2.22, 2.32, cc, 1.2); // 玄関の庇(腕で支える)
+          B(KIT_EBOX, t + 0.47, 0.12, 0.06, 0.16, 1.72, 1.92, [255, 232, 184]); // 玄関の灯り
         });
         along(E, 21, x0 + [3.4, 1.0, 5.0][n] + 0.8, 0.9, (t) => {
           P(KIT_WIN2, t, 0, 1.55, 1.6, 1.1, 1, fc);
@@ -595,18 +619,54 @@ function build(parts, center, bt, raw) {
           along(E, 21, x0 + 6.6 + 0.12, 0.15, (t) => B(KIT_BOX, t, 0.26, 0, 0.1, 0.5, 1.4, [204, 204, 200])); // メーター
         }
       }
-      // 雨どい(たて): 辺の端に
-      if (hk < 0.55 && hB > 3) {
-        const pc = bk2 < 0.5 ? [226, 226, 222] : [74, 64, 56], tp = L / 2 - 0.22;
-        B(KIT_BOX, tp, 0.08, 0.03, 0.11, 0, hB - 0.22, pc);
-        if (hs) B(KIT_BOX, tp, 0.08, 0.03, 0.56, hB - 0.3, hB - 0.22, pc);
+      // 1階の換気フード・小さな窓(玄関・窓・室外機のすき間に)
+      for (let n = 0; n < 3; n++) {
+        const x0 = n * 7;
+        along(E, 21, x0 + [3.0, 6.3, 2.65][n], 0.15, (t) => P(KIT_VENT, t, 0, 2.38, 0.2, 0.2, 0.13, [230, 230, 226]));
+        if (n !== 1)
+          along(E, 21, x0 + [2.3, 0, 2.0][n], 0.3, (t) => {
+            B(KIT_GBOX, t, 0.42, 0, 0.012, 1.45, 2.05, [196, 206, 212]);
+            P(KIT_WIN1, t, 0, 1.75, 0.42, 0.6, 1, fc);
+            B(KIT_BARS, t, 0.48, 0.07, 0.1, 1.42, 2.08, [206, 206, 202]);
+          });
+      }
+      // 基礎(コンクリートの帯)と土台の水切り、2階の床の高さの帯(胴差しの水切り)。大きな壁を上下に区切る
+      const wc = colors[b] || pal(b);
+      // 1階の絵の玄関と室外機の前はあける(辺の端で部品を置かなかった所も、絵には描いてあるので)
+      const gaps = [];
+      for (let n = 0; n < 3; n++) {
+        along(E, 21, n * 7 + [1.0, 4.6, 2.9][n] + 0.45, -0.5, (t) => gaps.push([t - 0.56, t + 0.56]));
+        along(E, 21, n * 7 + [5.6, 3.0, 0.6][n] + 0.4, -0.5, (t) => gaps.push([t - 0.48, t + 0.48]));
+      }
+      gaps.sort((a, c) => a[0] - c[0]);
+      let s0 = -L / 2 + 0.01;
+      for (const [g0, g1] of [...gaps, [L / 2 - 0.01, L]]) {
+        const s1 = Math.min(L / 2 - 0.01, g0);
+        if (s1 - s0 > 0.1) {
+          B(KIT_BOX, (s0 + s1) / 2, s1 - s0, 0, 0.015, 0, 0.4, [150, 150, 146]);
+          B(KIT_BOX, (s0 + s1) / 2, s1 - s0, 0, 0.035, 0.4, 0.44, [72, 72, 74]);
+        }
+        s0 = Math.max(s0, g1);
+      }
+      if (hB > 4.2) B(KIT_BOX, 0, L - 0.02, 0, 0.04, 2.98, 3.06, bk < 0.5 ? wc.map((v) => v * 0.78) : [214, 212, 206]);
+      // 雨どい(たて): 辺の端に(長い辺は両端)。足もとは地面の排水口へ曲がる
+      if (hB > 3) {
+        const pc = bk2 < 0.5 ? [226, 226, 222] : [74, 64, 56];
+        for (const sg of hk < 0.55 ? [1, -1] : [-1]) {
+          if (sg === -1 && L < 8 && hk < 0.55) continue;
+          const tp = sg * (L / 2 - 0.22);
+          B(KIT_BOX, tp, 0.08, 0.03, 0.11, 0.12, hB - 0.22, pc);
+          B(KIT_BOX, tp, 0.12, 0.03, 0.2, 0, 0.12, pc);
+          for (const y of [1.2, 2.6, 4.0]) if (y < hB - 0.5) B(KIT_BOX, tp, 0.1, 0, 0.12, y, y + 0.04, pc); // 留め金物
+          if (hs) B(KIT_BOX, tp, 0.08, 0.03, 0.56, hB - 0.3, hB - 0.22, pc);
+        }
       }
     } else if (st === 1) {
       for (let n = 0; n < 3; n++) {
         const x0 = n * 7.2;
         if (n === 1)
           along(E, 21.6, x0 + 2.6, 1.75, (t) => {
-            B(KIT_BOX6, t, 3.5, 0, 1.5, 2.72, 2.9, [92, 94, 98]); // 入口の庇
+            CAN(t, 3.5, 1.5, 2.72, 2.9, [92, 94, 98], 0); // 入口の庇
             for (const o of [-0.9, 0.9]) B(KIT_EBOX, t + o, 0.32, 0.6, 0.92, 2.69, 2.72, [255, 236, 204]);
             B(KIT_BOX, t, 0.06, 0, 0.05, 0, 2.4, [58, 61, 64]);
             B(KIT_EBOX, t + 2.0, 1.3, 0, 0.06, 2.08, 2.18, [214, 196, 150]); // 館名板(文字なし)
@@ -625,7 +685,7 @@ function build(parts, center, bt, raw) {
       }
     } else if (st === 3) {
       along(E, 21.6, 7.2 + 3.6, 3.45, (t) => {
-        B(KIT_BOX6, t, 6.8, 0, 3.2, 2.9, 3.18, [52, 54, 58]); // 車寄せの庇
+        CAN(t, 6.8, 3.2, 2.9, 3.18, [52, 54, 58], 0); // 車寄せの庇
         for (const o of [-2.9, 2.9]) B(KIT_BOX, t + o, 0.24, 2.8, 3.04, 0, 2.9, [74, 76, 80]);
         for (const o of [-2.2, 0, 2.2]) B(KIT_EBOX, t + o, 0.6, 1.2, 1.8, 2.86, 2.9, [255, 232, 190]);
         for (const m of [1.8, 3.0, 4.2, 5.4]) B(KIT_BOX, t + m + 0.025 - 3.6, 0.06, 0, 0.07, 0, 2.9, [42, 45, 48]);
@@ -668,7 +728,7 @@ function build(parts, center, bt, raw) {
         const rc = rk === 0 ? (bk2 < 0.5 ? [176, 180, 184] : [96, 86, 76]) : rk === 1 ? [188, 192, 196] : rk === 2 ? [200, 214, 222] : [150, 190, 214];
         for (let f = 1; f * fh < hB - 1.2; f++) {
           const y = f * fh;
-          B(KIT_BOX6, 0, len, 0, 1.15, y - 0.16, y, slab);
+          CAN(0, len, 1.15, y - 0.16, y, slab, 0);
           if (rk === 0) B(KIT_BARS, 0, len, 1.1, 1.14, y, y + 1.0, rc);
           else B(rk === 1 ? KIT_BOX : KIT_GBOX, 0, len, 1.09, 1.14, y + 0.08, y + 1.0, rc);
           B(KIT_BOX, 0, len + 0.02, 1.06, 1.18, y + 1.0, y + 1.07, st === 3 ? [70, 74, 80] : [214, 214, 210]); // 笠木
@@ -679,6 +739,9 @@ function build(parts, center, bt, raw) {
           }
         }
         if (st === 3) along(E, 7.2, 0.11, 0.15, (t) => B(KIT_BOX, t, 0.24, 0, 1.2, 3.2, hB - 0.2, [112, 116, 122])); // 柱(ベランダの仕切り)
+      } else if (!corr && L >= 2.5) {
+        // ベランダの無い面(横の壁・裏): 階ごとの帯(打ち継ぎ・水切り)で区切る
+        for (let f = 1; f * fh < hB - 1.2; f++) B(KIT_BOX, 0, L - 0.04, 0, 0.04, f * fh - 0.08, f * fh + 0.02, st === 3 ? [170, 172, 176] : [204, 202, 196]);
       } else if (corr) {
         const sg = nz * ex - nx * ez > 0 ? 1 : -1, tS = -sg * (L / 2 - 1.6);
         const c0 = sg > 0 ? -L / 2 + 3.2 : -L / 2 + 0.3, c1 = sg > 0 ? L / 2 - 0.3 : L / 2 - 3.2, tc = (c0 + c1) / 2, lc = c1 - c0;
@@ -698,7 +761,7 @@ function build(parts, center, bt, raw) {
       }
     } else if (st === 4) {
       // 商業ビル: 1階の上に庇、壁からつき出たそで看板(夜は光る)
-      if (L >= 4) B(KIT_BOX6, 0, L - 0.4, 0, 0.95, 3.22, 3.4, SIGNC[Math.floor(hk * 7)]);
+      if (L >= 4) CAN(0, L - 0.4, 0.95, 3.22, 3.4, SIGNC[Math.floor(hk * 7)], 2.6);
       if (L >= 5 && hB > 7 && hk < 0.75) {
         const t = (hash(b * 7 + ei) - 0.5) * (L - 2), top = Math.min(hB - 0.5, 4 + hash(b + ei * 3) * 9);
         B(KIT_EBOX, t, 0.22, 0.05, 1.0, 3.9, Math.max(5.6, top), SIGNC[Math.floor(hash(b * 3 + ei * 5) * 7)]);
@@ -708,15 +771,22 @@ function build(parts, center, bt, raw) {
       if (L >= 6 && hB > 9 && hk > 0.4) B(KIT_EBOX, 0, Math.min(L - 1.5, 6), 0, 0.14, 7.3, 8.6, SIGNC[Math.floor(hash(b * 11 + ei) * 7)]);
     } else if (st === 2) {
       // オフィス: 入口の庇(長い辺の一部)
-      if (L >= 10 && hk < 0.5) B(KIT_BOX6, 0, Math.min(8, L * 0.4), 0, 1.6, 3.3, 3.5, [70, 74, 80]);
+      if (L >= 10 && hk < 0.5) CAN(0, Math.min(8, L * 0.4), 1.6, 3.3, 3.5, [70, 74, 80], 0);
     } else if (hB >= 5 && L >= 5 && hk < 0.3) {
       // 戸建て: 2階の小さなベランダ(アルミの手すり か 壁)
       const t = (hash(b * 5 + ei) - 0.5) * (L - 3.6), c = st === 5 ? [58, 60, 64] : [238, 236, 230];
-      B(KIT_BOX6, t, 3.0, 0, 0.95, 2.75, 2.88, c);
+      CAN(t, 3.0, 0.95, 2.75, 2.88, c, 1.4);
+      // ベランダの床の排水(たての細い管)
+      B(KIT_BOX, t + 1.38, 0.06, 0.62, 0.68, 0.1, 2.75, st === 5 ? [50, 50, 52] : [214, 214, 210]);
       if (bk2 < 0.5) {
         B(KIT_BARS, t, 3.0, 0.9, 0.94, 2.88, 3.9, st === 5 ? [40, 40, 42] : [186, 190, 194]);
         B(KIT_BOX, t, 3.04, 0.88, 0.97, 3.9, 3.96, st === 5 ? [40, 40, 42] : [186, 190, 194]);
-      } else B(KIT_BOX, t, 3.0, 0.88, 0.95, 2.88, 3.95, c);
+      } else {
+        // 壁のベランダ: 腰壁と、上の笠木・前の目地
+        B(KIT_BOX, t, 3.0, 0.88, 0.95, 2.88, 3.95, c);
+        B(KIT_BOX, t, 3.04, 0.86, 0.98, 3.95, 4.0, st === 5 ? [40, 40, 42] : [196, 196, 192]);
+        B(KIT_BOX, t, 3.0, 0.95, 0.96, 3.35, 3.37, c.map((v) => v * 0.8));
+      }
     }
     // 屋上のふち(笠木)。平らな屋根の建物だけ
     if (!hs && !slopeB[b] && hB >= 2.6) B(KIT_BOX, 0, L + 0.04, -0.22, 0.03, hB - 0.04, hB + (house ? 0.1 : 0.16), house ? [200, 198, 194] : [188, 188, 184], 1);
@@ -944,7 +1014,7 @@ function build(parts, center, bt, raw) {
 }
 
 // 細部の部品の番号(city.js の KIT と同じ並び)。1つぶんの書き出し: [部品, x, y, z, 向き, 大きさx, y, z, 色r, g, b, 建物の中心x, 足もとy, 中心z, fl]
-const KIT_BOX = 0, KIT_GBOX = 1, KIT_EBOX = 2, KIT_BARS = 3, KIT_AWN = 4, KIT_WIN1 = 5, KIT_WIN2 = 6, KIT_WIN3 = 7, KIT_DOOR = 8, KIT_AC = 9, KIT_STAIR = 10, KIT_BOX6 = 11;
+const KIT_BOX = 0, KIT_GBOX = 1, KIT_EBOX = 2, KIT_BARS = 3, KIT_AWN = 4, KIT_WIN1 = 5, KIT_WIN2 = 6, KIT_WIN3 = 7, KIT_DOOR = 8, KIT_AC = 9, KIT_STAIR = 10, KIT_BOX6 = 11, KIT_CANOPY = 14, KIT_BRK = 15, KIT_VENT = 16;
 // 傾いた屋根の種類(0=瓦 1=スレート 2=金属のたてはぜ)と、建物ごとの色の選び
 const roofKind = (b) => { const h = hash(b * 57 + 3); return h < 0.4 ? 0 : h < 0.8 ? 1 : 2; };
 const bk3 = (b) => hash(b * 613 + 5);
