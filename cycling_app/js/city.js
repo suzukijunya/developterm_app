@@ -14380,7 +14380,7 @@ const City = (() => {
     for (const st of ev.steps) {
       const sd = st.side || ev.side;
       if (st.t === "newfoe") out.push([`新たなライバル ${st.foe.name}(${st.foe.deckName})`, "opp"]);
-      else if (st.t === "summon") out.push([`${who(sd)}: ${st.mon.name} を${st.how === "synchro" ? "シンクロ召喚" : st.how === "ace" ? "エース召喚" : "召喚"} ATK${st.mon.atk}`, sd]);
+      else if (st.t === "summon") out.push([`${who(sd)}: ${st.mon.name} を${st.how === "synchro" ? "シンクロ召喚" : st.how === "ace" ? "エース召喚" : st.how === "legend" ? "伝説召喚" : st.how === "baton" ? "バトン召喚" : "召喚"} ATK${st.mon.atk}`, sd]);
       else if (st.t === "spell") out.push([`${who(sd)}: ${st.card.name} 発動`, sd]);
       else if (st.t === "attack") out.push([`${who(sd)}: ${st.mon.name} の攻撃${st.dmg ? ` −${st.dmg}` : ""}`, sd]);
       else if (st.t === "burn") out.push([`${who(sd === "you" ? "opp" : "you")} に効果ダメージ −${st.dmg}`, sd]);
