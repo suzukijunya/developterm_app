@@ -1594,15 +1594,15 @@ const City = (() => {
   const KIT_STRIDE = 15, KIT_SHADOW = [false, false, false, false, true, false, false, false, false, false, true, true, true, true, true, false, false]; // 影を落とすのは、大きな物(床・庇・テント・階段・屋上の物・塀・生け垣)だけ
   // 数の多い部品は、160m のます目ごとに分けて、画面に入らないます目は描かない(見た目は変わらない)
   const KIT_CELL = 160;
-  // now: すぐに出す(立ち上がる動きなし。置き直し・地図の建物)
-  function kitMeshes(a, now) {
+  // now: すぐに出す(立ち上がる動きなし。置き直し・地図の建物)。cell: ます目の大きさ(地図の建物はタイルが大きいので 500m)
+  function kitMeshes(a, now, cell = KIT_CELL) {
     const THREE = T(), K = kitGeos(), n = Math.floor(a.length / KIT_STRIDE), cnt = new Array(K.length).fill(0);
     for (let i = 0; i < n; i++) cnt[a[i * KIT_STRIDE]]++;
     // 組: 部品(+ます目) → その部品の番号の並び
     const sets = new Map();
     for (let i = 0; i < n; i++) {
       const o = i * KIT_STRIDE, k = a[o];
-      const key = cnt[k] > 1200 ? k + ":" + Math.floor(a[o + 1] / KIT_CELL) + ":" + Math.floor(a[o + 3] / KIT_CELL) : String(k);
+      const key = cnt[k] > 1200 ? k + ":" + Math.floor(a[o + 1] / cell) + ":" + Math.floor(a[o + 3] / cell) : String(k);
       let l = sets.get(key);
       if (!l) sets.set(key, (l = { k, list: [] }));
       l.list.push(o);
@@ -1701,28 +1701,108 @@ const City = (() => {
     osmBld(raw).then((d) => {
       rec.busy = false;
       if (rec.dead || !d || d.error || !d.groups) return;
-      const THREE = T(), cg = rec.mesh;
-      // 外壁の種類ごとに1つ(PLATEAU の写真のない建物と同じ材質)。立ち上がる動きは塊ごと(riseIn)なので、anc の時刻は昔にしておく
+      // 立ち上がる動きは塊ごと(riseIn)なので、anc の時刻は昔にしておく
       for (const g of d.groups) {
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute("position", new THREE.BufferAttribute(g.pos, 3));
-        geo.setAttribute("normal", new THREE.BufferAttribute(g.nor, 3, true));
-        geo.setAttribute("uv", new THREE.BufferAttribute(g.uv, 2));
-        geo.setAttribute("color", new THREE.BufferAttribute(g.col, 3, true));
         const n = g.anc.length / 3, a4 = new Float32Array(n * 4);
         for (let i = 0; i < n; i++) (a4[i * 4] = g.anc[i * 3]), (a4[i * 4 + 1] = g.anc[i * 3 + 1]), (a4[i * 4 + 2] = g.anc[i * 3 + 2]), (a4[i * 4 + 3] = -100);
-        geo.setAttribute("anc", new THREE.BufferAttribute(a4, 4));
-        geo.computeBoundingSphere();
-        const m = new THREE.Mesh(geo, mats.fac[g.style] || mats.bld);
-        m.castShadow = m.receiveShadow = true;
-        cg.add(m);
+        g.anc = a4;
       }
-      if (d.inst && d.inst.length) for (const km of kitMeshes(d.inst, true)) cg.add(km);
+      rec.det = { groups: d.groups, inst: d.inst && d.inst.length ? d.inst : null };
+      // まずはこの塊だけの形で出す(すぐ見える)。あとでタイルの中の塊をまとめて描き直す(osmMerge)
+      osmOwn(rec);
+      const cg = rec.mesh;
       cg.remove(rec.simple);
       rec.simple.geometry.dispose();
       rec.simple = null;
       if (d.foot && d.foot.length) Yard.attach(rec.yk, d.foot, cg, true);
+      osmMergeLater(rec.tg);
     });
+  }
+  // 仕上げた形から描く物を作る。外壁は種類ごと・500m のます目ごとに1つ(PLATEAU の写真のない建物と同じ材質)、
+  // 部品は種類ごとに1つ(数の多い部品は 500m のます目ごと。kitMeshes)。recs: まとめる塊
+  function osmDetMeshes(recs) {
+    const THREE = T(), out = [], fac = new Map(), inst = [];
+    for (const r of recs) {
+      const ck = Math.floor(r.cx / 500) + ":" + Math.floor(r.cz / 500);
+      for (const g of r.det.groups) {
+        const key = g.style + "|" + ck;
+        let l = fac.get(key);
+        if (!l) fac.set(key, (l = []));
+        l.push(g);
+      }
+      if (r.det.inst) inst.push(r.det.inst);
+    }
+    for (const gs of fac.values()) {
+      const cat = (k) => {
+        if (gs.length === 1) return gs[0][k];
+        let n = 0;
+        for (const g of gs) n += g[k].length;
+        const a = new gs[0][k].constructor(n);
+        n = 0;
+        for (const g of gs) a.set(g[k], n), (n += g[k].length);
+        return a;
+      };
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(cat("pos"), 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(cat("nor"), 3, true));
+      geo.setAttribute("uv", new THREE.BufferAttribute(cat("uv"), 2));
+      geo.setAttribute("color", new THREE.BufferAttribute(cat("col"), 3, true));
+      geo.setAttribute("anc", new THREE.BufferAttribute(cat("anc"), 4));
+      geo.computeBoundingSphere();
+      const m = new THREE.Mesh(geo, mats.fac[gs[0].style] || mats.bld);
+      m.castShadow = m.receiveShadow = true;
+      out.push(m);
+    }
+    if (inst.length) {
+      let n = 0;
+      for (const a of inst) n += a.length;
+      const all = new Float32Array(n);
+      n = 0;
+      for (const a of inst) all.set(a, n), (n += a.length);
+      for (const km of kitMeshes(all, true, 500)) out.push(km);
+    }
+    return out;
+  }
+  const dropMeshes = (g) => g.traverse((o) => (o.isInstancedMesh && o.dispose(), o.geometry && o.geometry.dispose()));
+  // 塊だけの形(まとめた形に入っていない間)。塊の組(rec.mesh)の中に置くので、立ち上がる動き・隠すのも塊ごと
+  function osmOwn(rec) {
+    if (rec.own || !rec.det) return;
+    rec.own = new (T().Group)();
+    for (const m of osmDetMeshes([rec])) rec.own.add(m);
+    rec.mesh.add(rec.own);
+  }
+  // タイルの中の仕上がった塊を、まとめて描く(描く回数を減らす。見た目は同じ)。
+  // 見えている・立ち上がり終わった塊だけをまとめ、その塊だけの形は捨てる。見える塊が変わったら、すぐまとめ直す
+  function osmMergeLater(group) {
+    // (塊が続けて仕上がる間は待つ。毎回まとめ直さない)
+    if (!group) return;
+    clearTimeout(group.userData.mTo);
+    group.userData.mTo = setTimeout(() => ((group.userData.mTo = 0), osmMerge(group)), 700);
+  }
+  function osmMerge(group) {
+    const chunks = group.userData.chunks || [];
+    if (chunks.some((r) => r.dead)) return;
+    const rise = new Set(rising.map((r) => r.m));
+    const recs = chunks.filter((r) => r.det && r.mesh.visible && !rise.has(r.mesh) && !r.busy);
+    if (chunks.some((r) => r.det && r.mesh.visible && rise.has(r.mesh))) osmMergeLater(group);
+    const sig = recs.length > 1 ? recs.map((r) => r.yk).join(",") : "";
+    const old = group.userData.merged;
+    if ((old ? old.userData.sig : "") === sig) return;
+    if (old) group.remove(old), dropMeshes(old), (group.userData.merged = null);
+    const inM = new Set(sig ? recs : []);
+    // まとめに入らない塊は、その塊だけの形で(見えている物だけ作る)
+    for (const r of chunks) {
+      if (!r.det) continue;
+      if (inM.has(r)) {
+        if (r.own) r.mesh.remove(r.own), dropMeshes(r.own), (r.own = null);
+      } else if (r.mesh.visible) osmOwn(r);
+    }
+    if (!sig) return;
+    const mg = new (T().Group)();
+    for (const m of osmDetMeshes(recs)) mg.add(m);
+    mg.userData.sig = sig;
+    group.userData.merged = mg;
+    group.add(mg);
   }
   async function buildTile(data, ix, iy) {
     const THREE = T();
@@ -1829,7 +1909,7 @@ const City = (() => {
         cg.add(m);
         cg.visible = !G3.on() && !(plateauOn && Plateau.hasAt(ch.cx, ch.cz));
         group.add(cg);
-        const rec = { cx: ch.cx, cz: ch.cz, mesh: cg, simple: m, yk: "o:" + ix + ":" + iy + ":" + ch.key, raw: { pos: new Float32Array(ch.wp), idx: new Uint32Array(ch.wi), bid: new Int32Array(ch.wb) } };
+        const rec = { tg: group, cx: ch.cx, cz: ch.cz, mesh: cg, simple: m, yk: "o:" + ix + ":" + iy + ":" + ch.key, raw: { pos: new Float32Array(ch.wp), idx: new Uint32Array(ch.wi), bid: new Int32Array(ch.wb) } };
         group.userData.chunks.push(rec);
         osmDetailMaybe(rec);
       }
@@ -9630,6 +9710,8 @@ const City = (() => {
         ch.mesh.visible = !g && !(plateauOn && Plateau.hasAt(ch.cx, ch.cz));
         osmDetailMaybe(ch);
       }
+    // まとめた形(地図の建物の細部)も、見える塊に合わせてすぐ作り直す
+    for (const t of tiles.values()) if (t.group && t.group.userData.chunks) osmMerge(t.group);
   }
 
   // ---------- Googleの3D(Photorealistic 3D Tiles: Googleマップの3Dと同じ写真の街) ----------

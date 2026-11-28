@@ -438,6 +438,86 @@ function build(parts, center, bt, raw) {
     else if (/住宅/.test(us)) style[b] = h >= 45 ? 3 : h >= 12 ? 1 : house;
     else style[b] = h >= 45 ? 3 : h >= 22 ? (hk < 0.5 ? 2 : 4) : h >= 11 ? (hk < 0.75 ? 1 : 4) : house;
   }
+  // 地図の建物(raw: 平らな箱をのばした形)だけ: ほかの建物の中にすっぽり隠れる物は作らない(見た目は変わらない)
+  // ・となりの建物の中に入る建物(建物の輪郭と、その中の「部分」が重なって二重にある所など)
+  // ・くっついて建つ建物の境の壁と、そこに付く部品(hidBox)
+  // PLATEAU の建物は屋根の形があって「箱の高さ=壁の高さ」とは限らないので、調べない
+  let hidPt = null;
+  if (raw) {
+    // 足もとの辺(下の2点が地面にある壁の三角形)= 建物の輪郭
+    const EDG = Array.from({ length: NB }, () => []);
+    let b0 = 0;
+    for (const pt of parts) {
+      const ix = pt.idx;
+      for (let t = 0; t < ix.length; t += 3) {
+        const b = B[b0 + ix[t]], lo = [];
+        for (let j = 0; j < 3; j++) if (P[(b0 + ix[t + j]) * 3 + 1] < minY[b] + 0.05) lo.push(b0 + ix[t + j]);
+        if (lo.length === 2) EDG[b].push(P[lo[0] * 3], P[lo[0] * 3 + 2], P[lo[1] * 3], P[lo[1] * 3 + 2]);
+      }
+      b0 += pt.pos.length / 3;
+    }
+    const CELL = 20, grid = new Map(), ck = (x, z) => Math.floor(x / CELL) * 100003 + Math.floor(z / CELL);
+    for (let b = 0; b < NB; b++) {
+      if (skip[b] || EDG[b].length < 12) continue;
+      for (let i = Math.floor(bx0[b] / CELL); i <= Math.floor(bx1[b] / CELL); i++)
+        for (let j = Math.floor(bz0[b] / CELL); j <= Math.floor(bz1[b] / CELL); j++) {
+          const k = i * 100003 + j;
+          let l = grid.get(k);
+          if (!l) grid.set(k, (l = []));
+          l.push(b);
+        }
+    }
+    // 点が建物 a の輪郭の中か(横に線を引いて、輪郭を何回またぐか)
+    const inside = (a, x, z) => {
+      if (x <= bx0[a] || x >= bx1[a] || z <= bz0[a] || z >= bz1[a]) return false;
+      const e = EDG[a];
+      let c = false;
+      for (let i = 0; i < e.length; i += 4) if (e[i + 1] > z !== e[i + 3] > z && x < e[i] + ((z - e[i + 1]) * (e[i + 2] - e[i])) / (e[i + 3] - e[i + 1])) c = !c;
+      return c;
+    };
+    // 点 (x, z) が、どれかの建物(not 以外。高さ y0〜y1 をすっかり覆う)の中にあるか
+    hidPt = (x, z, y0, y1, not) => {
+      for (const a of grid.get(ck(x, z)) || []) if (a !== not && !skip[a] && minY[a] <= y0 + 0.01 && maxY[a] >= y1 - 0.01 && inside(a, x, z)) return true;
+      return false;
+    };
+    // q = [x, z, ...] の点が全部、同じ1つの建物(not 以外。高さ y0〜y1 をすっかり覆う)の中にあるか
+    const inOne = (q, y0, y1, not) => {
+      let c = (grid.get(ck(q[0], q[1])) || []).filter((a) => a !== not && !skip[a] && minY[a] <= y0 + 0.01 && maxY[a] >= y1 - 0.01 && inside(a, q[0], q[1]));
+      for (let i = 2; i < q.length && c.length; i += 2) c = c.filter((a) => inside(a, q[i], q[i + 1]));
+      return c.length > 0;
+    };
+    // ほかの建物にすっぽり入る建物は建てない(同じ形が2つあるときは、片方だけ残す)。
+    // 寄棟の屋根をのせるかもしれない小さな家は、屋根(軒の出 0.5m・高さ 2.6m まで)も入るときだけ
+    for (let b = 0; b < NB; b++) {
+      if (skip[b] || EDG[b].length < 12) continue;
+      const h = maxY[b] - minY[b], st = style[b];
+      const hs = (st === 0 || st === 5) && h >= 2.6 && h <= 10.5 && bx1[b] - bx0[b] <= 24 && bz1[b] - bz0[b] <= 24;
+      const grow = hs ? 0.6 : -0.05, cx = (bx0[b] + bx1[b]) / 2, cz = (bz0[b] + bz1[b]) / 2, e = EDG[b], q = [];
+      for (let i = 0; i < e.length; i += 2) {
+        const dx = e[i] - cx, dz = e[i + 1] - cz, d = Math.hypot(dx, dz) || 1;
+        q.push(e[i] + (dx / d) * grow, e[i + 1] + (dz / d) * grow);
+      }
+      // 同じ形の家が2つ重なるとき(どちらにも同じ屋根がのる)は、片方だけ
+      const same = (a) => a !== b && !skip[a] && (style[a] === 0 || style[a] === 5) && Math.abs(bx0[a] - bx0[b]) + Math.abs(bx1[a] - bx1[b]) + Math.abs(bz0[a] - bz0[b]) + Math.abs(bz1[a] - bz1[b]) < 0.05 && Math.abs(minY[a] - minY[b]) + Math.abs(maxY[a] - maxY[b]) < 0.05 && EDG[a].length === EDG[b].length;
+      if ((hs && (grid.get(ck(cx, cz)) || []).some(same)) || inOne(q, minY[b], maxY[b] + (hs ? 2.7 : 0), b)) (skip[b] = 1), skipped++;
+    }
+  }
+  // 部品(put の場所・向き・大きさ)が、建物の中にすっぽり隠れるか(となりどうしの建物にまたがってもよい)。
+  // 部品の形(画面側の KIT_*: 横 ±0.5・高さ -0.5〜1・奥行き 0〜1。階段は横 ±1.5・高さ 4・奥行き 1.1)の広がりを、15cm 大きめに見て、横は 1m・奥行きは 0.25m ごとの点を調べる(建物のすき間に出ている物は残す)。
+  // 前の点から調べる(ふつうの壁の部品は、最初の点ですぐに「見える」とわかる)
+  const hidBox = (kit, x, y, z, nx, nz, sx, sy, sz) => {
+    const st = kit === KIT_STAIR, M = 0.15;
+    const X1 = (st ? 1.5 : 0.5) * sx + M, Y0 = y + (st ? -0.2 : -0.5) * sy - M, Y1 = y + (st ? 4 : 1) * sy + M, Z0 = -M, Z1 = (st ? 1.1 : 1) * sz + M;
+    const na = Math.ceil((2 * X1) / 1), nd = Math.ceil((Z1 - Z0) / 0.25);
+    for (let j = nd; j >= 0; j--) {
+      const d = Z0 + ((Z1 - Z0) * j) / nd;
+      for (let i = 0; i <= na; i++) {
+        const a = -X1 + (2 * X1 * i) / na;
+        if (!hidPt(x + nz * a + nx * d, z - nx * a + nz * d, Y0, Y1, -1)) return false;
+      }
+    }
+    return true;
+  };
   const PG = [];
   for (const pt of parts)
     if (pt.img != null) pt.g = G("t" + pt.img, "t", pt.img, pt.idx.length);
@@ -512,7 +592,7 @@ function build(parts, center, bt, raw) {
   const roofDone = new Uint8Array(NB);
   let exA = [0, 0, 0];
   // 置く: 部品・場所(x, y, z。y は本当の高さ)・外向き(nx, nz)・大きさ・色(0〜255)・fl(1=写真の街でも消さない)
-  const put = (kit, x, y, z, nx, nz, sx, sy, sz, c, fl = 0) => INST.push(kit, x, y, z, Math.atan2(nx, nz), sx, sy, sz, c[0] / 255, c[1] / 255, c[2] / 255, exA[0], exA[1], exA[2], fl);
+  const put = (kit, x, y, z, nx, nz, sx, sy, sz, c, fl = 0) => (hidPt && hidBox(kit, x, y, z, nx, nz, sx, sy, sz)) || INST.push(kit, x, y, z, Math.atan2(nx, nz), sx, sy, sz, c[0] / 255, c[1] / 255, c[2] / 255, exA[0], exA[1], exA[2], fl);
   // 絵の模様(1枚の幅 W m)の中の横の位置 off(m)が、この辺のどこ(辺の中心からの距離 t)に来るか。辺の中に収まるものを全部
   const along = (E, W, off, half, fn) => {
     const sm = -E.mx * E.nz + E.mz * E.nx, sg = -E.ex * E.nz + E.ez * E.nx, hl = E.L / 2 - half - 0.1;
@@ -861,7 +941,28 @@ function build(parts, center, bt, raw) {
       const rc = roof && g.kind === "p" ? (ny < 0.97 ? ROOF[Math.floor(hash(b * 31 + 7) * ROOF.length)] : [150, 150, 146]) : null;
       const vi = [ix[t], ix[t + 1], ix[t + 2]];
       const V = [ax, ay, az, bx, by, bz, qx, qy, qz];
-      for (let j = 0; j < 3; j++) {
+      // 地図の建物の壁で、となりの建物の中に入ってしまう所(くっついて建つ家の境の壁)は描かない。部品(extras)は下で1つずつ調べる
+      let inW = false;
+      if (hidPt && !roof && g.kind === "p") {
+        // 縦の三角形の、いちばん離れた2点(壁の両はし)を、少し内へ・少し外へずらして調べる
+        let i0 = 0, i1 = 1, dm = -1;
+        for (const [p0, p1] of [[0, 1], [0, 2], [1, 2]]) {
+          const d = Math.hypot(V[p1 * 3] - V[p0 * 3], V[p1 * 3 + 2] - V[p0 * 3 + 2]);
+          if (d > dm) (dm = d), (i0 = p0), (i1 = p1);
+        }
+        if (dm > 0.2) {
+          // 壁の外 5cm の点を、はしから 5cm 内側まで 1m ごとに
+          const hl = Math.hypot(nx, nz) || 1, ox = (nx / hl) * 0.05, oz = (nz / hl) * 0.05;
+          const ex = (V[i1 * 3] - V[i0 * 3]) / dm, ez = (V[i1 * 3 + 2] - V[i0 * 3 + 2]) / dm;
+          const y0 = Math.min(ay, by, qy) + minY[b], y1 = Math.max(ay, by, qy) + minY[b], n = Math.ceil(dm);
+          inW = true;
+          for (let k = 0; k <= n && inW; k++) {
+            const u = 0.05 + ((dm - 0.1) * k) / n;
+            inW = hidPt(V[i0 * 3] + ex * u + ox, V[i0 * 3 + 2] + ez * u + oz, y0, y1, b);
+          }
+        }
+      }
+      if (!inW) for (let j = 0; j < 3; j++) {
         const X = V[j * 3], Y = V[j * 3 + 1], Z = V[j * 3 + 2];
         pos[w * 3] = X;
         pos[w * 3 + 1] = Y + (TERRAIN ? minY[b] : 0); // 坂のあるとき: 建物の足もとの本当の高さのまま
