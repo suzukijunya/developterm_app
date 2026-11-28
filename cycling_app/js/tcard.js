@@ -15,6 +15,7 @@ const TCard = (() => {
     if (c.kind === "spell") return "spell";
     if (c.kind === "trap") return "trap";
     if (c.kind === "attack") return "spell";
+    if (c.legend || c.kind === "legend") return "legend";
     if (c.ace) return "ace";
     if (c.synchro || c.kind === "synchro") return "synchro";
     if (side === "opp") return "opp";
@@ -47,8 +48,9 @@ const TCard = (() => {
     const ex = extra(c);
     const mon = k !== "spell" && k !== "trap";
     const attr = c.attr || (k === "spell" ? "魔" : k === "trap" ? "罠" : (ex && ex.attr) || (side === "opp" ? "闇" : "風"));
-    const type = c.type || (k === "spell" ? (c.fx === "destiny" ? "運命のカード" : `スピード・スペル${c.cost ? "/SPC" + c.cost : ""}`) : k === "trap" ? "罠カード" : (ex && ex.type) || (c.tuner ? "チューナー" : c.synchro ? "シンクロ" : "モンスター"));
-    const text = (ex && ex.text) || c.text || "";
+    const type = c.type || (k === "spell" ? (c.fx === "destiny" ? "運命のカード" : `スピード・スペル${c.cost ? "/SPC" + c.cost : ""}`) : k === "trap" ? "罠カード" : (ex && ex.type) || (c.tuner ? "チューナー" : c.synchro ? "シンクロ" : c.legend ? "レジェンド" : "モンスター"));
+    // 伝説は召喚条件もカードに書く(MonsterArt に書いてなければ、バトルのカードの cond と text をつなぐ)
+    const text = (ex && ex.text) || (c.cond ? `【召喚条件】${c.cond}。${c.text || ""}` : c.text || "");
     const hasArt = mon && typeof MonsterArt !== "undefined" && MonsterArt.src(c, side);
     const art = o.art || (hasArt ? MonsterArt.icon(c, side) : `<span class="tc-crest">${c.icon || "❔"}</span>`);
     const cd = codes(c.name);

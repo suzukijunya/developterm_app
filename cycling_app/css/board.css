@@ -104,6 +104,7 @@
 @keyframes bd-pop { 0% { opacity: 0; transform: translate(-50%, -20%) scale(2.2); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -110%); } }
 .bburst { position: absolute; width: 140px; height: 140px; margin: -70px 0 0 -70px; border-radius: 50%; background: radial-gradient(circle, #fff 0, #fff7a8 18%, rgba(255, 140, 40, 0.7) 38%, transparent 66%); animation: bd-burst 0.6s ease-out both; }
 .bburst.syn { background: radial-gradient(circle, #fff 0, #c8ffe0 20%, rgba(61, 255, 138, 0.6) 42%, transparent 68%); width: 220px; height: 220px; margin: -110px 0 0 -110px; }
+.bburst.legend { background: radial-gradient(circle, #fff 0, #fff2b0 16%, rgba(255, 190, 60, 0.75) 34%, rgba(255, 90, 160, 0.35) 52%, transparent 70%); width: 320px; height: 320px; margin: -160px 0 0 -160px; animation-duration: 0.9s; }
 .bburst.shield { background: radial-gradient(circle, transparent 40%, rgba(120, 200, 255, 0.9) 52%, transparent 62%); }
 @keyframes bd-burst { from { transform: scale(0.2); opacity: 1; } to { transform: scale(1.4); opacity: 0; } }
 .bact { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); text-align: center; animation: bd-act 0.6s ease-out both; }
@@ -124,6 +125,8 @@
 /* 漫画風のカットイン(ドドドド): 奥行きのある色の上に集中線と網点、斜めのコマ枠。基本は横長、縦長は下の @media */
 .bmanga { position: absolute; inset: 0; z-index: 7; overflow: hidden; animation: bd-in 0.2s ease-out; --m1: 61, 184, 255; --m2: #0a3272; --m3: #030a1c; --m4: 95, 245, 192; background: radial-gradient(40% 50% at 12% 86%, rgba(var(--m4), 0.28), transparent 70%), radial-gradient(56% 78% at 64% 46%, rgba(var(--m1), 0.85) 0%, var(--m2) 44%, var(--m3) 88%); }
 .bmanga.opp { --m1: 255, 61, 106; --m2: #5e0a26; --m3: #14030a; --m4: 192, 96, 255; }
+/* 伝説の召喚: 金と虹の色 */
+.bmanga.legend { --m1: 255, 206, 80; --m2: #7a3a06; --m3: #1a0802; --m4: 255, 120, 200; }
 .bmanga::before, .bmanga::after { content: ""; position: absolute; left: -6%; right: -6%; height: 26vh; z-index: 3; background: #04060a; transform: rotate(-3deg); box-shadow: 0 0 3vh rgba(var(--m1), 0.9); }
 .bmanga::before { top: -13vh; border-bottom: 0.7vh solid #fff; } .bmanga::after { bottom: -13vh; border-top: 0.7vh solid #fff; }
 .bm-lines { position: absolute; inset: -30%; transform-origin: 58.75% 47.5%; background: repeating-conic-gradient(from 0deg at 58.75% 47.5%, transparent 0 1.2deg, rgba(255, 255, 255, 0.92) 1.4deg 1.9deg, transparent 2.1deg 4.2deg, rgba(255, 255, 255, 0.5) 4.4deg 4.7deg, transparent 4.9deg 7deg); -webkit-mask-image: radial-gradient(ellipse 34% 40% at 58.75% 47.5%, transparent 55%, #000 100%); mask-image: radial-gradient(ellipse 34% 40% at 58.75% 47.5%, transparent 55%, #000 100%); animation: bd-lines 0.14s steps(2) infinite; }

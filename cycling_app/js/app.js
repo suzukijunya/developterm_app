@@ -491,6 +491,12 @@
     }
     const syn = pick("summon").find((x) => x.how === "synchro");
     if (syn) lines.push([7, DL.synchroCall(syn.mon.name, mine ? "you" : "opp")]);
+    // 伝説の召喚・封印が解けた・バトン召喚
+    const leg = pick("summon").find((x) => x.how === "legend");
+    if (leg) lines.push([10, DL.legendCry(leg.mon.name, leg.side)]);
+    if (ev.steps.some((x) => x.legendHint)) lines.push([7, DL.legendSeal("you")]);
+    const bt = pick("summon").find((x) => x.how === "baton");
+    if (bt) lines.push([6, DL.batonCall(bt.mon.name, bt.side)]);
     if (ev.acts >= 6) lines.push([6, DL.combo(Math.min(20, ev.acts), mine ? "you" : "opp")]);
     const big = pick("attack").find((x) => x.result === "direct" && x.dmg >= 1500);
     if (big) lines.push([6, DL.direct(mine ? "you" : "opp")]);

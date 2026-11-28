@@ -10607,7 +10607,8 @@ const City = (() => {
     let loader = null;
     // 大きさ: レベルが高いほど大きい(Lv4で約1.2m・Lv8で約1.9m・Lv10で約2.2m)。エースはさらに一回り大きく
     // 名前で一回り大きくするモンスター(ケイデンス・ナイトは大剣を構える魔法騎士、スプロケット・エンペラーは歯車の皇帝)
-    const BIG = { "ケイデンス・ナイト": 1.18, "スプロケット・エンペラー": 1.1, "スプロケット・パラディン": 1.05 };
+    // 高レベル(Lv8〜10)は1割ほど、伝説(Lv12)は2割ほど大きくする(伝説は約3m。どのモンスターよりも大きい)
+    const BIG = { "ケイデンス・ナイト": 1.18, "スプロケット・エンペラー": 1.1, "スプロケット・パラディン": 1.05, "グランピーク・ギガス": 1.12, "ミッドナイト・ランタン・レイス": 1.08, "クロノ・トライアル・ゼファー": 1.08, "ボルテックス・スプリント・ライノ": 1.1, "ヘリオス・サミット・ドラゴン": 1.22, "ゼニス・ヴェロ・フェニックス": 1.22 };
     const size = (m) => (0.6 + 0.16 * Math.max(1, Math.min(12, m.lv || 4))) * (m.ace ? 1.15 : 1) * (BIG[m.name] || 1);
     // ガレージで登録した3Dモデル(なければ null)。高さ1・足もとが原点・前が +x
     function template(m, side) {
@@ -10678,7 +10679,10 @@ const City = (() => {
     const ATTR_COL = { 風: [0x1f9e7a, 0x7dffd0], 炎: [0xb5341c, 0xffa040], 水: [0x1d5fb4, 0x70d0ff], 地: [0x7a5a2c, 0xf0d070], 光: [0xd8c070, 0xfff6c0], 闇: [0x3a2360, 0xc070ff] };
     const ICON_KIND = { "🐉": "dragon", "🐲": "dragon", "🐍": "serpent", "🦅": "bird", "🦉": "bird", "🐦": "bird", "🐧": "bird", "🦢": "bird", "🔥": "bird", "🐺": "beast", "🐯": "beast", "🦁": "beast", "🐻": "beast", "🦊": "beast", "🐇": "beast", "🐎": "beast", "🐃": "beast", "🐆": "beast", "🐗": "beast", "🦌": "beast", "🐕": "beast", "🐢": "beast", "⚙️": "machine", "🤖": "machine", "🛸": "machine", "🌀": "machine", "🏎️": "machine", "🚀": "machine", "🎵": "mage", "🎼": "mage", "🧙": "mage", "🔮": "mage", "🛡️": "knight", "⚔️": "knight", "🗡️": "knight", "🏃": "knight", "🗿": "golem", "💀": "spirit", "👻": "spirit", "🌑": "spirit", "💫": "spirit", "😈": "spirit", "👼": "spirit" };
     const RACE_KIND = { 戦士: "knight", 獣: "beast", 鳥獣: "bird", ドラゴン: "dragon", 機械: "machine", 魔法使い: "mage", 魚: "serpent", 水: "serpent", 昆虫: "insect", 岩石: "golem", 植物: "mage", アンデット: "spirit", 悪魔: "spirit", 天使: "spirit", 雷: "crystal", シンクロ: "dragon" };
-    const SPECIAL = { "スプロケット・パラディン": "gearPaladin", "スプロケット・エンペラー": "gearEmperor", "ケイデンス・ナイト": "runeKnight" };
+    const SPECIAL = { "スプロケット・パラディン": "gearPaladin", "スプロケット・エンペラー": "gearEmperor", "ケイデンス・ナイト": "runeKnight", "グランピーク・ギガス": "peakGiant", "ミッドナイト・ランタン・レイス": "lanternWraith", "クロノ・トライアル・ゼファー": "chronoKnight", "ボルテックス・スプリント・ライノ": "voltRhino", "ヘリオス・サミット・ドラゴン": "heliosDragon", "ゼニス・ヴェロ・フェニックス": "zenithPhoenix" };
+    // 専用の姿の土台になる種族(書いていなければ騎士)と、体の模様(書いていなければ種族の模様)
+    const SP_KIND = { peakGiant: "golem", lanternWraith: "spirit", voltRhino: "beast", heliosDragon: "dragon", zenithPhoenix: "bird" };
+    const SP_SKIN = { voltRhino: "plate" };
     // 形と模様は種類ごとに1回だけ作って、同じ種類のモンスターで使い回す
     const GEO = new Map(), TEXC = new Map();
     const G = (key, f) => {
@@ -11107,7 +11111,7 @@ const City = (() => {
       const cardRace = typeof MonsterArt !== "undefined" && MonsterArt.CARD && MonsterArt.CARD[m.name] ? String(MonsterArt.CARD[m.name].type || "").split("族")[0] : "";
       // 名前で決まる専用の姿(騎士の形に、専用の部品を足す)
       const sp = SPECIAL[m.name] || null;
-      const kind = sp ? "knight" : RACE_KIND[m.race] || RACE_KIND[cardRace] || (m.ace || m.synchro ? "dragon" : null) || ICON_KIND[m.icon] || ["knight", "beast", "dragon", "bird", "machine", "mage", "spirit"][hsh % 7];
+      const kind = sp ? SP_KIND[sp] || "knight" : RACE_KIND[m.race] || RACE_KIND[cardRace] || (m.ace || m.synchro ? "dragon" : null) || ICON_KIND[m.icon] || ["knight", "beast", "dragon", "bird", "machine", "mage", "spirit"][hsh % 7];
       // 専用の姿は、自分の側ならカードの属性の色にする
       const mattr = m.attr || (sp && side === "you" && typeof MonsterArt !== "undefined" && MonsterArt.CARD[m.name] ? MonsterArt.CARD[m.name].attr : undefined);
       const pal = ATTR_COL[mattr] || (side === "opp" ? ATTR_COL.闇 : [[0x1f9e7a, 0x7dffd0], [0x1d5fb4, 0x70d0ff], [0xb5341c, 0xffa040], [0xd8c070, 0xfff6c0]][hsh % 4]);
@@ -11115,11 +11119,11 @@ const City = (() => {
       const lin = (h) => new THREE.Color(h).convertSRGBToLinear();
       const base = new THREE.Color(pal[0]).offsetHSL((rnd(1) - 0.5) * 0.06, 0.1, (rnd(2) - 0.5) * 0.06).convertSRGBToLinear();
       const glow = new THREE.Color(pal[1]).offsetHSL(0, 0.2, -0.12).convertSRGBToLinear();
-      const gold = m.ace || m.synchro, dark = mattr === "闇" || (!ATTR_COL[mattr] && side === "opp");
+      const gold = m.ace || m.synchro || m.legend, dark = mattr === "闇" || (!ATTR_COL[mattr] && side === "opp");
       const metal = kind === "knight" || kind === "machine";
       // ---- 材質 ----
       const PM = (o) => new THREE.MeshPhysicalMaterial(Object.assign({ envMapIntensity: 0.9 }, o));
-      const skinKind = { dragon: "scale", serpent: "scale", bird: "fur", beast: "fur", insect: "chitin", knight: "plate", machine: "plate", golem: "rock", mage: "cloth", spirit: "cloth", crystal: "plate" }[kind];
+      const skinKind = SP_SKIN[sp] || { dragon: "scale", serpent: "scale", bird: "fur", beast: "fur", insect: "chitin", knight: "plate", machine: "plate", golem: "rock", mage: "cloth", spirit: "cloth", crystal: "plate" }[kind];
       const sk = tex(skinKind, kind === "dragon" || kind === "serpent" ? 6 : 3, kind === "dragon" || kind === "serpent" ? 5 : 3);
       const bright = base.clone().multiplyScalar(1.5);
       const M1 = PM({ color: bright, map: sk, bumpMap: sk, bumpScale: metal ? 0.004 : 0.008, metalness: metal ? 0.9 : 0.3, roughness: metal ? 0.3 : 0.45, clearcoat: 0.7, clearcoatRoughness: 0.25 }); // 体
@@ -11134,8 +11138,9 @@ const City = (() => {
       const mt = tex("membrane");
       const WG = PM({ color: base.clone().multiplyScalar(1.1).lerp(glow, 0.25), map: mt, bumpMap: mt, bumpScale: 0.006, side: THREE.DoubleSide, metalness: 0.1, roughness: 0.5, clearcoat: 0.3, emissive: glow, emissiveIntensity: 0.22, emissiveMap: mt }); // 膜
       const ft = tex("feather");
-      const FT = PM({ color: base.clone().lerp(lin(0xffffff), 0.45), map: ft, bumpMap: ft, bumpScale: 0.004, side: THREE.DoubleSide, metalness: 0.1, roughness: 0.5, sheen: 0.6 }); // 風切り羽
-      const FT2 = PM({ color: base.clone().multiplyScalar(0.9).lerp(glow, 0.2), map: ft, bumpMap: ft, bumpScale: 0.004, side: THREE.DoubleSide, metalness: 0.15, roughness: 0.5, emissive: glow, emissiveIntensity: 0.12 }); // 雨おおい羽
+      const FT0 = PM({ color: base.clone().lerp(lin(0xffffff), 0.45), map: ft, bumpMap: ft, bumpScale: 0.004, side: THREE.DoubleSide, metalness: 0.1, roughness: 0.5, sheen: 0.6 }); // 風切り羽
+      const FT20 = PM({ color: base.clone().multiplyScalar(0.9).lerp(glow, 0.2), map: ft, bumpMap: ft, bumpScale: 0.004, side: THREE.DoubleSide, metalness: 0.15, roughness: 0.5, emissive: glow, emissiveIntensity: 0.12 }); // 雨おおい羽
+      const FT = FT0, FT2 = FT20;
       const RN = new THREE.MeshBasicMaterial({ color: glow.clone().multiplyScalar(1.4), map: tex("rune", 3, 1), transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }); // 魔法陣
       const halos = {};
       const root = new THREE.Group(), anim = [];
@@ -11405,6 +11410,7 @@ const City = (() => {
       };
       // 羽の翼: 風切り羽(手に初列・腕に次列)の上に、雨おおい羽を2段かさねる
       const featherWing = (par, x, y, z, L, o = {}) => {
+        const FT = o.ft || FT0, FT2 = o.ft2 || FT20; // o.ft・o.ft2: 羽の材質を替える(炎の羽など)
         const E = [-0.06, 0.05, 0.3], W = [0.1, 0.07, 0.58], Tp = [0.0, 0.03, 0.9];
         const row = (key, A, B, n, len, dy, d0, d1, wid) =>
           G("fw:" + key, () => {
@@ -11560,6 +11566,54 @@ const City = (() => {
       const planeG = G("plane", () => new THREE.PlaneGeometry(1, 1));
       const CL = () => PM({ color: bright, map: tex("cloth", 4, 1), bumpMap: tex("cloth", 4, 1), bumpScale: 0.004, side: THREE.DoubleSide, roughness: 0.7, metalness: 0.05, sheen: 1, sheenColor: glow, emissive: glow, emissiveIntensity: 1.6, emissiveMap: tex("clothE", 4, 1) });
 
+      // ---- 高レベル・伝説の部品 ----
+      // 帯(山道・リボン): f(u) が [中心, 幅の向き] を返す。n 区切り・幅 w。両面の材質で使う
+      const ribbon = (key, f, n, w) =>
+        G("rib:" + key, () => {
+          const pos = [], uv = [], idx = [];
+          for (let i = 0; i <= n; i++) {
+            const [c, d] = f(i / n);
+            for (const sg of [-1, 1]) pos.push(c[0] + d[0] * sg * w * 0.5, c[1] + d[1] * sg * w * 0.5, c[2] + d[2] * sg * w * 0.5);
+            uv.push(0, (i / n) * 8, 1, (i / n) * 8);
+            if (i < n) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3);
+          }
+          return geoOf(pos, null, uv, idx);
+        });
+      // 点 a から b へのびる細い棒(merge 用の [形, 行列])
+      const rod = (a, b, r) => {
+        const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        return [cylG, bas(a, [-d[1], d[0], 0.0001], d, r, Math.hypot(d[0], d[1], d[2]), r).multiply(new THREE.Matrix4().makeTranslation(0, 0.5, 0))];
+      };
+      // 自転車の車輪: 半径1・面は x–y(軸は z)。リム2重・ハブ・左右に振り分けたスポーク n 本
+      const wheelG = (n) =>
+        G("whl:" + n, () => {
+          const parts = [[tor(0.045), new THREE.Matrix4()], [tor(0.03), new THREE.Matrix4().makeScale(0.9, 0.9, 0.9)], [cylG, new THREE.Matrix4().makeRotationX(Math.PI / 2).multiply(new THREE.Matrix4().makeScale(0.07, 0.16, 0.07))]];
+          for (let k = 0; k < n; k++) {
+            const a = (k / n) * 6.2832, sg = k % 2 ? 1 : -1;
+            parts.push(rod([Math.cos(a) * 0.06, Math.sin(a) * 0.06, sg * 0.06], [Math.cos(a + sg * 0.3) * 0.9, Math.sin(a + sg * 0.3) * 0.9, 0], 0.009));
+          }
+          return merge(parts);
+        });
+      // 稲妻(ぎざぎざの細い光): +x へ長さ len
+      const boltG = (k, len) =>
+        G("zb:" + k + ":" + len, () => {
+          const P = [[0, 0, 0]];
+          for (let i = 1; i <= 7; i++) P.push([(i * len) / 7, (hash(k * 50 + i) - 0.5) * len * 0.26, (hash(k * 50 + i + 20) - 0.5) * len * 0.26]);
+          return merge(P.slice(0, -1).map((p, i) => rod(p, P[i + 1], 0.006)));
+        });
+      // 色を指定した光のにじみ(テールライトの赤・ヘッドライトの白など)
+      const glowC = (par, x, y, z, s, col, op = 0.7) => {
+        const key = "c:" + col.getHexString() + ":" + op;
+        const sp = new THREE.Sprite(halos[key] || (halos[key] = new THREE.SpriteMaterial({ map: glowTex(), color: col, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: op })));
+        sp.position.set(x, y, z);
+        sp.scale.set(s, s, 1);
+        par.add(sp);
+        return sp;
+      };
+      // 光る材質(色を直接)。add: 重ねるほど明るくなる
+      const LT = (hex, k = 1.5, o = {}) => new THREE.MeshBasicMaterial(Object.assign({ color: lin(hex).multiplyScalar(k) }, o));
+      const ADD = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide };
+
       const BUILD = {
         dragon() {
           S.w = 5.2;
@@ -11629,6 +11683,7 @@ const City = (() => {
             anim.push(() => (rn.rotation.x = S.t * 0.8));
             for (let k = 0; k < 3; k++) xt(hh, GL, [0.0, 0.085 + (k === 1 ? 0.015 : 0), (k - 1) * 0.03], [-0.3, 1, (k - 1) * 0.5], k === 1 ? 0.1 : 0.07, 0.012);
           }
+          return { hh, hd, nk, tl, BP, BR }; // 専用の姿が使う部品
         },
         serpent() {
           S.w = 2.6;
@@ -11734,6 +11789,7 @@ const City = (() => {
             anim.push(() => (l.rotation.z = Math.sin(S.t * 1.4 + sg) * 0.1 + S.climb * 0.3));
           });
           featherWing(root, 0.1, 0.61, 0.09, 0.66, { dih: 0.2 });
+          return { hd, tg, BP, BR };
         },
         beast() {
           S.w = 7.5;
@@ -11816,6 +11872,7 @@ const City = (() => {
               }
             },
           });
+          return { bd, hd, legs, jaw, BP, BR, MM };
         },
         insect() {
           S.w = 26;
@@ -12189,6 +12246,510 @@ const City = (() => {
             });
           });
         },
+        // グランピーク・ギガス(Lv8): 雪をかぶった峰を背負う岩の巨人。体を回って登るヘアピンの山道(白線・ガードレール・走る自転車の光)、
+        // 頭の主峰の山頂の旗とのろし、等高線の光の輪、腰をめぐる雲海
+        peakGiant() {
+          const { hd, arms, MR } = BUILD.golem();
+          S.w = 1.1;
+          const SN = PM({ color: lin(0xf4f8ff), roughness: 0.45, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.3, sheen: 0.5, emissive: glow, emissiveIntensity: 0.05 }); // 雪
+          const AS = PM({ color: lin(0x34363c), roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide }); // 山道
+          const CLD = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.6, depthWrite: false }); // 雲
+          const cone = G("pk:cone", () => new THREE.ConeGeometry(1, 1, 7, 3).translate(0, 0.5, 0));
+          // 峰: 岩の円すいの上の方に、雪の円すいをかぶせる
+          const peak = (par, x, y, z, r, h, tilt = 0) => {
+            const g = grp(par, x, y, z);
+            g.rotation.set(tilt * 0.5, (x * 31 + z * 17) % 3, tilt);
+            add(cone, MR, 0, 0, 0, 0, 0, 0, r, h, r, g);
+            add(cone, SN, 0, h * 0.56, 0, 0, 0, 0, r * 0.47, h * 0.45, r * 0.47, g);
+            return g;
+          };
+          mirror(root, (g) => {
+            peak(g, -0.02, 0.84, 0.3, 0.11, 0.34, -0.3);
+            peak(g, -0.11, 0.83, 0.22, 0.08, 0.24, -0.12);
+            peak(g, 0.07, 0.84, 0.25, 0.065, 0.17, -0.38);
+            peak(g, -0.17, 0.72, 0.1, 0.1, 0.3, 0.15); // 背中の峰
+            peak(g, -0.21, 0.55, 0.08, 0.07, 0.2, 0.3);
+          });
+          // 頭の主峰と、山頂の旗・のろし
+          peak(hd, -0.03, 0.05, 0, 0.1, 0.36, 0.06);
+          const fl = grp(hd, -0.015, 0.4, 0);
+          fl.userData.nb = true;
+          add(cylG, M2, 0, 0.09, 0, 0, 0, 0, 0.006, 0.19, 0.006, fl);
+          const FLG = PM({ color: glow, emissive: glow, emissiveIntensity: 0.9, side: THREE.DoubleSide, roughness: 0.6 });
+          const flag = sheet(10, 4, (u, v, t, out) => {
+            out[0] = -u * 0.16;
+            out[1] = 0.18 - v * 0.075 + Math.sin(t * 6 - u * 5) * 0.01 * u;
+            out[2] = Math.sin(t * 5 - u * 6) * 0.025 * u;
+          });
+          add(flag.g, FLG, 0, 0, 0, 0, 0, 0, 1, 1, 1, fl);
+          anim.push(() => flag.upd(S.t));
+          const bc = add(sph, GL, 0, 0.2, 0, 0, 0, 0, 0.016, 0.016, 0.016, fl);
+          const bh = halo(fl, 0, 0.2, 0, 0.35, 0.8);
+          // ヘアピンの山道: 体のまわりを2周半まわって登る。路面・白い中央線・光るふち・ガードレールの柱
+          const TURN = 2.4, hel = (u, dr = 0) => {
+            const a = u * TURN * 6.2832 + 0.4, r = 0.34 + 0.03 * Math.sin(u * 9) + dr, y = 0.26 + u * 0.56;
+            return [Math.cos(a) * r, y, Math.sin(a) * r * 1.08];
+          };
+          const radial = (u) => {
+            const a = u * TURN * 6.2832 + 0.4;
+            return [Math.cos(a), -0.18, Math.sin(a) * 1.08];
+          };
+          add(ribbon("pkroad", (u) => [hel(u), radial(u)], 160, 0.075), AS, 0, 0, 0);
+          const edge = (dr, key) => sw(Array.from({ length: 49 }, (_, i) => hel(i / 48, dr)), (u) => 0.0035, { nv: 6, nu: 400 }, key);
+          add(edge(0.038, "pke1"), GL, 0, 0, 0);
+          add(edge(-0.038, "pke2"), GL, 0, 0, 0);
+          add(G("pkdash", () => merge(Array.from({ length: 70 }, (_, i) => {
+            const u = (i + 0.5) / 70, p = hel(u), q = hel(Math.min(1, u + 0.004));
+            return [boxG, bas([p[0], p[1] + 0.003, p[2]], [q[0] - p[0], q[1] - p[1], q[2] - p[2]], [0, 1, 0], 0.016, 0.003, 0.005)];
+          }))), LT(0xffffff, 1.2), 0, 0, 0);
+          add(G("pkpost", () => merge(Array.from({ length: 46 }, (_, i) => {
+            const p = hel((i + 0.3) / 46, 0.046);
+            return [cylG, new THREE.Matrix4().makeScale(0.004, 0.028, 0.004).setPosition(p[0], p[1] + 0.012, p[2])];
+          }))), M3, 0, 0, 0);
+          // 山道を登っていく自転車の光(白い前照灯と赤い尾灯)
+          const riders = [0, 1, 2].map((k) => {
+            const g = grp(root);
+            g.userData.nb = true;
+            glowC(g, 0, 0, 0, 0.08, lin(0xfff4d0).multiplyScalar(1.5), 0.9);
+            const tl = glowC(g, 0, 0, 0, 0.06, lin(0xff3040).multiplyScalar(1.5), 0.9);
+            return [g, tl, k / 3];
+          });
+          // 等高線の光の輪(高さごとに3本、ゆっくり回る)と、腰をめぐる雲海
+          const cont = [0.36, 0.56, 0.76].map((y, k) => {
+            const o = add(annulus(0.92), RN, -0.02, y, 0, 0, 0, 0, 0.5 - k * 0.04, 1, 0.52 - k * 0.04);
+            o.userData.nb = true;
+            return o;
+          });
+          const clouds = Array.from({ length: 9 }, (_, k) => {
+            const o = add(sph, CLD, 0, 0, 0, 0, 0, 0, 0.1 + rnd(k) * 0.06, 0.04 + rnd(k + 3) * 0.02, 0.08 + rnd(k + 5) * 0.05);
+            o.userData.nb = true;
+            o.castShadow = false;
+            return o;
+          });
+          // こぶしの上の雪
+          for (const [, f] of arms) add(hemi, SN, 0.0, 0.08, 0, 0, 0, 0.2, 0.11, 0.05, 0.1, f);
+          anim.push(() => {
+            const t = S.t;
+            bc.scale.setScalar(0.016 + Math.sin(t * 6) * 0.004);
+            bh.scale.setScalar(0.35 + Math.sin(t * 6) * 0.08);
+            for (const [g, tl, u0] of riders) {
+              const u = (t * 0.05 + u0) % 1, p = hel(u), q = hel(Math.max(0, u - 0.012));
+              g.position.set(p[0], p[1] + 0.02, p[2]);
+              tl.position.set(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+            }
+            cont.forEach((o, k) => (o.rotation.y = t * (k % 2 ? -0.25 : 0.3)));
+            clouds.forEach((o, k) => {
+              const a = (k / 9) * 6.2832 + t * 0.12;
+              o.position.set(Math.cos(a) * (0.42 + (k % 3) * 0.05), 0.3 + (k % 2) * 0.05 + Math.sin(t * 0.8 + k) * 0.015, Math.sin(a) * (0.44 + (k % 3) * 0.05));
+            });
+          });
+        },
+        // ミッドナイト・ランタン・レイス(Lv8): 反射材の帯が光る、ぼろぼろの外套の亡霊。前を照らす大きなヘッドライトの灯籠を鎖で下げ、
+        // フードの奥に赤いテールライトの目。背中には幽霊の車輪が2つ回り、まわりを赤と白の灯がめぐる
+        lanternWraith() {
+          S.w = 1.6;
+          S.lift = 0.04;
+          const fig = grp(root);
+          fig.rotation.z = -0.18;
+          const CM = PM({ color: base.clone().multiplyScalar(0.3).lerp(lin(0x0a0e1a), 0.6), map: tex("cloth", 3, 1), bumpMap: tex("cloth", 3, 1), bumpScale: 0.004, side: THREE.DoubleSide, roughness: 0.82, metalness: 0.05, sheen: 0.5, sheenColor: glow, emissive: glow, emissiveIntensity: 0.9, emissiveMap: tex("clothE", 3, 1) });
+          const RF = PM({ color: lin(0xdfe4ea), metalness: 0.5, roughness: 0.25, clearcoat: 1, emissive: lin(0xe8f2ff), emissiveIntensity: 0.7 }); // 反射材
+          const RED = LT(0xff2038, 1.8), WL = LT(0xfff2d0, 1.6);
+          const BEAM = LT(0xfff0c0, 0.5, Object.assign({ opacity: 0.14 }, ADD));
+          const GW = LT(0xffffff, 1, Object.assign({ opacity: 0.55 }, ADD));
+          GW.color.copy(glow).multiplyScalar(1.3);
+          // 外套(長く、先は細く後ろへ流れる)・暗い胴・2段の肩ケープ
+          robe(fig, CM, 0.8, 0.74, 0.12, 0.27, 0.42, 7, 0.75);
+          add(sw([[0, 0.62, 0], [0, 0.74, 0], [0, 0.86, 0]], [0.09, 0.11, 0.09], { nv: 20, ey: 0.8 }), BK, 0, 0, 0, 0, 0, 0, 1, 1, 1, fig);
+          add(sw([[0, 0.93, 0], [0, 0.87, 0], [0, 0.79, 0]], [0.05, 0.17, 0.21], { nv: 24, nu: 14 }), CM, 0, 0, 0, 0, 0, 0, 1, 1, 1, fig);
+          add(sw([[0, 0.86, 0], [0, 0.79, 0], [0, 0.7, 0]], [0.13, 0.21, 0.25], { nv: 24, nu: 14 }), CM, 0, 0, 0, 0, 0, 0, 1, 1, 1, fig);
+          // 反射材の帯: ケープのふち2本・たすき・腰
+          add(tor(0.05), RF, 0, 0.795, 0, Math.PI / 2, 0, 0, 0.205, 0.205, 0.205, fig);
+          add(tor(0.05), RF, 0, 0.705, 0, Math.PI / 2, 0, 0, 0.245, 0.245, 0.245, fig);
+          add(sw([[0.05, 0.86, 0.1], [0.1, 0.78, 0.04], [0.11, 0.69, -0.04], [0.06, 0.6, -0.1]], [0.012, 0.012, 0.012, 0.012], { nv: 8, ez: 0.35 }), RF, 0, 0, 0, 0, 0, 0, 1, 1, 1, fig);
+          add(tor(0.06), RF, 0, 0.58, 0, Math.PI / 2, 0, 0, 0.12, 0.12, 0.12, fig);
+          // フード: 中は暗く、赤いテールライトの目がひとつ。フードのふちに反射材
+          const hd = grp(fig, 0.01, 0.96, 0);
+          add(G("whood", () => new THREE.SphereGeometry(1, 28, 16, Math.PI + 0.9, Math.PI * 2 - 1.8, 0, Math.PI * 0.66)), CM, -0.012, 0, 0, 0, 0, 0, 0.105, 0.115, 0.1, hd);
+          add(sw([[-0.04, 0.06, 0], [-0.13, 0.08, 0], [-0.24, 0.02, 0], [-0.3, -0.07, 0]], [0.075, 0.05, 0.025, 0.004], { nv: 14 }, "whoodtip"), CM, 0, 0, 0, 0, 0, 0, 1, 1, 1, hd);
+          add(sph, BK, 0.02, -0.01, 0, 0, 0, 0, 0.085, 0.09, 0.08, hd);
+          add(tor(0.08), RF, 0.05, -0.005, 0, 0, Math.PI / 2, 0, 0.09, 0.1, 0.092, hd);
+          const eyeR = add(sph, RED, 0.075, 0.0, 0, 0, 0, 0, 0.022, 0.03, 0.03, hd);
+          const eyeH = glowC(hd, 0.1, 0, 0, 0.3, lin(0xff2040).multiplyScalar(1.4), 0.85);
+          // 細い腕(そで口が広い)
+          const arm = (sg, rz) => {
+            const sh = grp(fig, 0, 0.82, sg * 0.16);
+            sh.rotation.set(0.3 * sg, 0, rz);
+            add(sw([[0, 0, 0], [0.08, -0.05, 0], [0.2, -0.05, 0]], [0.04, 0.05, 0.08], { nv: 18 }), CM, 0, 0, 0, 0, 0, 0, 1, 1, 1, sh);
+            add(tor(0.08), RF, 0.2, -0.05, 0, 0, Math.PI / 2, 0, 0.075, 0.075, 0.075, sh);
+            add(sph, BK, 0.19, -0.05, 0, 0, 0, 0, 0.015, 0.065, 0.065, sh);
+            for (let k = 0; k < 4; k++) put(hornG(0.14, -0.6), M3, [0.215, -0.045, (k - 1.5) * 0.014], [1, -0.2, (k - 1.5) * 0.2], [0, 1, 0], 0.07, 0.07, 0.07, sh);
+            return sh;
+          };
+          const ar = arm(1, 0.35), al = arm(-1, 0.6);
+          // 灯籠: 鎖の先に、前を照らす大きなヘッドライト(本体・レンズ・ふち・放熱ひれ・取り付け金具)と光の筋
+          const lc = grp(ar, 0.23, -0.05, 0);
+          lc.userData.nb = true;
+          add(chainG("lchain", [[0, 0, 0], [0.005, -0.05, 0], [0, -0.1, 0], [0, -0.15, 0]], 0.009), M2, 0, 0, 0, 0, 0, 0, 1, 1, 1, lc);
+          const lamp = grp(lc, 0, -0.2, 0);
+          add(cylG, M2, 0, 0, 0, 0, 0, Math.PI / 2, 0.06, 0.13, 0.06, lamp);
+          add(G("lfins", () => merge(Array.from({ length: 7 }, (_, k) => [boxG, new THREE.Matrix4().makeScale(0.008, 0.03, 0.1).setPosition(-0.05 + k * 0.016, 0.06, 0)]))), M2, 0, 0, 0, 0, 0, 0, 1, 1, 1, lamp);
+          add(tor(0.14), M1, 0.068, 0, 0, 0, Math.PI / 2, 0, 0.064, 0.064, 0.064, lamp);
+          add(sph, WL, 0.07, 0, 0, 0, 0, 0, 0.018, 0.055, 0.055, lamp);
+          add(tor(0.12), RF, -0.07, 0, 0, 0, Math.PI / 2, 0, 0.05, 0.05, 0.05, lamp);
+          add(boxG, M2, 0, 0.055, 0, 0, 0, 0, 0.02, 0.05, 0.03, lamp);
+          const beam = add(G("lbeam", () => new THREE.ConeGeometry(1, 1, 28, 1, true).rotateZ(Math.PI / 2).translate(0.5, 0, 0)), BEAM, 0.07, 0, 0, 0, 0, 0, 0.5, 0.17, 0.17, lamp);
+          const lh = glowC(lamp, 0.09, 0, 0, 0.5, lin(0xfff2d0).multiplyScalar(1.3), 0.9);
+          // 左手の上に浮かぶ小さな尾灯の玉
+          const orbL = grp(al, 0.25, -0.02, 0);
+          add(sph, RED, 0, 0.05, 0, 0, 0, 0, 0.025, 0.025, 0.025, orbL);
+          glowC(orbL, 0, 0.05, 0, 0.25, lin(0xff3040).multiplyScalar(1.3), 0.8);
+          // 背中の幽霊の車輪(2つ、逆向きに回る)
+          const wheels = [[-0.16, 0.86, 0.1, 0.26], [-0.2, 0.66, -0.1, 0.2]].map(([x, y, z, r], k) => {
+            const g = grp(fig, x, y, z);
+            g.rotation.y = Math.PI / 2 + (k ? -0.4 : 0.4);
+            g.userData.nb = true;
+            const w = add(wheelG(20), GW, 0, 0, 0, 0, 0, 0, r, r, r, g);
+            add(tor(0.06), RF, 0, 0, 0, 0, 0, 0, r * 0.98, r * 0.98, r * 0.98, g);
+            halo(g, 0, 0, 0, r * 3, 0.25);
+            return w;
+          });
+          // まわりをめぐる赤と白の灯(尾灯と前照灯)
+          const wisps = [0, 1, 2, 3, 4, 5].map((k) => {
+            const g = grp(root);
+            g.userData.nb = true;
+            add(sph, k % 2 ? RED : WL, 0, 0, 0, 0, 0, 0, 0.018, 0.018, 0.018, g);
+            glowC(g, 0, 0, 0, 0.2, k % 2 ? lin(0xff3040).multiplyScalar(1.3) : lin(0xfff2d0).multiplyScalar(1.3), 0.8);
+            return g;
+          });
+          anim.push(() => {
+            const t = S.t;
+            fig.rotation.z = -0.18 - S.climb * 0.12;
+            hd.rotation.y = Math.sin(t * 0.7) * 0.2 + S.turn * 0.3;
+            hd.rotation.z = Math.sin(t * 1.1) * 0.05 + 0.08;
+            ar.rotation.z = 0.35 + Math.sin(t * 1.3) * 0.06;
+            al.rotation.z = 0.6 + Math.sin(t * 1.5 + 1) * 0.1;
+            // 灯籠は鎖の先でゆれる。光はちらつく
+            lc.rotation.z = -0.35 + Math.sin(t * 1.9) * 0.18 + S.climb * 0.2;
+            lc.rotation.x = Math.sin(t * 1.4) * 0.12;
+            const fk = 0.9 + Math.sin(t * 13) * 0.05 + Math.sin(t * 7.3) * 0.05;
+            lh.scale.setScalar(0.5 * fk);
+            beam.scale.set(0.5, 0.17 * fk, 0.17 * fk);
+            eyeR.scale.set(0.022, 0.03 * (Math.sin(t * 0.9) > 0.97 ? 0.2 : 1), 0.03);
+            eyeH.scale.setScalar(0.3 + Math.sin(t * 3) * 0.04);
+            orbL.position.y = -0.02 + Math.sin(t * 2.2) * 0.02;
+            wheels.forEach((w, k) => (w.rotation.z = t * (k ? -1.6 : 1.1)));
+            wisps.forEach((g, k) => g.position.set(Math.cos(t * 0.9 + k * 1.047) * 0.45, 0.5 + Math.sin(t * 1.6 + k * 1.7) * 0.25, Math.sin(t * 0.9 + k * 1.047) * 0.45));
+          });
+        },
+        // クロノ・トライアル・ゼファー(Lv9): 空力の鎧の時計じかけの騎士。後ろへのびる涙の形のヘルメット・ディスクホイールの盾・
+        // 長いエアロの槍・背中の大時計(針が回る)。低い前傾の姿勢で滑空し、後ろに光の筋を引く
+        chronoKnight() {
+          const { fig, hd, ar, al, legs } = BUILD.knight({ noSword: true, noShield: true, noPlume: true, capeLen: 0.7, capeW: 0.75 });
+          S.w = 2.6;
+          M1.color.copy(lin(0xc6d2de));
+          const AE = PM({ color: lin(0xeef3f8), metalness: 0.9, roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.04, emissive: glow, emissiveIntensity: 0.05 }); // つやのある空力カウル
+          const DK = PM({ color: lin(0x1a2230), metalness: 0.7, roughness: 0.3, clearcoat: 0.8 });
+          // 涙の形のエアロヘルメット・光るバイザー・ストップウォッチの竜頭
+          add(sw([[0.07, -0.005, 0], [0.0, 0.035, 0], [-0.13, 0.02, 0], [-0.28, -0.035, 0]], [0.072, 0.092, 0.06, 0.006], { nv: 22, ez: 0.92 }, "aeroH"), AE, 0, 0.012, 0, 0, 0, 0, 1, 1, 1, hd);
+          add(sw([[0.075, -0.0, 0], [0.0, 0.038, 0], [-0.13, 0.023, 0], [-0.28, -0.032, 0]], [0.0025, 0.0025, 0.0025, 0.0025], { nv: 6 }, "aeroL"), GL, 0, 0.012, 0, 0, 0, 0, 1, 1, 1, hd);
+          add(G("cvisor", () => new THREE.SphereGeometry(1, 24, 10, Math.PI - 0.9, 1.8, Math.PI * 0.38, Math.PI * 0.24)), LT(0xffffff, 1, { side: THREE.DoubleSide }), 0.005, 0.0, 0, 0, 0, 0, 0.088, 0.088, 0.088, hd).material.color.copy(glow).multiplyScalar(1.6);
+          add(cylG, M2, -0.01, 0.12, 0, 0, 0, 0, 0.014, 0.03, 0.014, hd);
+          add(sph, GL, -0.01, 0.14, 0, 0, 0, 0, 0.016, 0.01, 0.016, hd);
+          // 肩・腕・すねの空力のひれ(後ろへ流れる)
+          const finG = ext("cfin", [[0.06, 0], [0.01, 0.045], [-0.2, 0.025], [-0.26, -0.005], [-0.06, -0.035]], 0.008, 0.006);
+          mirror(fig, (g) => {
+            put(finG, AE, [0.0, 0.875, 0.2], [1, 0.05, 0], [0, 1, 0.5], 1, 1, 1, g);
+            put(finG, DK, [-0.02, 0.84, 0.22], [1, -0.1, 0], [0, 1, 0.7], 0.8, 0.8, 0.8, g);
+            add(sw([[0.08, 0.86, 0.2], [-0.2, 0.89, 0.22]], [0.003, 0.003], { nv: 6 }), GL, 0, 0, 0, 0, 0, 0, 1, 1, 1, g);
+          });
+          for (const [hip, kn] of legs) {
+            put(finG, AE, [0.03, -0.12, 0], [-0.1, -1, 0], [1, 0, 0], 0.7, 0.7, 0.7, kn);
+            put(finG, AE, [0.04, -0.08, 0], [0.1, -1, 0], [1, 0, 0], 0.7, 0.7, 0.7, hip);
+          }
+          // 胸の時計の文字盤
+          add(annulus(0.8), RN, 0.105, 0.735, 0, 0, 0, Math.PI / 2, 0.07, 0.07, 0.07, fig);
+          // 背中の大時計: ふち・目盛り(12と60)・回る針2本・逆に回る魔法陣・振り子のような光
+          const ck = grp(fig, -0.22, 0.86, 0);
+          ck.rotation.y = Math.PI / 2;
+          ck.userData.nb = true;
+          add(tor(0.05), AE, 0, 0, 0, 0, 0, 0, 0.32, 0.32, 0.32, ck);
+          add(tor(0.03), GL, 0, 0, 0.012, 0, 0, 0, 0.295, 0.295, 0.295, ck);
+          add(G("ctick", () => merge(Array.from({ length: 72 }, (_, k) => {
+            const big = k < 12, a = ((big ? k * 5 : k - 12) / 60) * 6.2832, r = big ? 0.255 : 0.275;
+            return [boxG, new THREE.Matrix4().makeRotationZ(a).multiply(new THREE.Matrix4().makeScale(big ? 0.012 : 0.004, big ? 0.05 : 0.016, 0.006).setPosition(0, r, 0))];
+          }))), GL, 0, 0, 0.01, 0, 0, 0, 1, 1, 1, ck);
+          const rn = add(annulus(0.76), RN, 0, 0, 0.004, Math.PI / 2, 0, 0, 0.23, 0.23, 0.23, ck);
+          const handM = grp(ck, 0, 0, 0.02), handH = grp(ck, 0, 0, 0.026);
+          add(ext("chm", [[-0.012, -0.03], [0.012, -0.03], [0.006, 0.22], [0, 0.245], [-0.006, 0.22]], 0.004, 0.002), AE, 0, 0, 0, 0, 0, 0, 1, 1, 1, handM);
+          add(ext("chh", [[-0.016, -0.025], [0.016, -0.025], [0.01, 0.14], [0, 0.17], [-0.01, 0.14]], 0.004, 0.002), M2, 0, 0, 0, 0, 0, 0, 1, 1, 1, handH);
+          add(sph, GL, 0, 0, 0.03, 0, 0, 0, 0.022, 0.022, 0.012, ck);
+          halo(ck, 0, 0, 0, 1.0, 0.3);
+          // 左腕: ディスクホイールの盾(回る)
+          const shd = grp(al.el, 0.1, -0.02, 0.09);
+          shd.rotation.set(0.15, 0, 1.25);
+          const disc = grp(shd);
+          add(cylG, AE, 0, 0, 0, Math.PI / 2, 0, 0, 0.2, 0.018, 0.2, disc);
+          add(sph, GE, 0, 0, 0, 0, 0, 0, 0.18, 0.18, 0.022, disc);
+          add(tor(0.06), DK, 0, 0, 0, 0, 0, 0, 0.205, 0.205, 0.205, disc);
+          add(tor(0.05), GL, 0, 0, 0.012, 0, 0, 0, 0.15, 0.15, 0.15, disc);
+          for (let k = 0; k < 3; k++) add(boxG, GL, Math.cos(k * 2.094) * 0.09, Math.sin(k * 2.094) * 0.09, 0.024, 0, 0, k * 2.094, 0.012, 0.11, 0.003, disc).rotation.z = k * 2.094 + Math.PI / 2;
+          add(sph, M2, 0, 0, 0, 0, 0, 0, 0.03, 0.03, 0.035, disc);
+          // 右腕: エアロの槍(細長い流線形・光る筋・ハンドルのような握り)
+          const ln = grp(ar.el, 0.18, -0.01, 0);
+          ln.userData.nb = true;
+          add(sw([[-0.12, 0, 0], [0.1, 0, 0], [0.5, 0, 0], [0.86, 0, 0], [1.0, 0, 0]], [0.012, 0.03, 0.026, 0.012, 0.001], { nv: 16, ez: 0.6 }, "clance"), AE, 0, 0, 0, 0, 0, 0, 1, 1, 1, ln);
+          add(sw([[0.12, 0.024, 0], [0.5, 0.021, 0], [0.86, 0.01, 0]], [0.003, 0.003, 0.002], { nv: 6 }, "clanceL"), GL, 0, 0, 0, 0, 0, 0, 1, 1, 1, ln);
+          for (const sz of [-1, 1]) add(sw([[0.05, 0, 0], [0.06, 0, sz * 0.05], [0.12, 0.0, sz * 0.06]], [0.008, 0.008, 0.008], { nv: 8 }), DK, 0, 0, 0, 0, 0, 0, 1, 1, 1, ln);
+          halo(ln, 1.0, 0, 0, 0.3, 0.6);
+          // 後ろに引く光の筋と、まわりをめぐる時の欠片
+          const trails = [0, 1, 2, 3, 4].map((k) => {
+            const o = add(boxG, GL, -0.4, 0.45 + k * 0.1, (k - 2) * 0.06, 0, 0, 0, 0.5, 0.004, 0.004);
+            o.userData.nb = true;
+            return o;
+          });
+          const shards = [0, 1, 2, 3, 4, 5].map(() => {
+            const g = grp(root);
+            g.userData.nb = true;
+            add(boxG, GL, 0, 0, 0, 0, 0, 0, 0.008, 0.04, 0.008, g);
+            return g;
+          });
+          anim.push(() => {
+            const t = S.t;
+            // タイムトライアルの低い前傾: 槍を前へ構え、盾は体の横
+            fig.rotation.z = -0.68 - S.climb * 0.15 + Math.sin(t * 0.9) * 0.02;
+            fig.rotation.x = S.turn * 0.2;
+            hd.rotation.z = 0.55 + Math.sin(t * 0.8) * 0.02;
+            ar.sh.rotation.set(0.05, 0, 1.3);
+            ar.el.rotation.z = -0.55;
+            ln.rotation.set(0, 0, 0.65 + Math.sin(t * 1.2) * 0.02);
+            al.sh.rotation.set(0.25, 0, 1.0 + Math.sin(t * 1.3) * 0.04);
+            al.el.rotation.z = 0.2;
+            for (const [hip, kn, , sg] of legs) {
+              hip.rotation.z = -0.25 + sg * 0.12 + Math.sin(t * 2 + sg) * 0.03;
+              kn.rotation.z = -0.55 - sg * 0.1;
+            }
+            disc.rotation.z = t * 4;
+            handM.rotation.z = -t * 1.2;
+            handH.rotation.z = -t * 0.1;
+            rn.rotation.y = t * 0.8;
+            trails.forEach((o, k) => {
+              const f = (t * 1.6 + k * 0.37) % 1;
+              o.scale.x = 0.12 + f * 0.3;
+              o.position.x = -0.2 - f * 0.2;
+            });
+            shards.forEach((g, k) => {
+              const a = t * 1.4 + k * 1.047;
+              g.position.set(-0.05 + Math.cos(a) * 0.32, 0.6 + Math.sin(t * 2 + k) * 0.12, Math.sin(a) * 0.32);
+              g.rotation.set(t * 2 + k, t, k);
+            });
+          });
+        },
+        // ボルテックス・スプリント・ライノ(Lv10): 板金の鎧の雷のサイ。鼻の上の大きな角(光る溝)・背中の鎧の段と稲妻のとさか・
+        // ひざで回る車輪の輪・体を走る稲妻
+        voltRhino() {
+          const { bd, hd, legs, BP, BR } = BUILD.beast();
+          S.w = 6.4;
+          const HN = PM({ color: lin(dark ? 0x3a3044 : 0xb8aa8c), metalness: 0.25, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.1, emissive: glow, emissiveIntensity: 0.08 }); // 角
+          const ZAP = LT(0xffffff, 1);
+          ZAP.color.copy(glow).lerp(lin(0xffffff), 0.5).multiplyScalar(1.8);
+          // 太い鼻づらと、大小2本の角
+          add(sph, M1, 0.25, 0.05, 0, 0, 0, 0.1, 0.11, 0.08, 0.085, hd);
+          put(hornG(0.3, 0.95, 0.04), HN, [0.29, 0.08, 0], [0.5, 0.86, 0], [-1, 0, 0], 0.34, 0.34, 0.26, hd);
+          put(hornG(0.03, 0.95), GL, [0.3, 0.1, 0.012], [0.5, 0.86, 0], [-1, 0, 0], 0.28, 0.28, 0.03, hd);
+          put(hornG(0.25, 0.7), HN, [0.2, 0.12, 0], [0.35, 1, 0], [-1, 0, 0], 0.15, 0.15, 0.12, hd);
+          halo(hd, 0.42, 0.3, 0, 0.35, 0.6);
+          // 背中の鎧の段(重なる板と光る筋)・わき腹のよろい・肩当て
+          for (let k = 0; k < 6; k++) {
+            const x = 0.24 - k * 0.11, [cy, r] = atX(BP, BR, x);
+            add(hemi, M2, x, cy + r * 0.72, 0, 0, 0, 0.25, 0.085, 0.055, r * 1.05, bd);
+            add(hemi, GE, x - 0.02, cy + r * 0.78, 0, 0, 0, 0.25, 0.06, 0.04, r * 0.7, bd);
+          }
+          mirror(bd, (g) => {
+            for (let k = 0; k < 4; k++) {
+              const x = 0.16 - k * 0.13, [cy, r] = atX(BP, BR, x);
+              add(hemi, M2, x, cy - r * 0.1, r * 0.72, -1.3, 0, 0.2, 0.08, 0.04, r * 0.7, g);
+            }
+            add(hemi, GE, 0.2, 0.68, 0.11, 0.8, 0, 0, 0.13, 0.06, 0.12, g);
+          });
+          // 稲妻のとさか(背中にならぶ、ぎざぎざの光る板)
+          add(G("rcrest", () => merge(Array.from({ length: 6 }, (_, k) => {
+            const x = 0.2 - k * 0.1, [cy, r] = atX(BP, BR, x), h = 0.07 + 0.04 * Math.sin((k / 5) * Math.PI);
+            return [ext("zz", [[0, 0], [0.03, 0.4], [-0.01, 0.4], [0.03, 1], [-0.06, 0.35], [-0.02, 0.35], [-0.05, 0]], 0.06, 0.02), bas([x, cy + r * 0.92, 0], [1, 0, 0], [0, 1, 0], 0.6, h, 0.25)];
+          }))), GL, 0, 0, 0, 0, 0, 0, 1, 1, 1, bd);
+          // ひざで回る車輪の輪
+          const wh = [];
+          for (const [, kn] of legs) {
+            const g = grp(kn, 0, -0.1, 0);
+            wh.push(add(wheelG(10), M2, 0, 0, 0, 0, 0, 0, 0.065, 0.065, 0.065, g));
+            add(tor(0.08), GL, 0, 0, 0, 0, 0, 0, 0.066, 0.066, 0.066, g);
+          }
+          // 体を走る稲妻(ときどき光る)
+          const bolts = [0, 1, 2, 3, 4].map((k) => {
+            const g = grp(bd, 0.3 - k * 0.15, 0.6, 0);
+            g.userData.nb = true;
+            add(boltG(k, 0.3), ZAP, 0, 0, 0, 0, 0, 0, 1, 1, 1, g);
+            return g;
+          });
+          const hz = glowC(bd, 0.45, 0.82, 0, 0.5, glow.clone().multiplyScalar(1.4), 0.6);
+          anim.push(() => {
+            const t = S.t;
+            wh.forEach((w) => (w.rotation.z = -t * 14));
+            bolts.forEach((g, k) => {
+              const n = Math.floor(t * 9 + k * 2.3), on = hash(n * 13 + k) > 0.45;
+              g.visible = on;
+              if (on) g.rotation.set(hash(n) * 6.28, hash(n + 3) * 6.28, hash(n + 7) * 6.28);
+            });
+            hz.scale.setScalar(0.4 + Math.max(0, Math.sin(t * 7)) * 0.3);
+          });
+        },
+        // ヘリオス・サミット・ドラゴン(伝説 Lv12): 金の鎧の太陽の竜。膜の翼2組の上に光の羽の大翼を重ねた3組の翼・
+        // 頭に山の峰の水晶の冠・背中に光線の伸びる太陽の円盤・体を巻く等高線の輪・まわりをめぐる光の粒
+        heliosDragon() {
+          const { hh, nk, tl, BP, BR } = BUILD.dragon();
+          S.w = 3.6;
+          const AU = PM({ color: lin(dark ? 0x8a6ab0 : 0xf2c650), map: pt, bumpMap: pt, bumpScale: 0.003, metalness: 1, roughness: 0.16, clearcoat: 0.9, clearcoatRoughness: 0.1, emissive: glow, emissiveIntensity: 0.12 }); // 金
+          const CRY = PM({ color: glow.clone().lerp(lin(0xffffff), 0.5), emissive: glow, emissiveIntensity: 0.55, roughness: 0.04, metalness: 0.1, clearcoat: 1, flatShading: true, transparent: true, opacity: 0.88 }); // 水晶
+          const FL = PM({ color: glow.clone().lerp(lin(0xffffff), 0.6), map: tex("feather"), side: THREE.DoubleSide, emissive: glow, emissiveIntensity: 0.9, roughness: 0.4, transparent: true, opacity: 0.9 }); // 光の羽
+          const FL2 = PM({ color: lin(0xffffff), map: tex("feather"), side: THREE.DoubleSide, emissive: glow, emissiveIntensity: 0.5, roughness: 0.4 });
+          // 3組目の翼: 光の羽の大きな翼を、膜の翼の上に重ねる
+          featherWing(root, 0.0, 0.7, 0.07, 1.2, { dih: 0.5, ph: 0.4, amp: 0.8, ft: FL, ft2: FL2 });
+          // 金の鎧: 胸・わき腹の板を何枚も重ね、肩(翼の付け根)に大きな肩当て
+          mirror(root, (g) => {
+            for (let k = 0; k < 4; k++) {
+              const x = 0.28 - k * 0.15, [cy, r] = atX(BP, BR, x);
+              add(hemi, AU, x, cy - r * 0.05, r * 0.82, -1.25, 0, 0.25, 0.1, 0.035, r * 0.75, g);
+              add(hemi, GE, x - 0.03, cy - r * 0.2, r * 0.8, -1.35, 0, 0.25, 0.07, 0.03, r * 0.5, g);
+            }
+            add(hemi, AU, 0.12, 0.68, 0.1, 0.9, 0, 0, 0.13, 0.07, 0.12, g);
+            put(hornG(0.25, 0.5), AU, [0.1, 0.72, 0.15], [-0.4, 0.8, 0.5], [0, 1, 0], 0.18, 0.18, 0.18, g);
+          });
+          // 体を巻く等高線の輪(光る紋様)
+          const cont = [0.22, 0.02, -0.18].map((x, k) => {
+            const [cy, r] = atX(BP, BR, x);
+            const o = add(annulus(0.86), RN, x, cy, 0, 0, 0, Math.PI / 2, r * 1.45, r * 1.45, r * 1.45);
+            o.userData.nb = true;
+            return o;
+          });
+          // 頭: 金の額当てと、山の峰の水晶の冠
+          add(tor(0.2), AU, 0.03, 0.05, 0, Math.PI / 2, 0, 0.2, 0.075, 0.075, 0.075, hh);
+          for (let k = 0; k < 5; k++) {
+            const z = (k - 2) * 0.03, l = 0.2 - Math.abs(k - 2) * 0.045;
+            xt(hh, CRY, [-0.02 - Math.abs(k - 2) * 0.01, 0.08, z], [-0.55, 1, z * 6], l, 0.016 - Math.abs(k - 2) * 0.002);
+          }
+          halo(hh, -0.04, 0.2, 0, 0.4, 0.6);
+          // 首すじの金の板
+          nk.js.forEach((j, k) => add(hemi, AU, 0.03, 0.05, 0, 0, 0, -0.2, 0.04, 0.03, 0.06 - k * 0.004, j));
+          // 背中の太陽の円盤: 光る輪・逆に回る魔法陣・長短の光線・外の金の炎の歯
+          const sd = grp(root, -0.12, 0.98, 0);
+          sd.rotation.y = Math.PI / 2;
+          sd.userData.nb = true;
+          add(tor(0.04), GL, 0, 0, 0, 0, 0, 0, 0.42, 0.42, 0.42, sd);
+          add(tor(0.025), AU, 0, 0, -0.01, 0, 0, 0, 0.47, 0.47, 0.47, sd);
+          const sr = add(annulus(0.8), RN, 0, 0, 0, Math.PI / 2, 0, 0, 0.4, 0.4, 0.4, sd);
+          const rays = grp(sd);
+          add(G("hrays", () => merge(Array.from({ length: 16 }, (_, k) => {
+            const a = (k / 16) * 6.2832, l = k % 2 ? 0.2 : 0.36;
+            return [gemG, new THREE.Matrix4().makeTranslation(Math.cos(a) * (0.47 + l / 2), Math.sin(a) * (0.47 + l / 2), 0).multiply(new THREE.Matrix4().makeRotationZ(a - Math.PI / 2)).multiply(new THREE.Matrix4().makeScale(0.018, l, 0.008))];
+          }))), GL, 0, 0, 0, 0, 0, 0, 1, 1, 1, rays);
+          const corona = grp(sd);
+          add(G("hcorona", () => merge(Array.from({ length: 28 }, (_, k) => {
+            const a = (k / 28) * 6.2832;
+            return [tooth, bas([Math.cos(a) * 0.47, Math.sin(a) * 0.47, 0], [Math.cos(a), Math.sin(a), 0], [0, 0, 1], 0.07, 0.022, 0.012)];
+          }))), AU, 0, 0, 0, 0, 0, 0, 1, 1, 1, corona);
+          add(sph, GL, 0, 0, 0, 0, 0, 0, 0.09, 0.09, 0.03, sd);
+          halo(sd, 0, 0, 0, 1.8, 0.35);
+          halo(sd, 0, 0, 0, 0.8, 0.6);
+          // 尾の先の太陽の宝玉
+          xt(tl.tip, CRY, [-0.12, 0, 0], [-1, 0, 0], 0.14, 0.03);
+          halo(tl.tip, -0.12, 0, 0, 0.35, 0.6);
+          // まわりをめぐる光の粒
+          const motes = Array.from({ length: 10 }, (_, k) => {
+            const g = grp(root);
+            g.userData.nb = true;
+            add(sph, GL, 0, 0, 0, 0, 0, 0, 0.014, 0.014, 0.014, g);
+            halo(g, 0, 0, 0, 0.16, 0.7);
+            return g;
+          });
+          anim.push(() => {
+            const t = S.t;
+            sr.rotation.y = -t * 0.5;
+            rays.rotation.z = t * 0.15;
+            corona.rotation.z = -t * 0.3;
+            sd.position.y = 0.98 + Math.sin(t * 1.1) * 0.01;
+            cont.forEach((o, k) => (o.rotation.x = t * (k % 2 ? -0.7 : 0.9)));
+            motes.forEach((g, k) => {
+              const a = t * (0.6 + (k % 3) * 0.15) + k * 0.628;
+              g.position.set(Math.cos(a) * (0.55 + (k % 2) * 0.12), 0.55 + Math.sin(t * 1.3 + k) * 0.25, Math.sin(a) * (0.55 + (k % 2) * 0.12));
+            });
+          });
+        },
+        // ゼニス・ヴェロ・フェニックス(伝説 Lv12): 白熱の炎の不死鳥。羽の翼の上下に炎の翼を重ねた3組の翼・背中で回る炎の車輪の光輪・
+        // 炎の冠と金の面・胸の鎧・長くたなびく炎の尾羽・舞い上がる火の粉
+        zenithPhoenix() {
+          const { hd, tg } = BUILD.bird();
+          S.w = 4.6;
+          const fc = dark ? glow.clone() : lin(0xff7a24);
+          const FI = new THREE.MeshBasicMaterial(Object.assign({ color: fc.clone().multiplyScalar(0.95), map: tex("feather"), opacity: 0.9 }, ADD)); // 炎の羽
+          const FI2 = new THREE.MeshBasicMaterial(Object.assign({ color: fc.clone().lerp(lin(0xfff0a0), 0.5).multiplyScalar(0.8), map: tex("feather"), opacity: 0.8 }, ADD));
+          const AU = PM({ color: lin(dark ? 0x8a6ab0 : 0xf2c650), map: pt, bumpMap: pt, bumpScale: 0.003, metalness: 1, roughness: 0.16, clearcoat: 0.9, emissive: glow, emissiveIntensity: 0.12 });
+          // 翼: 上の大きな炎の翼と、下の小さな炎の翼(羽の翼と合わせて3組)
+          featherWing(root, 0.03, 0.68, 0.08, 1.08, { dih: 0.5, ph: -0.4, ft: FI, ft2: FI2 });
+          featherWing(root, -0.05, 0.56, 0.08, 0.55, { dih: -0.15, ph: -1.0, amp: 0.7, ft: FI2, ft2: FI });
+          // 頭: 金の面と、後ろへ燃え上がる炎の冠
+          add(sw([[0.08, 0.075, 0], [0.13, 0.07, 0], [0.17, 0.055, 0]], [0.06, 0.05, 0.03], { nv: 16, ey: 0.45 }, "zmask"), AU, 0, 0, 0, 0, 0, 0, 1, 1, 1, hd);
+          const crown = grp(hd, 0.02, 0.1, 0);
+          crown.userData.nb = true;
+          add(G("zcrown", () => merge(Array.from({ length: 9 }, (_, k) => {
+            const a = (k - 4) * 0.16, l = 0.36 - Math.abs(k - 4) * 0.04;
+            return [tooth, bas([0, 0, Math.sin(a) * 0.04], [-1, 0.75 - Math.abs(a) * 0.4, Math.sin(a) * 0.8], [0, 1, 0], l, 0.035, 0.02)];
+          }))), FI, 0, 0, 0, 0, 0, 0, 1, 1, 1, crown);
+          halo(hd, 0.02, 0.1, 0, 0.45, 0.6);
+          // 胸の鎧(3段)と肩の金の板
+          for (let k = 0; k < 3; k++) add(hemi, k === 1 ? GE : AU, 0.2 - k * 0.07, 0.53 - k * 0.012, 0, 0, 0, -1.2 + k * 0.1, 0.1 - k * 0.012, 0.035, 0.12 - k * 0.012);
+          mirror(root, (g) => {
+            add(hemi, AU, 0.1, 0.62, 0.1, 0.9, 0, 0, 0.1, 0.05, 0.09, g);
+            put(hornG(0.25, 0.5), AU, [0.08, 0.65, 0.14], [-0.6, 0.6, 0.5], [0, 1, 0], 0.14, 0.14, 0.14, g);
+          });
+          // 背中の炎の車輪: リム・スポーク・ハブが回り、外側に炎の歯
+          const wh = grp(root, -0.14, 0.74, 0);
+          wh.rotation.y = Math.PI / 2;
+          wh.userData.nb = true;
+          const spin = grp(wh);
+          add(wheelG(28), AU, 0, 0, 0, 0, 0, 0, 0.42, 0.42, 0.42, spin);
+          add(tor(0.04), GL, 0, 0, 0, 0, 0, 0, 0.43, 0.43, 0.43, spin);
+          add(G("zflame", () => merge(Array.from({ length: 24 }, (_, k) => {
+            const a = (k / 24) * 6.2832, l = k % 2 ? 0.1 : 0.17;
+            return [tooth, bas([Math.cos(a) * 0.43, Math.sin(a) * 0.43, 0], [Math.cos(a + 0.5), Math.sin(a + 0.5), 0], [0, 0, 1], l, 0.03, 0.01)];
+          }))), FI, 0, 0, 0, 0, 0, 0, 1, 1, 1, spin);
+          add(annulus(0.7), RN, 0, 0, 0, Math.PI / 2, 0, 0, 0.3, 0.3, 0.3, wh);
+          halo(wh, 0, 0, 0, 1.6, 0.35);
+          // 炎の尾羽(長くたなびく5本)
+          for (let k = 0; k < 5; k++) {
+            const b = grp(tg, 0, 0, (k - 2) * 0.025);
+            b.rotation.set((k - 2) * 0.12, (k - 2) * 0.14, -0.05);
+            b.userData.nb = true;
+            const st = chain(b, 0, 0, 10, 0.065, [0.022, 0.006], FI, { ey: 0.3, ez: 1.5, az: 0.12, ay: 0.12, w: 3, pz: 0.55, lag: 0.04, ph: k });
+            add(featherG, FI2, 0.02, 0, 0, 0, Math.PI, 0, 0.3, 0.3, 0.45, st.tip);
+          }
+          // 舞い上がる火の粉
+          const embers = Array.from({ length: 14 }, (_, k) => {
+            const g = grp(root);
+            g.userData.nb = true;
+            glowC(g, 0, 0, 0, 0.07 + (k % 3) * 0.03, fc.clone().multiplyScalar(1.4), 0.85);
+            return g;
+          });
+          anim.push(() => {
+            const t = S.t;
+            spin.rotation.z = -t * 1.2;
+            wh.position.y = 0.74 + Math.sin(t * 1.2) * 0.012;
+            crown.rotation.z = Math.sin(t * 4) * 0.05;
+            embers.forEach((g, k) => {
+              const f = (t * (0.25 + (k % 4) * 0.05) + k * 0.071) % 1, a = k * 2.4;
+              g.position.set(-0.1 - f * 0.4 + Math.cos(a) * 0.15, 0.4 + f * 0.6, Math.sin(a) * (0.25 + f * 0.2));
+              g.scale.setScalar(1 - f * 0.7);
+            });
+          });
+        },
         golem() {
           S.w = 1.4;
           S.lift = 0.04;
@@ -12251,6 +12812,7 @@ const City = (() => {
               o.rotation.y = t * 0.5 + k;
             });
           });
+          return { hd, arms, MR, MX, core };
         },
         machine() {
           S.w = 3.1;

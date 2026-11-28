@@ -132,7 +132,7 @@ const DuelFx = (() => {
     const dead = { you: [], opp: [] };
     if (ev) {
       for (const st of ev.steps) {
-        if (st.t === "summon") marks.set(st.mon, st.how === "synchro" ? "new syn-new" : "new");
+        if (st.t === "summon") marks.set(st.mon, st.how === "synchro" || st.how === "legend" ? "new syn-new" : "new");
         if (st.t === "destroy" && st.why && !(b[st.side].field || []).includes(st.mon)) dead[st.side].push(st.mon), marks.set(st.mon, "dead");
         if (st.t === "attack") {
           if (st.result === "destroy" || st.result === "both") st.target && (dead[st.side === "you" ? "opp" : "you"].push(st.target), marks.set(st.target, "dead"));
@@ -200,8 +200,11 @@ const DuelFx = (() => {
         add(`<div class="bt-step bt-draw" style="--d:X">${st.card ? cardHtml(st.card, "mini-card") : `<div class="bt-back"></div>`}<span>${st.why ? "+1 DRAW" : "DRAW!"}</span></div>`, 0.7);
       } else if (st.t === "summon") {
         if (tSum == null) tSum = t;
-        const how = st.how === "synchro" ? "✦ SYNCHRO SUMMON ✦" : st.how === "special" || st.how === "revive" ? "SPECIAL SUMMON!" : "SUMMON!";
-        add(`<div class="bt-call ${st.how === "synchro" ? "syn" : ""}" style="--d:X">${how}<b>${st.mon.icon} ${esc(st.mon.name)} ATK ${st.mon.atk}</b></div>`, st.how === "synchro" ? 1.2 : 0.75);
+        const how = st.how === "legend" ? "★ LEGEND SUMMON ★" : st.how === "synchro" ? "✦ SYNCHRO SUMMON ✦" : st.how === "baton" ? "BATON SUMMON!" : st.how === "special" || st.how === "revive" ? "SPECIAL SUMMON!" : "SUMMON!";
+        const big = st.how === "synchro" || st.how === "legend";
+        add(`<div class="bt-call ${big ? "syn" : ""}" style="--d:X">${how}<b>${st.mon.icon} ${esc(st.mon.name)} ATK ${st.mon.atk}</b></div>`, st.how === "legend" ? 1.6 : big ? 1.2 : 0.75);
+      } else if (st.t === "baton") {
+        add(`<div class="bt-call tune" style="--d:X">BATON TOUCH!<small>${esc(st.from.join(" + "))} → ${esc(st.to)}</small></div>`, 0.9);
       } else if (st.t === "tune") {
         add(`<div class="bt-call tune" style="--d:X">TUNING!<small>${esc(st.from.join(" + "))} = Lv${st.lv}</small></div>`, 0.9);
       } else if (st.t === "spell") {

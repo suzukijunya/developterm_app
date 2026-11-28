@@ -45,7 +45,7 @@
         ${th ? `<button type="button" data-use="">はじめのデッキに戻す</button>` : ""}
         <button type="button" id="cd-show">デッキの中身を見る</button>
       </div>
-      <div class="cd-decklist" id="cd-decklist" hidden>${deckList(d.keys)}<div><b>シンクロ</b>: ${d.extra.map((c) => `<span>${c.icon} ${esc(c.name)}(Lv${c.lv})</span>`).join("")}</div></div>
+      <div class="cd-decklist" id="cd-decklist" hidden>${deckList(d.keys)}<div><b>シンクロ</b>: ${d.extra.map((c) => `<span>${c.icon} ${esc(c.name)}(Lv${c.lv})</span>`).join("")}</div>${(Battle.LEGENDS || []).map((c) => `<div><b>伝説</b>: <span>${c.icon} ${esc(c.name)}(Lv${c.lv}・ATK${c.atk})</span> ${esc(c.cond)}</div>`).join("")}</div>
       ${pick ? `<p>「${esc(pick.name)}」: ${esc(CardGen.FOCUS_JA[pick.focus])}(${pick.attr}属性・250枚)</p>` : `<p>テーマを選ぶと、そのテーマのデッキに替えられます。ライバルも、これらのテーマのデッキを使ってきます。</p>`}`;
   }
 

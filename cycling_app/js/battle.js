@@ -15,6 +15,7 @@ const Battle = (() => {
   const HAND0 = 5;
   const SPC_MAX = 12;
   const DMG = 0.55; // 戦闘ダメージの倍率(1人のライバルと長く競り合うように)
+  const SPRINT_MS = 27 / 3.6; // スプリント: 2ターン(220m)の区間を、信号待ちも込みで平均27km/h以上で走り抜けること
 
   // ---------- カード ----------
   // kind: monster / spell(スピード・スペル。SPCが cost 以上で使える)/ trap(伏せてから相手の行動に割り込む)
@@ -31,6 +32,15 @@ const Battle = (() => {
     cadence: C({ kind: "monster", name: "ケイデンス・シンクロン", icon: "🎵", lv: 3, atk: 1000, tuner: true, fx: "callLow", text: "チューナー。召喚すると、手札のLv3以下を1体特殊召喚" }),
     carbon: C({ kind: "monster", name: "カーボン・ドラゴン", icon: "🐉", lv: 6, atk: 2400, need: 5, text: "SPCが5以上なら召喚できる" }),
     rabbit: C({ kind: "monster", name: "ドラフティング・ラビット", icon: "🐇", lv: 2, atk: 600, fx: "draw1", text: "召喚すると1枚ドロー" }),
+    // --- 高レベル(Lv8〜10): SPCに加えて「バトン」(自分の場のモンスターを墓地へ送る)が要る。tribute = バトンの数 ---
+    // 山の巨人(ヒルクライム): 実際に登った高さで強くなる
+    gigas: C({ kind: "monster", name: "グランピーク・ギガス", icon: "🏔️", lv: 8, atk: 2500, need: 7, tribute: 1, e: [{ on: "cont", do: "climbUp", n: 100, max: 1000 }, { on: "cont", do: "guard" }], text: "SPC7以上・バトン1体で召喚。このライドで登った高さ10mごとに攻撃力+100(最大+1000)。1ターンに1度、戦闘では破壊されない" }),
+    // 夜道の亡霊(ナイトライド): 夜に走っていると強い。ライトで相手を目くらまし
+    lantern: C({ kind: "monster", name: "ミッドナイト・ランタン・レイス", icon: "🏮", lv: 8, atk: 2500, need: 7, tribute: 1, e: [{ on: "summon", do: "weakenAll", n: 400 }, { on: "cont", do: "night", n: 600 }], text: "SPC7以上・バトン1体で召喚。召喚すると、相手のモンスター全部の攻撃力-400。夜(18時〜翌5時)に走っているあいだ攻撃力+600" }),
+    // 時計じかけの騎士(タイムトライアル): ゴーストより速く走った区間は2回攻撃
+    chrono: C({ kind: "monster", name: "クロノ・トライアル・ゼファー", icon: "⏱️", lv: 9, atk: 2900, need: 9, tribute: 2, e: [{ on: "cont", do: "ttTwin" }], text: "SPC9以上・バトン2体で召喚。前の区間をゴーストより速く走っていたら、1ターンに2回攻撃できる" }),
+    // 雷のサイ(スプリント): 現れたときの突進で、弱いモンスターをまとめて吹き飛ばす
+    rhino: C({ kind: "monster", name: "ボルテックス・スプリント・ライノ", icon: "🦏", lv: 10, atk: 3200, need: 10, tribute: 2, e: [{ on: "summon", do: "sweep", n: 1800 }], text: "SPC10以上・バトン2体で召喚。召喚すると、相手の攻撃力1800以下のモンスターを全部破壊する" }),
     slip: C({ kind: "spell", name: "スリップストリーム", icon: "🌀", cost: 2, fx: "draw2", text: "Sp(2) 2枚ドロー" }),
     boost: C({ kind: "spell", name: "アクセル・ブースト", icon: "⚡", cost: 3, fx: "atk1000", text: "Sp(3) このターン、モンスター1体の攻撃力+1000" }),
     puncture: C({ kind: "spell", name: "パンク・ブレイク", icon: "💥", cost: 4, fx: "destroy", text: "Sp(4) 相手のいちばん強いモンスターを破壊" }),
@@ -80,20 +90,35 @@ const Battle = (() => {
     ],
   };
   const ACE = { name: "ソニック・ストリーム・ドラゴン", icon: "🐲", lv: 10, atk: 3500, synchro: true, ace: true, fx: "pierce", text: "運命が呼ぶエース。攻撃した後、相手に500ダメージ" };
+  // 伝説のモンスター(デッキにもエクストラにも入らない。1ライドに1度だけ、走りとデュエルの条件がそろうと現れる)
+  // req: elev=このライドで登った高さ(m) / km=走った距離 / sprint=スプリントの回数 / grave=墓地のモンスターの数 / behind=LPが相手より少ない
+  //      matLv=このレベル以上のモンスターにバトンを渡す / matSyn=シンクロモンスターにバトンを渡す
+  // ライバルは、あなたがゴーストより2割以上遅れた区間を自分のスプリントとして数え、回数は3倍いる
+  const LEGENDS = [
+    { id: "helios", name: "ヘリオス・サミット・ドラゴン", icon: "🌄", lv: 12, atk: 4000, legend: true, req: { elev: 100, grave: 5, matLv: 8 },
+      e: [{ on: "summon", do: "nuke" }, { on: "cont", do: "guard" }],
+      cond: "このライドで100m以上登り、墓地にモンスターが5体以上いるとき、場のLv8以上のモンスター1体からバトンを受けて現れる(1ライドに1度)",
+      text: "伝説。召喚すると、相手のモンスターを全部破壊する。1ターンに1度、戦闘では破壊されない" },
+    { id: "zenith", name: "ゼニス・ヴェロ・フェニックス", icon: "☄️", lv: 12, atk: 4500, legend: true, req: { km: 8, sprint: 4, behind: true, matSyn: true },
+      e: [{ on: "summon", do: "clearSets" }, { on: "hit", do: "burn", n: 1000 }],
+      cond: "このライドで8km以上走り、スプリント(220mを平均27km/h以上)を4回決め、LPが相手より少ないとき、場のシンクロモンスター1体からバトンを受けて現れる(1ライドに1度)",
+      text: "伝説。召喚すると、相手の伏せカードを全部破壊する。攻撃した後、相手に1000ダメージ" },
+  ];
   const list = (o) => Object.entries(o).flatMap(([k, n]) => Array(n).fill(k));
-  const YOU_DECK = list({ sprocket: 4, paladin: 2, chainwolf: 3, spoke: 2, falcon: 3, cadence: 2, carbon: 2, rabbit: 2, slip: 2, boost: 3, puncture: 2, downhill: 1, rerun: 2, reflect: 3, counter: 2, discbrake: 2, chainreact: 2, tailwind: 1 });
+  // 高レベル4種は1枚ずつ(エアロ・ファルコン・スポーク・ガーディアン・カウンター・ドラフト・チェーン・リアクションを1枚ずつ減らして40枚)
+  const YOU_DECK = list({ sprocket: 4, paladin: 2, chainwolf: 3, spoke: 1, falcon: 2, cadence: 2, carbon: 2, rabbit: 2, gigas: 1, lantern: 1, chrono: 1, rhino: 1, slip: 2, boost: 3, puncture: 2, downhill: 1, rerun: 2, reflect: 3, counter: 1, discbrake: 2, chainreact: 1, tailwind: 1 });
   // ライバル(デッキの特徴ごと)。どのデッキも40枚
   const FOES = [
     { id: "sprint", name: "疾風のアキラ", deckName: "ゼロヨン・スプリント", style: "攻撃力の高いモンスターで押し切る", icon: "🏎️",
-      deck: list({ sprinter: 4, breakaway: 3, falcon: 3, lead: 3, rabbit: 3, sprocket: 2, nitro: 4, rush: 2, boost: 3, puncture: 2, slip: 3, pothole: 2, caution: 2, reflect: 2, counter: 2 }) },
+      deck: list({ sprinter: 4, breakaway: 3, falcon: 2, lead: 3, rabbit: 3, sprocket: 2, rhino: 1, chrono: 1, nitro: 4, rush: 2, boost: 2, puncture: 2, slip: 3, pothole: 2, caution: 2, reflect: 2, counter: 2 }) },
     { id: "trap", name: "罠師ミオ", deckName: "トラップ・ペロトン", style: "罠を何枚も伏せて、チェーンで返してくる", icon: "🕸️",
-      deck: list({ spoke: 3, sprocket: 3, lead: 3, rabbit: 2, falcon: 2, slip: 3, rerun: 2, pothole: 3, caution: 3, jammer: 3, mirror: 2, chainreact: 3, counter: 3, reflect: 3, discbrake: 2 }) },
+      deck: list({ spoke: 3, sprocket: 3, lead: 3, rabbit: 2, falcon: 1, lantern: 1, slip: 3, rerun: 2, pothole: 3, caution: 3, jammer: 3, mirror: 2, chainreact: 3, counter: 3, reflect: 3, discbrake: 2 }) },
     { id: "climb", name: "鉄壁のゲン", deckName: "ヒルクライム・ウォール", style: "固い壁モンスターとLP回復で粘る", icon: "🗿",
-      deck: list({ wall: 4, switchback: 4, spoke: 3, sprocket: 3, lead: 3, falcon: 2, aid: 4, summit: 2, slip: 3, rerun: 2, caution: 3, tailwind: 3, reflect: 2, counter: 2 }) },
+      deck: list({ wall: 4, switchback: 4, spoke: 3, sprocket: 3, lead: 3, gigas: 2, aid: 4, summit: 2, slip: 3, rerun: 2, caution: 3, tailwind: 3, reflect: 2, counter: 2 }) },
     { id: "burn", name: "爆走のリョウ", deckName: "バーン・エキゾースト", style: "ダメージを与えるカードで直接LPを削る", icon: "🔥",
-      deck: list({ flame: 4, lead: 3, sprocket: 3, rabbit: 3, falcon: 2, exhaust: 4, overheat: 3, downhill: 3, slip: 3, nitro: 2, chainreact: 3, pothole: 2, jammer: 2, caution: 3 }) },
+      deck: list({ flame: 4, lead: 3, sprocket: 3, rabbit: 3, falcon: 1, lantern: 1, exhaust: 4, overheat: 3, downhill: 3, slip: 3, nitro: 2, chainreact: 3, pothole: 2, jammer: 2, caution: 3 }) },
     { id: "sync", name: "同調のカイ", deckName: "シンクロン・ストリーム", style: "チューナーを並べて次々にシンクロ召喚する", icon: "🎼",
-      deck: list({ sync1: 4, lead: 3, cadence: 2, gear: 3, sprocket: 3, paladin: 2, falcon: 3, slip: 3, rerun: 3, nitro: 2, puncture: 2, caution: 2, jammer: 3, reflect: 3, mirror: 2 }) },
+      deck: list({ sync1: 4, lead: 3, cadence: 2, gear: 3, sprocket: 3, paladin: 2, falcon: 2, chrono: 1, slip: 3, rerun: 3, nitro: 2, puncture: 2, caution: 2, jammer: 3, reflect: 3, mirror: 2 }) },
   ];
 
   // ---------- 10,000枚のカード(CardGen)を、同じ仕組みで使う ----------
@@ -241,6 +266,15 @@ const Battle = (() => {
       case "destroy": { const t = strongest(O.field); return t && destroy(b, os, t, steps, `${src.name}で`); }
       case "snipe": { const t = weakest(O.field); return t && destroy(b, os, t, steps, `${src.name}で`); }
       case "sweep": { for (const t of O.field.filter((m) => m.atk <= n)) destroy(b, os, t, steps, `${src.name}で`); return; }
+      case "nuke": { for (const t of O.field.slice()) destroy(b, os, t, steps, `${src.name}で`); return; }
+      case "clearSets": {
+        if (!O.sets.length) return;
+        const k = O.sets.length;
+        O.grave.push(...O.sets);
+        O.sets = [];
+        say(`相手の伏せカード${k}枚を全部破壊!`);
+        return steps.push({ t: "unset", side: os, n: k });
+      }
       case "weaken": { const t = strongest(O.field); if (!t) return; t.atk = Math.max(0, t.atk - n); return say(`${t.name}の攻撃力-${n}(${t.atk})`); }
       case "weakenAll": { if (!O.field.length) return; for (const t of O.field) t.atk = Math.max(0, t.atk - n); return say(`相手のモンスター全部の攻撃力-${n}`); }
       case "boost": { const t = target || strongest(P.field); if (!t) return; t.boost = (t.boost || 0) + n; return steps.push({ t: "effect", side: s, text: `${t.name}の攻撃力+${n}!` }); }
@@ -308,6 +342,8 @@ const Battle = (() => {
       else if (e.do === "rage" && P.lp < O.lp) a += e.n;
       else if (e.do === "spcUp") a += e.n * P.spc;
       else if (e.do === "wall" && defending) a += e.n;
+      else if (e.do === "climbUp") a += Math.min(e.max || 1000, Math.floor(((b.rs && b.rs.elev) || 0) / 10) * e.n);
+      else if (e.do === "night" && b.rs && b.rs.night) a += e.n;
     }
     for (const x of P.field) if (x !== m) for (const e of effs(x)) if (e.on === "cont" && e.do === "aura") a += e.n;
     return Math.max(0, a);
@@ -441,6 +477,60 @@ const Battle = (() => {
     return true;
   }
 
+  // バトン召喚(高レベル): 自分の場のモンスター(シンクロ・伝説は使わない)を、弱い順に c.tribute 体だけ墓地へ送って出す。
+  // 送るモンスターより800以上強くならないなら出さない(null)
+  function batonMats(P, c) {
+    if (!c.tribute) return [];
+    const f = P.field.filter((m) => !m.synchro && !m.legend).sort((x, y) => x.atk - y.atk).slice(0, c.tribute);
+    return f.length === c.tribute && c.atk >= Math.max(...f.map((m) => m.atk)) + 800 ? f : null;
+  }
+  function baton(b, s, steps, mats, to, legend) {
+    for (const m of mats) destroy(b, s, m, [], "", { quiet: true, mat: true });
+    steps.push({ t: "baton", side: s, mats: mats.map((m) => m.uid), from: mats.map((m) => `${m.name}(Lv${m.lv})`), to, legend: !!legend });
+  }
+
+  // ---------- 伝説のモンスター ----------
+  // 条件ごとの進み具合。rideOk: 走りの条件(登り・距離・スプリント)はそろった
+  function legendCheck(b, s, L) {
+    const P = b[s], O = b[other(s)], rs = b.rs || {}, q = L.req, items = [];
+    const spr = s === "you" ? b.sprY || 0 : Math.floor((b.sprO || 0) / 3);
+    if (q.elev) items.push({ label: `登り${q.elev}m`, now: Math.floor(rs.elev || 0), goal: q.elev, unit: "m", ride: true });
+    if (q.km) items.push({ label: `${q.km}km走る`, now: Math.floor((rs.km || 0) * 10) / 10, goal: q.km, unit: "km", ride: true });
+    if (q.sprint) items.push({ label: `スプリント${q.sprint}回`, now: spr, goal: q.sprint, unit: "回", ride: true });
+    if (q.grave) items.push({ label: `墓地のモンスター${q.grave}体`, now: P.grave.filter((k) => POOL[k] && POOL[k].kind === "monster").length, goal: q.grave, unit: "体" });
+    if (q.behind) items.push({ label: "LPが相手より少ない", now: P.lp < O.lp ? 1 : 0, goal: 1 });
+    let mat = null;
+    if (q.matLv) (mat = strongest(P.field.filter((m) => !m.legend && !m.ace && (m.lv || 0) >= q.matLv))), items.push({ label: `場にLv${q.matLv}以上`, now: mat ? 1 : 0, goal: 1 });
+    if (q.matSyn) (mat = strongest(P.field.filter((m) => m.synchro && !m.ace && !m.legend))), items.push({ label: "場にシンクロ", now: mat ? 1 : 0, goal: 1 });
+    const done = (i) => i.now >= i.goal;
+    return { ok: items.every(done), rideOk: items.filter((i) => i.ride).every(done), items, mat, used: !!(b.legUsed && b.legUsed[s + ":" + L.id]) };
+  }
+  // 条件がそろっていれば、バトンを受けて現れる(1ライドに1度)。走りの条件がそろった時は、残りの条件を知らせる
+  function tryLegend(b, s, steps) {
+    const used = b.legUsed || (b.legUsed = {}), hint = b.legHint || (b.legHint = {});
+    for (const L of LEGENDS) {
+      const r = legendCheck(b, s, L);
+      if (r.used) continue;
+      if (s === "you" && r.rideOk && !hint[L.id]) {
+        hint[L.id] = 1;
+        const left = r.items.filter((i) => i.now < i.goal).map((i) => i.label);
+        steps.push({ t: "effect", side: "you", legendHint: L.id, text: `🔓 伝説の封印がひとつ解けた! ${L.name}${left.length ? `(あと: ${left.join("・")})` : ""}` });
+      }
+      if (!r.ok || !r.mat) continue;
+      used[s + ":" + L.id] = 1;
+      steps.push({ t: "effect", side: s, legend: L.id, text: `${s === "you" ? "" : `${foeOf(b).name}の`}伝説の召喚条件、達成! ${r.items.map((i) => i.label).join("・")}` });
+      baton(b, s, steps, [r.mat], L.name, true);
+      summon(b, s, steps, Object.assign({}, L, { uid: uid(), key: undefined }), "legend");
+      return true;
+    }
+    return false;
+  }
+  // 画面に出す進み具合(自分の分)
+  function legendStatus(ride) {
+    const b = state(ride);
+    return LEGENDS.map((L) => Object.assign({ id: L.id, name: L.name, icon: L.icon, cond: L.cond }, legendCheck(b, "you", L), { mat: undefined }));
+  }
+
   // 手札のモンスターを出す順番を決める点数
   function summonScore(c, P, haveTuner) {
     let sc = c.atk + (c.need ? 600 : 0) + (c.tuner && !haveTuner && P.field.length ? 1000 : 0);
@@ -465,20 +555,30 @@ const Battle = (() => {
     if ((i = hasSpell("setTrap")) >= 0 && P.sets.length < SETS) castSpell(b, s, steps, i);
     if ((i = hasSpell("extra")) >= 0 && P.hand.filter((k) => POOL[k].kind === "monster").length >= 2) castSpell(b, s, steps, i);
     // 通常召喚(ふつうは1回)。シンクロにつながる組み合わせを優先
-    for (let n = 1 + (P.extraSummon || 0); n > 0 && P.field.length < ZONES; n--) {
-      const monsters = P.hand.map((k, j) => ({ k, j, c: POOL[k] })).filter((x) => x.c.kind === "monster" && (!x.c.need || P.spc >= x.c.need));
+    // 高レベルは、場のモンスターからバトンを受けて出す(ゾーンが埋まっていても出せる)
+    for (let n = 1 + (P.extraSummon || 0); n > 0; n--) {
+      const monsters = P.hand
+        .map((k, j) => ({ k, j, c: POOL[k] }))
+        .filter((x) => x.c.kind === "monster" && (!x.c.need || P.spc >= x.c.need))
+        .map((x) => Object.assign(x, { mats: batonMats(P, x.c) }))
+        .filter((x) => x.mats && (x.c.tribute || P.field.length < ZONES));
       if (!monsters.length) break;
       const haveTuner = P.field.some((m) => m.tuner);
-      monsters.sort((x, y) => summonScore(y.c, P, haveTuner) - summonScore(x.c, P, haveTuner));
+      // バトンに出すモンスターの分は、点数から引く(シンクロの素材を安易に使わない)
+      const sc = (x) => summonScore(x.c, P, haveTuner) - x.mats.reduce((a, m) => a + m.atk * 0.6 + (m.tuner ? 900 : 0), 0);
+      monsters.sort((x, y) => sc(y) - sc(x));
       const pickM = monsters[0];
       P.hand.splice(pickM.j, 1);
-      summon(b, s, steps, mon(pickM.k), "normal");
+      if (pickM.mats.length) baton(b, s, steps, pickM.mats, pickM.c.name);
+      summon(b, s, steps, mon(pickM.k), pickM.mats.length ? "baton" : "normal");
     }
     P.extraSummon = 0;
     // 墓地から
     if ((i = hasSpell("revive")) >= 0 && P.field.length < ZONES && P.grave.some((g) => POOL[g] && POOL[g].kind === "monster")) castSpell(b, s, steps, i);
     // シンクロ(2回まで)
     for (let n = 0; n < 2 && trySynchro(b, s, steps); n++);
+    // 伝説(条件がそろったとき)
+    tryLegend(b, s, steps);
     // 相手のほうが強いモンスターを出していたら、どかす・弱らせる
     for (let n = 0; n < 2; n++) {
       const myTop = Math.max(0, ...P.field.map((m) => power(b, s, m)));
@@ -510,7 +610,8 @@ const Battle = (() => {
     const all = P.hand.findIndex((k) => POOL[k].kind === "spell" && main(POOL[k]).do === "boostAll" && P.spc >= (POOL[k].cost || 0));
     if (all >= 0 && P.field.length >= 2 && (O.field.length || O.lp <= 3500)) castSpell(b, s, steps, all);
     const queue = [];
-    for (const m of P.field.slice().sort((x, y) => y.atk - x.atk)) (queue.push(m), has(m, "cont", "twin") && queue.push(m));
+    // 2回攻撃: twin はいつも、ttTwin は前の区間をゴーストより速く走れたとき(ライバルは、あなたが遅かったとき)
+    for (const m of P.field.slice().sort((x, y) => y.atk - x.atk)) (queue.push(m), (has(m, "cont", "twin") || (has(m, "cont", "ttTwin") && ratio >= 1)) && queue.push(m));
     for (const m of queue) {
       if (!P.field.includes(m) || O.lp <= 0) continue;
       let target = O.field.filter((t) => pw(m) > df(t)).sort((x, y) => y.atk - x.atk)[0] || null;
@@ -611,10 +712,16 @@ const Battle = (() => {
     if (b.turn % 2 === 1) {
       const pace = (ride.distance - b.segD) / Math.max(1, (t - b.segT) / 1000);
       b.ratio = b.turn === 1 ? 1 : clamp(pace / ghostSpeed, 0.8, 1.25);
+      // スプリントの回数(伝説の条件)。ライバルは、あなたがゴーストより2割以上遅れた区間を数える
+      if (b.turn > 1 && pace >= SPRINT_MS) b.sprY = (b.sprY || 0) + 1;
+      if (b.turn > 1 && pace / ghostSpeed <= 0.8) b.sprO = (b.sprO || 0) + 1;
       b.segD = ride.distance;
       b.segT = t;
     }
     const ratio = b.ratio || 1;
+    // 走りの記録(高レベル・伝説の効果と条件に使う)。夜 = 18時〜翌5時
+    const hr = new Date(t).getHours();
+    b.rs = { km: ride.distance / 1000, elev: ride.elevGain || 0, night: hr >= 18 || hr < 5 };
     const side = b.turn % 2 ? "you" : "opp";
     const other = side === "you" ? "opp" : "you";
     const P = b[side];
@@ -679,11 +786,12 @@ const Battle = (() => {
     if (destiny) tags.push("destiny");
     if (lp0.you > 3000 && b.you.lp <= 3000 && b.you.lp > 0) tags.push("pinch");
     if (steps.some((x) => x.t === "summon" && x.how === "synchro")) tags.push("synchro");
-    if (steps.some((x) => x.t === "summon" && (x.mon.atk >= 2500 || x.how === "ace") && x.how !== "synchro")) tags.push("ace");
+    if (steps.some((x) => x.t === "summon" && (x.mon.atk >= 2500 || x.how === "ace") && x.how !== "synchro" && x.how !== "legend")) tags.push("ace");
+    if (steps.some((x) => x.t === "summon" && x.how === "legend")) tags.push("legend");
     if (steps.some((x) => x.t === "chain" && x.links.length >= 3)) tags.push("bigchain");
     const dmg = Math.max(lp0.you - b.you.lp, lp0.opp - b.opp.lp);
     if (dmg >= 2000) tags.push("bigdmg");
-    const W = { win: 10, lose: 8, reversal: 9, reversed: 7, destiny: 9, pinch: 6, synchro: 5, ace: 4, bigchain: 5, bigdmg: 3 };
+    const W = { win: 10, lose: 8, reversal: 9, reversed: 7, destiny: 9, pinch: 6, synchro: 5, ace: 4, bigchain: 5, bigdmg: 3, legend: 10 };
     const score = tags.reduce((a, t) => a + W[t], 0);
     return { tags, score, dmg, side };
   }
@@ -709,7 +817,7 @@ const Battle = (() => {
     const th = myTheme();
     return { th, keys: th ? G.deck(th) : YOU_DECK, extra: th ? G.extra(th) : SYNCHROS.you };
   };
-  return { LP0, ZONES, STEP_M, FOES, POOL, YOU_DECK, SYNCHROS, ACE, state, deal, step, verdict, summary, foeOf, cardOf, effs, myDeck };
+  return { LP0, ZONES, STEP_M, FOES, POOL, YOU_DECK, SYNCHROS, ACE, LEGENDS, legendStatus, state, deal, step, verdict, summary, foeOf, cardOf, effs, myDeck };
 })();
 
 if (typeof module !== "undefined") module.exports = Battle;

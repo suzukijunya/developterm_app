@@ -45,6 +45,11 @@ const DuelLines = (() => {
     attack: (mon, side, direct) => (side === "you" ? [`行け、${mon}! ${direct ? "ダイレクトアタック!" : "攻撃!"}`, "you", "shout"] : [`${mon}、攻撃だ!`, "opp", "shout"]),
     glareStart: (foeName) => [`${foeName}…勝負だ!`, "you", "low"],
     chant: (text, side) => [text, side, "shout"],
+    // バトン召喚(高レベル)と伝説の召喚
+    batonCall: (mon, side) => (side === "you" ? [`バトンタッチ! 想いを受け継げ、${mon}!`, "you", "shout"] : [`バトンは渡った…来い、${mon}!`, "opp", "low"]),
+    legendSeal: (side) => (side === "you" ? ["走りが、封印を解いた…! 伝説が目を覚ます!", "you", "low"] : ["この走り…伝説の封印が解ける…!", "opp", "low"]),
+    legendChant: (side) => (side === "you" ? ["道の果てに眠る伝説よ、今こそ目覚めろ! 伝説召喚!", "you", "shout"] : ["封じられた伝説よ、我が前に現れよ…伝説召喚!", "opp", "shout"]),
+    legendCry: (mon, side) => (side === "you" ? [`これが俺の走りの答えだ! ${mon}!!`, "you", "shout"] : [`伝説の…${mon}だと…!?`, "you", "low"]),
   };
 
   // 話す可能性のあるセリフを全部(音声パック用)。ctx: { partner: 相棒の名前 }
@@ -87,6 +92,15 @@ const DuelLines = (() => {
       add(L.aceCall(m.name, "opp"));
       if (typeof Board !== "undefined") add(L.chant(Board.chant(m, "opp"), "opp"));
     }
+    // 伝説(自分もライバルも呼べる)
+    for (const s of ["you", "opp"]) (add(L.legendSeal(s)), add(L.legendChant(s)));
+    for (const m of B.LEGENDS || []) {
+      for (const s of ["you", "opp"]) (add(L.legendCry(m.name, s)), add(L.attack(m.name, s, true)));
+      add(L.attack(m.name, "you", false));
+      if (typeof Board !== "undefined") (add(L.chant(Board.chant(m, "you"), "you")), add(L.chant(Board.chant(m, "opp"), "opp")));
+    }
+    // バトン召喚の高レベル
+    for (const m of Object.values(P).filter((c) => c.kind === "monster" && c.tribute && !c.th)) for (const s of ["you", "opp"]) add(L.batonCall(m.name, s));
     const destiny = P.destiny;
     if (destiny) add(L.activate(destiny.name));
     return dedupe(out);

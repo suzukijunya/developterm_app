@@ -344,6 +344,37 @@
 /* 漫画風のカットイン(.bmanga は盤面のCSS)。見せ場では黒帯の内側に収める */
 .cn-cam > .bmanga { animation: none; }
 
+/* ⑥' 伝説の召喚: 夜明けの空 → 召喚条件の封印が並んで割れる → 何重もの輪と太い光の柱 → 巨大な姿 → LEGEND */
+.cn-dawn { inset: 0; background: radial-gradient(80% 60% at 50% 110%, rgba(255, 236, 170, 0.95) 0, rgba(255, 150, 60, 0.6) 28%, rgba(160, 50, 120, 0.35) 52%, transparent 76%); mix-blend-mode: screen; animation: cn-dawn 3.6s ease-out both; }
+@keyframes cn-dawn { 0% { opacity: 0; transform: translateY(30vh); } 40% { opacity: 0.7; } 55% { opacity: 1; transform: none; } 100% { opacity: 0.85; } }
+.cn-rays { left: 50vw; top: 50vh; width: 0; height: 0; animation: cn-rot 14s linear infinite; }
+.cn-rays i { position: absolute; left: -2.2vh; top: -120vh; width: 4.4vh; height: 120vh; transform-origin: 50% 100%; background: linear-gradient(0deg, rgba(var(--hir), 0.9), rgba(var(--c1r), 0.25) 50%, transparent); mix-blend-mode: screen; filter: blur(0.8vh); opacity: 0; animation: cn-ray 2.2s 1.5s ease-out both; }
+.cn-rays i:nth-child(1) { transform: rotate(0deg); } .cn-rays i:nth-child(2) { transform: rotate(60deg); } .cn-rays i:nth-child(3) { transform: rotate(120deg); } .cn-rays i:nth-child(4) { transform: rotate(180deg); } .cn-rays i:nth-child(5) { transform: rotate(240deg); } .cn-rays i:nth-child(6) { transform: rotate(300deg); }
+@keyframes cn-ray { 0% { opacity: 0; height: 0; } 20% { opacity: 1; } 100% { opacity: 0.55; height: 120vh; } }
+.cn-seals { left: 0; right: 0; top: 40vh; height: 0; z-index: 3; }
+.cn-seal { position: absolute; left: calc(50vw + var(--k) * 23vw); top: 0; width: 0; height: 0; }
+.cn-seal i { position: absolute; left: -10vh; top: -10vh; width: 20vh; height: 20vh; border-radius: 50%; border: 0.5vh solid var(--hi); background: radial-gradient(circle, rgba(var(--hir), 0.5), rgba(var(--c1r), 0.25) 50%, rgba(0, 0, 0, 0.3) 72%); box-shadow: 0 0 3vh var(--c1), inset 0 0 3vh var(--c2); animation: cn-seal 1.7s calc(0.25s + var(--i) * 0.22s) cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+.cn-seal i::before { content: "\2713"; position: absolute; inset: 0; display: grid; place-items: center; font-weight: 900; font-size: 11vh; line-height: 1; color: #fff; text-shadow: 0 0 2vh var(--c2); animation: cn-check 0.3s calc(0.55s + var(--i) * 0.22s) cubic-bezier(0.2, 1.8, 0.4, 1) both; }
+.cn-seal span { position: absolute; left: -11vw; width: 22vw; top: 11.5vh; text-align: center; font-weight: 900; font-size: min(3vh, 1.9vw); line-height: 1.25; color: #fff; text-shadow: 0 0 1.2vh var(--c1), 0.2vh 0.2vh 0 #000; animation: cn-matn 1.7s calc(0.25s + var(--i) * 0.22s) both; }
+@keyframes cn-seal { 0% { transform: scale(0) rotate(-90deg); opacity: 0; } 18% { transform: none; opacity: 1; } 70% { transform: none; opacity: 1; filter: none; } 100% { transform: scale(2.2); opacity: 0; filter: brightness(4); } }
+@keyframes cn-check { from { transform: scale(3); opacity: 0; } }
+.cn-mat.lg { animation-duration: 1.5s; }
+.cn-gates.lg i { border-color: var(--hi); border-width: 0.9vh; }
+.cn-gates.lg i:nth-child(5) { animation-delay: 1.05s; } .cn-gates.lg i:nth-child(6) { animation-delay: 1.25s; animation-duration: 0.7s; }
+.cn-stars.lg b { animation-delay: calc(0.5s + var(--i) * 0.06s), 1.45s; }
+.cn-pillar.lg { width: 70vh; margin-left: -35vh; animation: cn-pillar-lg 1.6s 1.6s ease-out both; }
+@keyframes cn-pillar-lg { 0% { transform: scaleX(0); opacity: 0; } 15% { transform: scaleX(1.7); opacity: 1; } 100% { transform: scaleX(0.4); opacity: 0.18; } }
+/* 姿の後ろを少し暗くして、金の背景に埋もれないように */
+.cn-born.lg::before { content: ""; position: absolute; left: 20%; right: 20%; top: 18%; bottom: 0; background: radial-gradient(closest-side, rgba(20, 8, 0, 0.55), transparent); }
+.cn-born.lg { animation-delay: 1.7s; }
+.cn-mon.born.legend { top: 22vh; height: 70vh; }
+.cn-mon.born.legend .cn-monb { width: 82vh; height: 70vh; font-size: 62vh; animation: cn-born-lg 1.7s 1.7s cubic-bezier(0.2, 1, 0.3, 1) both; filter: drop-shadow(0 0 0.3vh #fff) drop-shadow(0 0 3vh rgba(255, 190, 70, 0.55)) drop-shadow(0 1vh 3vh rgba(0, 0, 0, 0.6)); }
+@keyframes cn-born-lg { from { transform: scale(0.2) translateY(20vh); filter: brightness(8); } 40% { filter: brightness(1.6); } }
+.cn-synt.lg { top: 7vh; }
+.cn-kt.syn.lg { --d: 1.9s; font-size: min(15vh, 10vw); }
+.cn-synt.lg p { animation-delay: 2.25s; }
+.cn-flash.lg { animation-delay: 1.65s; animation-duration: 0.8s; }
+
 @media (prefers-reduced-motion: reduce) { .cine *, .cine, .cine *::before, .cine *::after { animation-duration: 0.01s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; } }
 
 /* ---------- 縦長の画面(スマホ) ---------- */
@@ -378,6 +409,9 @@
   .cn-mon.born { top: 34vh; height: 42vh; }
   .cn-mon.born .cn-monb { width: 84vw; height: 84vw; font-size: 74vw; }
   .cn-synt { top: 13vh; } .cn-kt.syn { font-size: 16vw; } .cn-synt p { font-size: 4.6vw; letter-spacing: 0.2em; }
+  .cn-seal { left: calc(50vw + var(--k) * 22vw); } .cn-seal i { left: -8.5vw; top: -8.5vw; width: 17vw; height: 17vw; } .cn-seal i::before { font-size: 9vw; } .cn-seal span { left: -11vw; width: 22vw; top: 9.5vw; font-size: 2.8vw; }
+  .cn-mon.born.legend { top: 26vh; height: 52vh; } .cn-mon.born.legend .cn-monb { width: 104vw; height: 104vw; font-size: 90vw; }
+  .cn-kt.syn.lg { font-size: 18vw; } .cn-pillar.lg { width: 70vw; margin-left: -35vw; }
   .cn-split.you { clip-path: polygon(0 0, 62% 0, 38% 100%, 0 100%); } .cn-split.opp { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
   .cn-seam i { clip-path: polygon(61% 0, 63% 0, 39% 100%, 37% 100%); animation-name: cn-seam-p; }
   .cn-av.split { width: 76vw; height: 60vh; bottom: 5vh; }

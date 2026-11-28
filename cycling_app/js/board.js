@@ -20,6 +20,14 @@ const Board = (() => {
     "ケイデンス・ナイト": "回転のリズムよ、剣に宿れ! シンクロ召喚! 舞え、レベル6! ケイデンス・ナイト!",
     "スプロケット・エンペラー": "千の歯車よ、ひとつの王冠となれ! シンクロ召喚! 君臨せよ、レベル9! スプロケット・エンペラー!",
     "スプロケット・パラディン": "歯車の盾よ、道を守れ! 来い、スプロケット・パラディン!",
+    // 高レベル(バトン召喚)
+    "グランピーク・ギガス": "登った坂のすべてが、俺の力だ! バトンを受けて立て、レベル8! グランピーク・ギガス!",
+    "ミッドナイト・ランタン・レイス": "闇を照らせ、夜道の灯火! バトンを受けて浮かべ、レベル8! ミッドナイト・ランタン・レイス!",
+    "クロノ・トライアル・ゼファー": "刻め、一秒を削る走りを! バトンを受けて駆けろ、レベル9! クロノ・トライアル・ゼファー!",
+    "ボルテックス・スプリント・ライノ": "雷鳴とともに、ゴールへ突き進め! バトンを受けて突撃せよ、レベル10! ボルテックス・スプリント・ライノ!",
+    // 伝説
+    "ヘリオス・サミット・ドラゴン": "峠の果て、雲を越えた頂に、太陽は昇る! 伝説召喚! 輝け、レベル12! ヘリオス・サミット・ドラゴン!",
+    "ゼニス・ヴェロ・フェニックス": "燃え尽きるほどの全力の走りよ、不死の翼となれ! 伝説召喚! 天頂へ舞え、レベル12! ゼニス・ヴェロ・フェニックス!",
   };
   const hasChant = (name) => !!CHANT[name];
   function chant(m, side) {
@@ -88,10 +96,10 @@ const Board = (() => {
     const root = document.getElementById("bd");
     root.addEventListener("click", () => stop());
     // 1ターンを12秒くらいに収める
-    const COST = { draw: 450, summon: 950, tune: 900, spell: 1150, set: 600, chain: 700, resolve: 750, effect: 700, burn: 850, destroy: 650, attack: 1250, info: 1000, newfoe: 1300, win: 1700 };
+    const COST = { draw: 450, summon: 950, tune: 900, baton: 900, unset: 600, spell: 1150, set: 600, chain: 700, resolve: 750, effect: 700, burn: 850, destroy: 650, attack: 1250, info: 1000, newfoe: 1300, win: 1700 };
     let total = 900;
     for (const st of ev.steps) total += COST[st.t] || 500;
-    for (const st of ev.steps) if (st.t === "summon" && (st.how === "synchro" || st.how === "ace")) total += 2200;
+    for (const st of ev.steps) if (st.t === "summon" && (st.how === "synchro" || st.how === "ace" || st.how === "legend")) total += 2200;
     const k = Math.max(0.45, Math.min(1, 12500 / total));
     const T = (ms) => ms * k;
     const $ = (sel) => root.querySelector(sel);
@@ -231,8 +239,8 @@ const Board = (() => {
       setTimeout(() => e.remove(), T(600));
     }
     // 漫画風のカットイン(ドドドド + 口上)
-    async function mangaCut(side, text) {
-      root.insertAdjacentHTML("beforeend", `<div class="bmanga ${side}"><div class="bm-lines"></div><div class="bm-av">${DuelFx.avatarHtml(side)}</div><div class="bm-dodo"><b>ド</b><b>ド</b><b>ド</b><b>ド</b></div><div class="bsay big ${side}"><span>${esc(text)}</span></div></div>`);
+    async function mangaCut(side, text, legend) {
+      root.insertAdjacentHTML("beforeend", `<div class="bmanga ${side} ${legend ? "legend" : ""}"><div class="bm-lines"></div><div class="bm-av">${DuelFx.avatarHtml(side)}</div><div class="bm-dodo"><b>ド</b><b>ド</b><b>ド</b><b>ド</b></div><div class="bsay big ${side}"><span>${esc(text)}</span></div></div>`);
       if (typeof Cinema !== "undefined") Cinema.sfx("stab", 0.05, side === "opp");
       await sleep(T(2300));
       const el = root.querySelector(".bmanga");
@@ -276,24 +284,46 @@ const Board = (() => {
         case "summon": {
           const m = st.mon;
           const z = freeZone(s, "mz");
-          if (st.how === "synchro" || st.how === "ace") {
-            await mangaCut(s, chant(m, s));
+          if (st.how === "synchro" || st.how === "ace" || st.how === "legend") {
+            await mangaCut(s, chant(m, s), st.how === "legend");
             if (!alive()) return;
-            burst(z, "syn");
+            burst(z, st.how === "legend" ? "legend" : "syn");
           } else if (st.how === "revive") {
             bump(s, "grave", -1);
             await fly(pile(s, "grave"), z, faceHtml(m, "", s), T(500));
           } else {
             const from = takeHand(s, m.key) || handEl(s);
             await fly(from, z, s === "you" ? faceHtml(cardOf(m.key)) : backHtml(), T(500), { s1: 0.7 });
-            say(s, CHANT[m.name] && s === "you" ? CHANT[m.name] : `${m.name}を${st.how === "special" ? "特殊" : ""}召喚!`, T(1000));
+            say(s, CHANT[m.name] && s === "you" ? CHANT[m.name] : `${m.name}を${st.how === "special" ? "特殊" : st.how === "baton" ? "バトン" : ""}召喚!`, T(st.how === "baton" ? 1500 : 1000));
           }
           placeMon(s, m);
-          burst(z, st.how === "synchro" || st.how === "ace" ? "syn" : "");
+          burst(z, st.how === "legend" ? "legend" : st.how === "synchro" || st.how === "ace" || st.how === "baton" ? "syn" : "");
           if (typeof Cinema !== "undefined") Cinema.sfx("hit");
           await sleep(T(450));
           break;
         }
+        // バトン: 場のモンスターが光になって、次のモンスターへ力を渡す
+        case "baton":
+          say(s, `${st.legend ? "伝説へ" : ""}バトンタッチ! ${st.from.join(" + ")} → ${st.to}`, T(1200));
+          for (const uid of st.mats || []) {
+            const e = monEl(uid);
+            if (e) e.classList.add("tuning");
+          }
+          if (typeof Cinema !== "undefined") Cinema.sfx("riser");
+          await sleep(T(750));
+          for (const uid of st.mats || []) killMon(uid, s);
+          await sleep(T(150));
+          break;
+        // 伏せカードが全部破壊された
+        case "unset":
+          for (let i = 0; i < 4; i++) {
+            const z = zone(s, "st", i);
+            if (z && z.firstElementChild) (burst(z, "boom"), (z.innerHTML = ""));
+          }
+          bump(s, "grave", st.n || 0);
+          M[s].sets = [];
+          await sleep(T(450));
+          break;
         case "tune":
           say(s, `チューニング! ${st.from.join(" + ")}`, T(1100));
           for (const uid of st.mats || []) {

@@ -7,6 +7,12 @@ const MonsterArt = (() => {
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   // モデルを割り当てられるモンスター(自分のデッキ・シンクロ・エース・共通)。prompt は meshy.ai などで作るときの例
   const SLOTS = [
+    { id: "ゼニス・ヴェロ・フェニックス", icon: "☄️", note: "伝説 Lv12", prompt: "a colossal legendary phoenix of white-hot flame and carbon armor plates, four layered wings with glowing spoke-like ribs, spinning fiery wheel halo, long streamer tail feathers, game monster, full body" },
+    { id: "ヘリオス・サミット・ドラゴン", icon: "🌄", note: "伝説 Lv12", prompt: "a colossal legendary golden sun dragon with mountain-peak crystal crown, layered gold and white armor, four huge glowing wings, sun disc halo with rays behind the head, contour-line glowing patterns, game monster, full body" },
+    { id: "ボルテックス・スプリント・ライノ", icon: "🦏", note: "Lv10", prompt: "a huge armored lightning rhinoceros charging, heavy plated hide, giant glowing horn, electric arcs, spinning wheel-like rings on the legs, game monster, full body" },
+    { id: "クロノ・トライアル・ゼファー", icon: "⏱️", note: "Lv9", prompt: "a sleek aerodynamic time-trial knight with a teardrop aero helmet, disc-wheel shield, clock-face halo with moving hands, long aero lance, silver and cyan, game monster, full body" },
+    { id: "ミッドナイト・ランタン・レイス", icon: "🏮", note: "Lv8", prompt: "a hooded night wraith in tattered reflective cloak carrying a huge glowing bicycle headlamp lantern, red tail-light eye, floating, game monster, full body" },
+    { id: "グランピーク・ギガス", icon: "🏔️", note: "Lv8", prompt: "a giant mountain golem with snowy peaks on its shoulders and head, a glowing hairpin road spiraling around its rocky body, summit beacon, game monster, full body" },
     { id: "スプロケット・エンペラー", icon: "👑", note: "シンクロ Lv9", prompt: "a majestic emperor knight in gold gear-plated armor, giant rotating cogwheel halo behind the back, crown of sprocket teeth, long red cape, greatsword, game monster, full body" },
     { id: "ソニック・ストリーム・ドラゴン", icon: "🐲", note: "エース(運命のドロー)", prompt: "a sleek white and gold mechanical dragon with glowing blue wings, made of carbon fiber bicycle parts, heroic pose, game monster, full body" },
     { id: "ストリーム・ドラゴン", icon: "🐲", note: "シンクロ Lv8", prompt: "a streamlined silver mechanical dragon with wind-shaped wings, bicycle chain details, game monster, full body" },
@@ -26,6 +32,14 @@ const MonsterArt = (() => {
   ];
   // カードに出す数字とテキスト(バトルのカードと同じ値)
   const CARD = {
+    // 伝説(デッキに入らない。走りとデュエルの条件がそろうと1ライドに1度だけ現れる)
+    "ゼニス・ヴェロ・フェニックス": { lv: 12, atk: 4500, kind: "legend", attr: "炎", type: "鳥獣族/レジェンド", text: "【条件】このライドで8km以上・スプリント(220mを平均27km/h以上)4回・LPが相手より少ない。場のシンクロ1体からバトンを受けて現れる(1ライド1度)。召喚すると相手の伏せカードを全部破壊。攻撃した後、相手に1000ダメージ。" },
+    "ヘリオス・サミット・ドラゴン": { lv: 12, atk: 4000, kind: "legend", attr: "光", type: "ドラゴン族/レジェンド", text: "【条件】このライドで100m以上登る・墓地のモンスター5体以上。場のLv8以上1体からバトンを受けて現れる(1ライド1度)。召喚すると相手のモンスターを全部破壊。1ターンに1度、戦闘では破壊されない。" },
+    // 高レベル(SPCに加えて、自分の場のモンスターを墓地へ送る「バトン」が要る)
+    "ボルテックス・スプリント・ライノ": { lv: 10, atk: 3200, kind: "effect", attr: "地", type: "獣族/効果", text: "SPC10以上・バトン2体で召喚。召喚すると、相手の攻撃力1800以下のモンスターを全部破壊する。" },
+    "クロノ・トライアル・ゼファー": { lv: 9, atk: 2900, kind: "effect", attr: "風", type: "機械族/効果", text: "SPC9以上・バトン2体で召喚。前の区間をゴーストより速く走っていたら、1ターンに2回攻撃できる。" },
+    "ミッドナイト・ランタン・レイス": { lv: 8, atk: 2500, kind: "effect", attr: "闇", type: "アンデット族/効果", text: "SPC7以上・バトン1体で召喚。召喚すると、相手のモンスター全部の攻撃力-400。夜(18時〜翌5時)に走っているあいだ攻撃力+600。" },
+    "グランピーク・ギガス": { lv: 8, atk: 2500, kind: "effect", attr: "地", type: "岩石族/効果", text: "SPC7以上・バトン1体で召喚。このライドで登った高さ10mごとに攻撃力+100(最大+1000)。1ターンに1度、戦闘では破壊されない。" },
     "スプロケット・エンペラー": { lv: 9, atk: 3200, kind: "synchro", attr: "地", type: "機械族/シンクロ", text: "チューナー+チューナー以外のモンスター。シンクロ召喚すると、相手のいちばん強いモンスターを破壊する。1ターンに1度、戦闘では破壊されない。" },
     "ソニック・ストリーム・ドラゴン": { lv: 10, atk: 3500, kind: "ace", attr: "光", type: "ドラゴン族/エース", text: "運命のドローで呼ばれる。相手のいちばん強いモンスターを破壊して現れる。攻撃した後、相手に500ダメージ。" },
     "ストリーム・ドラゴン": { lv: 8, atk: 3000, kind: "synchro", attr: "風", type: "ドラゴン族/シンクロ", text: "チューナー+チューナー以外のモンスター。攻撃した後、相手に500ダメージ。" },

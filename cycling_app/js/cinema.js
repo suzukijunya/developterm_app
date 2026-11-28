@@ -7,7 +7,7 @@
 
 const Cinema = (() => {
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const DUR = { manga: 2.6, duel: 2.3, glare: 2.0, draw: 1.7, hold: 1.7, cardup: 1.6, low: 2.1, two: 1.8, synchro: 2.9, chain: 2.2, attack: 2.2, pinch: 2.4, reversal: 2.4, finish: 2.9, rival: 2.3 };
+  const DUR = { manga: 2.6, duel: 2.3, glare: 2.0, draw: 1.7, hold: 1.7, cardup: 1.6, low: 2.1, two: 1.8, synchro: 2.9, legend: 3.6, chain: 2.2, attack: 2.2, pinch: 2.4, reversal: 2.4, finish: 2.9, rival: 2.3 };
 
   // ---------- 効果音(Web Audio で合成) ----------
   let ac = null, bus = null;
@@ -199,7 +199,14 @@ const Cinema = (() => {
       if (s.t !== "summon" || summons >= 2) continue;
       const who = s.side;
       const chant = typeof Board !== "undefined" ? DL.chant(Board.chant(s.mon, who), who) : DL.aceCall(s.mon.name, who);
-      if (s.how === "synchro") {
+      if (s.how === "legend") {
+        // 伝説: 封印(召喚条件)が1つずつ割れて、光の柱から現れる。口上 → 姿のアップまで、ほかより優先して見せる
+        const bt = st[st.indexOf(s) - 1], cond = st.slice(0, st.indexOf(s)).reverse().find((x) => x.t === "effect" && x.legend);
+        push(11, ln(DL.legendChant(who), { shot: "legend", side: who, mon: s.mon, from: bt && bt.t === "baton" ? bt.from : [], seals: cond ? cond.text.replace(/^.*達成! /, "").split("・") : [] }));
+        push(10, ln(chant, { shot: "manga", side: who }));
+        push(10, ln(DL.legendCry(s.mon.name, who), { shot: "low", side: who, mon: s.mon, gold: true }));
+        summons++;
+      } else if (s.how === "synchro") {
         const tune = st[st.indexOf(s) - 1];
         push(7, ln(DL.synchroChant(who), { shot: "synchro", side: who, from: tune && tune.t === "tune" ? tune.from : [], lv: s.mon.lv, mon: s.mon }));
         push(7, ln(chant, { shot: "manga", side: who }));
@@ -207,7 +214,7 @@ const Cinema = (() => {
         summons++;
       } else if (s.how === "ace" || s.mon.atk >= 2500) {
         if (s.how === "ace") push(9, ln(chant, { shot: "manga", side: who }));
-        push(s.how === "ace" ? 10 : 5, ln(DL.aceCall(s.mon.name, who), { shot: s.how === "ace" ? "low" : "two", side: who, mon: s.mon }));
+        push(s.how === "ace" ? 10 : s.how === "baton" ? 6 : 5, ln(s.how === "baton" ? DL.batonCall(s.mon.name, who) : DL.aceCall(s.mon.name, who), { shot: s.how === "ace" ? "low" : "two", side: who, mon: s.mon }));
         summons++;
       }
     }
@@ -1129,7 +1136,7 @@ const Cinema = (() => {
   const cardBox = (card, cls) => `<div class="cn-halo ${cls}"></div><div class="cn-card ${cls}"><div class="cn-cardb">${DuelFx.cardHtml(card)}<i class="cn-shine"></i></div></div>`;
   // 画面の色みを変えるショット(金=運命・勝利、赤=ピンチ・敗北)
   function toneOf(c) {
-    if (c.gold || (c.card && c.card.fx === "destiny") || (c.shot === "finish" && c.win) || (c.shot === "reversal" && c.side === "you")) return "tone-gold";
+    if (c.gold || c.shot === "legend" || (c.card && c.card.fx === "destiny") || (c.shot === "finish" && c.win) || (c.shot === "reversal" && c.side === "you")) return "tone-gold";
     if (c.shot === "pinch" || (c.shot === "finish" && !c.win)) return "tone-red";
     return "";
   }
@@ -1153,6 +1160,17 @@ const Cinema = (() => {
           <div class="cn-stars">${Array.from({ length: n }, (_, i) => `<b style="--i:${i};--k:${i - (n - 1) / 2}">★</b>`).join("")}</div>
           <div class="cn-pillar late"></div><div class="cn-born">${born}</div>
           <div class="cn-synt">${kt("SYNCHRO", "in syn")}<p>LEVEL <b>${n}</b> <u>${stars(n)}</u></p></div><div class="cn-flash"></div>`;
+      }
+      case "legend": {
+        // 伝説の召喚: 夜明けの空に封印(召喚条件)が並び、1つずつ割れる → 光の柱と何重もの輪 → 巨大な姿 → LEGEND の大見出し
+        const n = Math.max(1, Math.min(12, c.mon.lv || 12));
+        const seals = (c.seals || []).slice(0, 4).map((t, i) => `<div class="cn-seal" style="--i:${i};--k:${i - (Math.min(4, c.seals.length) - 1) / 2}"><i></i><span>${esc(t)}</span></div>`).join("");
+        return `${bg("deep")}<div class="cn-dawn"></div><div class="cn-rays"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="cn-seals">${seals}</div>${(c.from || []).slice(0, 1).map((m) => `<div class="cn-mat m2 lg"><i></i><span>${esc(m)}</span></div>`).join("")}
+          <div class="cn-gates lg"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="cn-stars lg">${Array.from({ length: n }, (_, i) => `<b style="--i:${i};--k:${i - (n - 1) / 2}">★</b>`).join("")}</div>
+          <div class="cn-pillar late lg"></div><div class="cn-born lg">${monster(c.mon, "born legend", s)}</div>
+          <div class="cn-synt lg">${kt("LEGEND", "in syn lg")}<p>LEVEL <b>${n}</b> <u>${stars(n)}</u></p></div><div class="cn-flash lg"></div>`;
       }
       case "chain":
         return `<div class="cn-split you side-you">${bg("deep")}${av("you", "split")}</div><div class="cn-split opp side-opp">${bg("deep")}${av("opp", "split")}</div><div class="cn-seam"><i></i></div>
@@ -1584,7 +1602,7 @@ const Cinema = (() => {
         lines(t, W / 2, H / 2, "#ffffff", 0.3, 0);
       },
     };
-    const MAP = { synchro: "synchro", attack: "attack", low: "summon", two: "summon", manga: "summon", draw: "draw", hold: "card", cardup: "card", pinch: "pinch", finish: "finish", reversal: "clash", duel: "clash", rival: "summon", glare: "glare", chain: "chain" };
+    const MAP = { synchro: "synchro", legend: "synchro", attack: "attack", low: "summon", two: "summon", manga: "summon", draw: "draw", hold: "card", cardup: "card", pinch: "pinch", finish: "finish", reversal: "clash", duel: "clash", rival: "summon", glare: "glare", chain: "chain" };
     function frame(now) {
       raf = requestAnimationFrame(frame);
       if (!st || !cv.isConnected) return stop();
@@ -1756,7 +1774,7 @@ const Cinema = (() => {
     });
   }
   // カットの切り替え方(入ってくるショットで決める): 白フラッシュ / 斜めの帯のワイプ / 上下から閉じる幕
-  const TR = { synchro: "flash", finish: "flash", reversal: "flash", cardup: "flash", low: "flash", attack: "wipe", draw: "wipe", rival: "wipe", hold: "wipe", two: "wipe", duel: "shut", chain: "shut", manga: "shut", pinch: "shut", glare: "shut" };
+  const TR = { synchro: "flash", legend: "flash", finish: "flash", reversal: "flash", cardup: "flash", low: "flash", attack: "wipe", draw: "wipe", rival: "wipe", hold: "wipe", two: "wipe", duel: "shut", chain: "shut", manga: "shut", pinch: "shut", glare: "shut" };
   // onCut(cut): そのカットのセリフを話す(声の高さ・速さは cut.tone で変える)
   function play(ev, onCut, onEnd) {
     const cuts = ev.cuts || plan(ev); // ev.cuts: カットを直接指定(確認用)
@@ -1816,6 +1834,7 @@ const Cinema = (() => {
       low: () => (sfx("stab", 0.05, c.side === "opp"), sfx("hit", 0.05), sfx("boom", 0.1)),
       two: () => (sfx("stab", 0.05, c.side === "opp"), sfx("whoosh", 0, dir)),
       synchro: () => (sfx("riser"), sfx("hit", 1.45), sfx("boom", 1.45), sfx("shine", 1.5), sfx("stab", 1.6)),
+      legend: () => ((c.seals || []).slice(0, 4).forEach((_, k) => sfx("clink", 0.35 + k * 0.22)), sfx("riser", 0.3), sfx("hit", 1.75), sfx("boom", 1.75), sfx("boom", 1.95), sfx("shine", 1.8), sfx("stab", 1.95), sfx("shine", 2.5)),
       chain: () => c.links.forEach((_, k) => sfx("clink", 0.15 + k * 0.22)),
       attack: () => (sfx("whoosh", 0, dir), sfx("slash", 0.66, dir), sfx("hit", 0.72), sfx("boom", 0.74)),
       pinch: () => sfx("heart"),
