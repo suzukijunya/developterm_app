@@ -111,6 +111,7 @@ const Speech = (() => {
   let paused = null; // 途中で止めた文と位置 { say, i: 文の番号, offset: 文の中の位置 }
   let token = 0;
   let pos = { i: 0, offset: 0 }; // いま読んでいる位置
+  const st = { gapTimer: null }; // 文と文の間の待ち時間
 
   function unmark() {
     const btn = markedBtn;
@@ -243,6 +244,7 @@ const Speech = (() => {
     if (!supported || !text) return false;
     token += 1;
     const my = token;
+    clearTimeout(st.gapTimer);
     speechSynthesis.cancel();
     const btn = speak.source;
     speak.source = null;
@@ -303,7 +305,12 @@ const Speech = (() => {
       };
       u.onend = () => {
         clearInterval(est);
-        next();
+        // 1文読み終わったら少し間を空ける(数字や条件を頭で整理する時間)。長い文を途中で区切った所では空けない
+        const gap = Store.get().prefs.sentencePause ?? 1000;
+        if (gap && i < parts.length && /[.?!:]["')]?$/.test(parts[part])) {
+          pos = { i, offset: 0 }; // 間の途中で止めたら、次の文の頭から再開する
+          st.gapTimer = setTimeout(() => my === token && next(), gap / Math.max(0.5, rate()));
+        } else next();
       };
       u.onerror = (e) => (e && (e.error === "interrupted" || e.error === "canceled") ? null : next());
       speechSynthesis.speak(u);

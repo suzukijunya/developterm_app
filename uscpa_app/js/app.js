@@ -1707,6 +1707,13 @@ const App = (() => {
           Speech.supported
             ? `<div class="field"><span>読み上げの速さ</span><div class="chips" id="s-rate">${RATES
                 .map(([v, l]) => `<button data-v="${v}" class="${(st.prefs.speechRate || 0.95) === v ? "on" : ""}">${l}</button>`)
+                .join("")}</div></div>
+              <div class="field"><span>文と文の間(数字や条件を整理する時間)</span><div class="chips" id="s-gap">${[
+                [0, "なし"],
+                [1000, "少し(1秒)"],
+                [2000, "長め(2秒)"],
+              ]
+                .map(([v, l]) => `<button data-v="${v}" class="${(st.prefs.sentencePause ?? 1000) === v ? "on" : ""}">${l}</button>`)
                 .join("")}</div></div>`
             : `<p class="muted small">このブラウザは英語の読み上げに対応していません。</p>`
         }
@@ -1763,6 +1770,12 @@ const App = (() => {
     });
     $app.querySelectorAll("[data-try]").forEach((b) => {
       b.onclick = () => Voices.sample(b.dataset.try, $app.querySelector(`[data-voice="${b.dataset.try}"]`).value);
+    });
+    $app.querySelectorAll("#s-gap button").forEach((b) => {
+      b.onclick = () => {
+        Store.setPref("sentencePause", +b.dataset.v);
+        $app.querySelectorAll("#s-gap button").forEach((x) => x.classList.toggle("on", x === b));
+      };
     });
     const kk = $app.querySelector("#s-karaoke");
     if (kk) kk.onchange = (e) => Store.setPref("karaoke", e.target.checked);
