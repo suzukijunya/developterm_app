@@ -911,7 +911,8 @@ const View3D = (() => {
   }
 
   // 前後のホイール。リムの高さ(mm)とタイヤ幅(mm)で形が変わる
-  function wheel(center, R, tireW, rimMm, disc, gw, gt) {
+  // o(省略可): { spokes 本数, radial ラジアル組み, spokeMat, hubMat, rimMat, track ブレーキ面の色, sidewall タイヤの横の線の色, mats 共有する材質の入れ物 }
+  function wheel(center, R, tireW, rimMm, disc, gw, gt, o = {}) {
     const THREE = T();
     const tw = tireW / 1000;
     const rimOuter = R - tw * 0.92;
@@ -921,16 +922,26 @@ const View3D = (() => {
     const tireSpin = new THREE.Group();
     tireSpin.position.copy(V(center));
     tireSpin.userData.spin = true;
-    const tireMat = new THREE.MeshStandardMaterial({ map: treadTex(), color: 0xffffff, roughness: 0.88, metalness: 0 });
+    const sm = o.mats || {};
+    const tireMat = sm.tire || (sm.tire = new THREE.MeshStandardMaterial({ map: treadTex(), color: 0xffffff, roughness: 0.88, metalness: 0 }));
     tireSpin.add(new THREE.Mesh(new THREE.TorusGeometry(R - tw / 2, tw / 2, 16, 120), tireMat));
+    // タイヤの横の細い線(文字は入れない。うすい茶色がかった灰色の帯だけ)
+    if (o.sidewall != null) {
+      const swMat = sm.sw || (sm.sw = mat(o.sidewall, { roughness: 0.8, metalness: 0 }));
+      for (const zs of [-1, 1]) {
+        const sw = new THREE.Mesh(new THREE.TorusGeometry(R - tw * 0.62, tw * 0.1, 6, 120), swMat);
+        sw.position.z = zs * tw * 0.4;
+        tireSpin.add(sw);
+      }
+    }
     gt.add(tireSpin);
     // リム・ハブ・スポーク(ホイールの部位): まとめて回す
     const spin = new THREE.Group();
     spin.position.copy(V(center));
     spin.userData.spin = true;
     const carbon = rimMm >= 30;
-    const rimMat = carbon
-      ? new THREE.MeshPhysicalMaterial({ map: carbonTex(), color: 0xffffff, roughness: 0.35, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08 })
+    const rimMat = o.rimMat || carbon
+      ? o.rimMat || new THREE.MeshPhysicalMaterial({ map: carbonTex(), color: 0xffffff, roughness: 0.35, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08 })
       : mat(0x1d1f23, { metalness: 0.7, roughness: 0.3 });
     const hw = 0.0115; // リムの幅の半分
     const prof = [
@@ -946,8 +957,22 @@ const View3D = (() => {
     const rim = new THREE.Mesh(new THREE.LatheGeometry(prof, 96), rimMat);
     rim.rotation.x = Math.PI / 2;
     spin.add(rim);
+    // アルミリムのブレーキ面(削り出しの灰色の帯。リムの横面の外側)
+    if (o.track != null) {
+      const trMat = sm.track || (sm.track = mat(o.track, { metalness: 0.85, roughness: 0.38 }));
+      const tp = [
+        [rimOuter - 0.0105, hw * 1.03],
+        [rimOuter - 0.0005, hw * 0.95],
+      ].map(([r, z]) => new THREE.Vector2(r, z));
+      for (const zs of [1, -1]) {
+        const g = new THREE.LatheGeometry(zs > 0 ? tp : tp.map((v) => new THREE.Vector2(v.x, -v.y)).reverse(), 96);
+        const tr = new THREE.Mesh(g, trMat);
+        tr.rotation.x = Math.PI / 2;
+        spin.add(tr);
+      }
+    }
     // ハブ(胴とフランジ)
-    const hubMat = mat(0x2a2c31, { metalness: 0.8, roughness: 0.3 });
+    const hubMat = o.hubMat || mat(0x2a2c31, { metalness: 0.8, roughness: 0.3 });
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.1, 20), hubMat);
     hub.rotation.x = Math.PI / 2;
     spin.add(hub);
@@ -973,15 +998,15 @@ const View3D = (() => {
       spin.add(d);
     } else {
       // スポーク(細い棒をまとめて描く)。左右交互・接線組み
-      const n = rimMm >= 40 ? 20 : 24;
+      const n = o.spokes || (rimMm >= 40 ? 20 : 24);
       const spokeGeo = new THREE.CylinderGeometry(0.0011, 0.0011, 1, 5, 10);
-      const inst = new THREE.InstancedMesh(spokeGeo, mat(0x9aa3ad, { metalness: 0.9, roughness: 0.25 }), n);
+      const inst = new THREE.InstancedMesh(spokeGeo, o.spokeMat || mat(0x9aa3ad, { metalness: 0.9, roughness: 0.25 }), n);
       const m4 = new THREE.Matrix4();
       const up = new THREE.Vector3(0, 1, 0);
       for (let i = 0; i < n; i++) {
         const side = i % 2 ? 0.03 : -0.03;
         const aH = (i / n) * Math.PI * 2;
-        const aR = aH + (i % 4 < 2 ? 1 : -1) * 0.35; // 接線組み
+        const aR = o.radial ? aH : aH + (i % 4 < 2 ? 1 : -1) * 0.35; // 接線組み(ラジアル組みなら真っすぐ外へ)
         const A = new THREE.Vector3(Math.cos(aH) * 0.024, Math.sin(aH) * 0.024, side);
         const B = new THREE.Vector3(Math.cos(aR) * (rimInner + 0.004), Math.sin(aR) * (rimInner + 0.004), 0);
         const dir = new THREE.Vector3().subVectors(B, A);
@@ -1019,158 +1044,45 @@ const View3D = (() => {
     const bk = fit.bike;
     const parts = build.parts;
     const at = (id) => (parts[id] && parts[id].attrs) || {};
-    // GIANT TCR のフレーム(乗り換えの構成): つや消しの黒・前下がりのトップチューブ(コンパクト)・太いダウンチューブ
-    // (どの構成でもこの見た目にする。フレームの名前で分けていたのをやめた)
-    const tcr = true;
-    const color = tcr ? "#0b0c0e" : build.color || "#0a3d91";
-    const frameMat = paint(new THREE.Color(color), tcr ? FINISH.matte : FINISH[build.finish] || {});
-    const aero = at("frame").aero === "aero";
-    const k = aero ? 1.2 : 1; // エアロフレームは太め
-    const flat = aero ? 0.55 : 1;
-    const bb = { x: 0, y: 0, z: 0 };
-    const blackM = mat(COLORS.dark, { metalness: 0.5, roughness: 0.35 });
-    const metal = mat(COLORS.metal, { metalness: 0.95, roughness: 0.22 });
-
-    // フレーム: 先細りのパイプと、つなぎ目の丸み
-    const gf = group("frame");
-    const ttBack = lerp3(bb, bk.stTop, tcr ? 0.8 : 0.97);
-    if (tcr) {
-      // トップチューブは前が太く後ろが細い平たい形、ダウンチューブは太い角ばった形、シートチューブは後輪に沿う薄い形
-      gf.add(tube(bk.ttFront, ttBack, 0.017, frameMat, 1.3, 0.011));
-      gf.add(tube(bk.dtFront, bb, 0.028, frameMat, 0.9, 0.032));
-      gf.add(tube(bb, bk.stTop, 0.022, frameMat, 0.7, 0.016));
-      gf.add(tube(bk.htBot, bk.htTop, 0.031, frameMat, 1, 0.024));
-    } else {
-      gf.add(tube(bk.ttFront, ttBack, 0.017 * k, frameMat, flat, 0.015 * k));
-      gf.add(tube(bk.dtFront, bb, 0.022 * k, frameMat, flat, 0.026 * k));
-      gf.add(tube(bb, bk.stTop, 0.02 * k, frameMat, flat, 0.016 * k));
-      gf.add(tube(bk.htBot, bk.htTop, 0.026 * k, frameMat, 1, 0.021 * k));
-    }
-    if (tcr) {
-      // ダウンチューブの文字(灰色)
-      try {
-        const cv = document.createElement("canvas");
-        cv.width = 512;
-        cv.height = 96;
-        const c2 = cv.getContext("2d");
-        c2.fillStyle = "#8d9096";
-        c2.font = "italic 900 78px Arial, Helvetica, sans-serif";
-        c2.textAlign = "center";
-        c2.textBaseline = "middle";
-        c2.fillText("TCR", 256, 52);
-        const tx = new THREE.CanvasTexture(cv);
-        const mid = lerp3(bk.dtFront, bb, 0.48);
-        const ang = Math.atan2(bk.dtFront.y - bb.y, bk.dtFront.x - bb.x);
-        for (const sd of [1, -1]) {
-          const lab = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.049), new THREE.MeshStandardMaterial({ map: tx, transparent: true, roughness: 0.8, depthWrite: false }));
-          lab.position.set(mid.x, mid.y, sd * 0.0282);
-          lab.rotation.set(0, sd > 0 ? 0 : Math.PI, sd > 0 ? ang : -ang);
-          gf.add(lab);
+    // 「装着済み(いまのバイク)」は、持ち主の実車(アルミの小さいフレーム・ドロップハンドル化)の形。ほかの構成は TCR の形
+    if (build.look === "mine") myBike(bk, at, build);
+    else tcrBike(bk, at, build);
+    // 影を落とす・受ける
+    bikeGroup.traverse((o) => o.isMesh && ((o.castShadow = true), (o.receiveShadow = true)));
+    // 外しているパーツは隠す
+    for (const id of Object.keys(groups)) {
+      groups[id].visible = !(parts[id] && parts[id].mounted === false);
+      groups[id].userData.offset = new THREE.Vector3();
+      // 光らせる(選んだ部位の強調)のは部位ごとなので、材質は部位ごとに複製する。同じ部位の中では1つを使い回す(切り替えの手間を減らす)
+      const own = new Map();
+      groups[id].traverse((o) => {
+        if (o.isMesh) {
+          if (!own.has(o.material)) own.set(o.material, o.material.clone());
+          o.material = own.get(o.material);
+          o.userData.baseEmissive = o.material.emissive ? o.material.emissive.clone() : null;
+          o.userData.baseEmissiveI = o.material.emissiveIntensity;
         }
-      } catch (e) {}
+      });
     }
-    for (const p of [bk.ttFront, bk.dtFront]) gf.add(ball(p, 0.021 * k, frameMat));
-    gf.add(ball(ttBack, 0.017 * k, frameMat));
-    const stJoin = lerp3(bb, bk.stTop, tcr ? 0.76 : 0.9);
-    for (const s of [-1, 1]) {
-      const drop = { x: bk.rearAxle.x, y: bk.rearAxle.y, z: s * 0.065 };
-      gf.add(tube({ x: stJoin.x, y: stJoin.y, z: s * 0.014 }, drop, 0.0095 * k, frameMat, 1, 0.007));
-      gf.add(tube({ x: 0, y: 0, z: s * 0.032 }, drop, 0.013 * k, frameMat, 1, 0.008));
-      gf.add(box(add3(drop, { x: 0.004, y: 0.004 }), [0.03, 0.03, 0.006], blackM));
+    // タイヤとチューブは同じ場所にあるので、チューブを外したらタイヤを半透明にする
+    if (parts.tubes && parts.tubes.mounted === false) {
+      groups.tires.traverse((o) => o.isMesh && ((o.material.transparent = true), (o.material.opacity = 0.35)));
     }
-    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.072, 24), frameMat);
-    shell.rotation.x = Math.PI / 2;
-    gf.add(shell);
-    // ヘッドセットの上のふた・シートクランプ
-    gf.add(tube(bk.htTop, add3(bk.htTop, mul3(bk.up, 0.008)), 0.022, blackM));
-    gf.add(tube(lerp3(bb, bk.stTop, 0.985), add3(bk.stTop, mul3(bk.seatDir, 0.012)), 0.019, blackM));
+  }
 
-    // フォーク: 根元が太く、先が細い
-    const gk = group("fork");
-    const forkMat = frameMat.clone();
-    const crownC = add3(bk.crown, mul3(bk.up, -0.01));
-    gk.add(box(crownC, [0.05, 0.035, 0.085], forkMat));
-    for (const s of [-1, 1]) {
-      gk.add(tube({ x: crownC.x, y: crownC.y, z: s * 0.036 }, { x: bk.frontAxle.x, y: bk.frontAxle.y, z: s * 0.05 }, (aero ? 0.016 : 0.014) * 1, forkMat, aero ? 0.6 : 0.8, 0.008));
-      gk.add(box({ x: bk.frontAxle.x, y: bk.frontAxle.y + 0.004, z: s * 0.05 }, [0.022, 0.026, 0.006], blackM));
-    }
+  // z軸向きの円柱(ボルト・軸・カップなど)
+  function cylZ(x, y, z, r, len, material, seg = 24) {
+    const m = new (T().Mesh)(new (T().CylinderGeometry)(r, r, len, seg), material);
+    m.rotation.x = Math.PI / 2;
+    m.position.set(x, y, z);
+    return m;
+  }
 
-    // ホイールとタイヤ
-    const gw = group("wheels");
-    const gt = group("tires");
-    group("tubes"); // 見えないが、選ぶとタイヤと一緒に光らせる
-    const w = at("wheels");
-    const tireW = at("tires").width || 28;
-    wheel(bk.frontAxle, bk.R, tireW, w.rimFront || 25, false, gw, gt);
-    wheel(bk.rearAxle, bk.R, tireW, w.rimRear || 25, !!w.discRear, gw, gt);
-    // クイックリリースのレバー
-    for (const ax of [bk.frontAxle, bk.rearAxle]) gw.add(box({ x: ax.x - 0.02, y: ax.y, z: -0.06 }, [0.06, 0.008, 0.006], metal));
-
-    // コンポ: チェーンリング・クランク・スプロケット・チェーン・変速機・ブレーキ・シフター
-    const gg = group("groupset");
-    const steel = mat(0xc4c9d0, { metalness: 0.95, roughness: 0.22 });
-    const darkAl = mat(0x25272c, { metalness: 0.75, roughness: 0.32 });
-    const chainM = mat(0x9aa0a8, { metalness: 0.95, roughness: 0.3 });
-    // z軸向きの円柱(ボルト・軸・カップなど)
-    const cylZ = (x, y, z, r, len, material, seg = 24) => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), material);
-      m.rotation.x = Math.PI / 2;
-      m.position.set(x, y, z);
-      return m;
-    };
-    const ringR = 0.1;
-    const ringZ = 0.052;
-    // チェーンリング: 細い歯の輪 + 5本腕のスパイダー + 固定ボルト
-    const ring = gear(ringR, 50, 0.0035, darkAl, 0.079);
-    ring.position.set(0, 0, ringZ);
-    gg.add(ring);
-    const spider = new THREE.Group();
-    spider.userData.crank = true;
-    const bcd = 0.0715;
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + Math.PI / 2;
-      const sh = new THREE.Shape();
-      sh.moveTo(0.012, -0.013);
-      sh.lineTo(bcd + 0.004, -0.0075);
-      sh.absarc(bcd + 0.004, 0, 0.0075, -Math.PI / 2, Math.PI / 2, false);
-      sh.lineTo(0.012, 0.013);
-      sh.closePath();
-      const arm = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.005, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 8 }), paint(0x1b1c20, { metalness: 0.4 }));
-      arm.rotation.z = a;
-      arm.position.z = ringZ + 0.002;
-      spider.add(arm);
-      // チェーンリングボルト
-      spider.add(cylZ(Math.cos(a) * (bcd + 0.004), Math.sin(a) * (bcd + 0.004), ringZ + 0.0085, 0.0042, 0.003, steel, 12));
-      spider.add(cylZ(Math.cos(a) * (bcd + 0.004), Math.sin(a) * (bcd + 0.004), ringZ + 0.0095, 0.002, 0.003, blackM, 6));
-    }
-    spider.add(cylZ(0, 0, ringZ + 0.004, 0.026, 0.008, paint(0x1b1c20, { metalness: 0.4 }), 32));
-    gg.add(spider);
-    // BB(カップと軸)
-    for (const sgn of [-1, 1]) gg.add(cylZ(0, 0, sgn * 0.0385, 0.0225, 0.009, darkAl, 32));
-    gg.add(cylZ(0, 0, -0.005, 0.012, 0.15, steel, 20));
-    // クランク(先細りの腕)
-    const crank = new THREE.Group();
-    crank.name = "crank";
-    crank.userData.crank = true;
-    const armShape = new THREE.Shape();
-    const cl = bk.p.crank;
-    armShape.moveTo(-0.018, 0);
-    armShape.lineTo(-0.012, cl);
-    armShape.absarc(0, cl, 0.012, Math.PI, 0, true);
-    armShape.lineTo(0.018, 0);
-    armShape.absarc(0, 0, 0.018, 0, Math.PI, true);
-    const armGeo = new THREE.ExtrudeGeometry(armShape, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 3, curveSegments: 12 });
-    const armR = new THREE.Mesh(armGeo, paint(0x1b1c20, { metalness: 0.4 }));
-    armR.position.z = 0.068;
-    const armL = new THREE.Mesh(armGeo, paint(0x1b1c20, { metalness: 0.4 }));
-    armL.rotation.z = Math.PI;
-    armL.position.z = -0.08;
-    crank.add(armR, armL);
-    // 軸のキャップと、ペダルを付ける側のボス
-    crank.add(cylZ(0, 0, 0.0845, 0.0105, 0.003, steel, 20), cylZ(0, 0, 0.0855, 0.004, 0.003, blackM, 6));
-    crank.add(cylZ(0, cl, 0.0845, 0.0085, 0.003, steel, 16), cylZ(0, -cl, -0.0825, 0.0085, 0.003, steel, 16));
-    crank.add(cylZ(0, 0, -0.0825, 0.0105, 0.003, blackM, 20));
-    gg.add(crank);
+  // スプロケット・リアディレイラー・チェーン(どの形のバイクでも同じ作り)。ringR/ringZ: チェーンが掛かるチェーンリングの半径と左右位置
+  // m: { steel, darkAl, blackM, chainM, cogMat }
+  function rearDrive(gg, bk, ringR, ringZ, m) {
+    const THREE = T();
+    const { steel, darkAl, blackM, chainM } = m;
     // スプロケット(11〜28T): 肉抜き穴つきの歯車を、スペーサーをはさんで重ねる
     const rx = bk.rearAxle.x, ry = bk.rearAxle.y;
     const cogs = [11, 12, 13, 14, 15, 17, 19, 21, 24, 28];
@@ -1178,7 +1090,7 @@ const View3D = (() => {
     const cogZ = (i) => 0.052 - i * 0.0039;
     cogs.forEach((t, i) => {
       const r = cogRad(t);
-      const cog = gear(r, t, 0.0017, steel, 0.0175, t >= 17 ? { n: t >= 24 ? 8 : 6, r: (r - 0.0275) * 0.36, at: 0.0175 + (r - 0.0215) * 0.5 } : null);
+      const cog = gear(r, t, 0.0017, m.cogMat || steel, 0.0175, t >= 17 ? { n: t >= 24 ? 8 : 6, r: (r - 0.0275) * 0.36, at: 0.0175 + (r - 0.0215) * 0.5 } : null);
       cog.position.set(rx, ry, cogZ(i));
       cog.userData.spin = true;
       gg.add(cog);
@@ -1316,6 +1228,723 @@ const View3D = (() => {
       }
       gg.add(new THREE.Mesh(mergeGeos(parts), chainM));
     }
+  }
+
+  // ---------- 持ち主の実車(装着済み): 小さいサイズのアルミのロードフレーム ----------
+  // つや消しの黒。トップチューブは濃いガンメタ、ダウンチューブは少し灰色がかった黒。丸パイプ・後ろ下がりのトップチューブ・短いヘッドチューブ。
+  // カーボン調の灰色のストレートフォーク、ワイヤーは外を回す。文字・ロゴ・ステッカーは一切入れない(無地の面だけ)
+  // 乗る人が触れる所(サドル上面・ブラケット・ペダル・BB・車軸)は fit の値のまま。フレームの見た目だけ小さいサイズの形にする
+  function myBike(bk, at, build) {
+    const THREE = T();
+    const p = bk.p, g = bk.g;
+    const bb = { x: 0, y: 0, z: 0 };
+    const up = bk.up, sd = bk.seatDir;
+    const unit = (a, b) => {
+      const d = { x: b.x - a.x, y: b.y - a.y, z: (b.z || 0) - (a.z || 0) };
+      const l = Math.hypot(d.x, d.y, d.z) || 1;
+      return { x: d.x / l, y: d.y / l, z: d.z / l };
+    };
+    const withZ = (a, z) => ({ x: a.x, y: a.y, z });
+    // いくつもの部品を1つの形に焼き込む(位置・向きをそのまま頂点に移す)。描く命令が1回で済む
+    const bake = (meshes, material) => {
+      const gs = meshes.map((m) => {
+        m.updateMatrix();
+        const ge = m.geometry.clone().applyMatrix4(m.matrix);
+        m.geometry.dispose();
+        return ge;
+      });
+      return new THREE.Mesh(mergeGeos(gs), material);
+    };
+    const curveTube = (pts, r, seg = 24, rs = 8) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((q) => V(q))), seg, r, rs, false));
+
+    // 材質(同じ物は1つを使い回す)
+    const M = {
+      frame: paint(0x060607, { roughness: 0.68, metalness: 0.02, clearcoat: 0.12, clearcoatRoughness: 0.55, envMapIntensity: 0.4 }), // つや消しの黒
+      top: paint(0x2b2d31, { roughness: 0.42, metalness: 0.55, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 0.5 }), // トップチューブ(濃いガンメタ)
+      down: paint(0x0f1012, { roughness: 0.6, metalness: 0.1, clearcoat: 0.15, clearcoatRoughness: 0.5, envMapIntensity: 0.45 }), // ダウンチューブ(灰色がかった黒)
+      fork: new THREE.MeshPhysicalMaterial({ map: carbonTex(), color: new THREE.Color().setRGB(1.6, 1.62, 1.68), roughness: 0.4, metalness: 0.1, clearcoat: 0.6, clearcoatRoughness: 0.15, envMapIntensity: 0.5 }), // カーボン調の灰色
+      black: mat(0x0c0d0f, { metalness: 0.35, roughness: 0.45, envMapIntensity: 0.5 }), // 黒い小物(ディレイラー・ケージなど)
+      gloss: paint(0x0b0c0e, { roughness: 0.25, metalness: 0.2 }), // つやのある黒(ヘッドパーツ・キャップ)
+      silver: mat(0xc9cdd2, { metalness: 0.88, roughness: 0.26 }), // アルミの銀(クランク・ハブ・ブレーキ)
+      steel: mat(0xc4c9d0, { metalness: 0.95, roughness: 0.22 }),
+      white: mat(0xe4e6e8, { metalness: 0.55, roughness: 0.3 }), // シートクランプ(白っぽい銀)
+      ring: mat(0x17181b, { metalness: 0.6, roughness: 0.34 }), // 黒いチェーンリング
+      cog: mat(0x8f959c, { metalness: 0.9, roughness: 0.32 }), // スプロケット(少しくすんだ銀)
+      chain: mat(0x868c94, { metalness: 0.92, roughness: 0.34 }),
+      housing: mat(0x0d0e10, { roughness: 0.5, metalness: 0.1 }), // ワイヤーのアウター
+      wire: mat(0xb9bec4, { metalness: 0.95, roughness: 0.3 }), // むき出しのインナー
+      rubber: mat(0x111214, { roughness: 0.82, metalness: 0 }), // ブラケットのゴム・ブレーキシュー
+      red: mat(0xd2202a, { metalness: 0.5, roughness: 0.35 }), // ペダルのピン・スマホマウントの差し色
+    };
+
+    // ===== フレーム =====
+    const gf = group("frame");
+    // シートチューブは小さいサイズ(サドルの下にシートポストが長く出る)。ヘッドチューブも短く、上はコラムスペーサーで埋める
+    const stLen = Math.min(g.seatTube, Math.max(0.38, p.saddleHeight - 0.235));
+    const stTop = mul3(sd, stLen);
+    const htDrop = Math.max(0.015, Math.min(0.04, g.headTube - 0.12));
+    const htTop = add3(bk.htTop, mul3(up, -htDrop));
+    const htBot = add3(bk.htBot, mul3(up, -0.004));
+    const ttF = add3(htTop, mul3(up, -0.026));
+    const ttR = mul3(sd, stLen - 0.032);
+    const dtF = add3(bk.htBot, mul3(up, 0.036));
+    gf.add(tube(htBot, htTop, 0.0212, M.frame, 1, 0.0198)); // ヘッドチューブ(下が少し太い)
+    gf.add(tube(ttF, ttR, 0.0162, M.top, 1, 0.0152)); // トップチューブ
+    gf.add(tube(dtF, bb, 0.0196, M.down, 1, 0.0212)); // ダウンチューブ
+    gf.add(tube(bb, stTop, 0.0172, M.frame, 1, 0.0159)); // シートチューブ
+    gf.add(ball(ttR, 0.0163, M.frame)); // トップチューブとシートチューブのつなぎ目
+    // BB(ハンガー)
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.0215, 0.0215, 0.07, 24), M.frame);
+    shell.rotation.x = Math.PI / 2;
+    gf.add(shell);
+    // シートステー(つなぎ目のすぐ下から)とチェーンステー
+    const ssTop = mul3(sd, stLen - 0.046);
+    const ra = bk.rearAxle;
+    for (const s of [-1, 1]) {
+      const drop = { x: ra.x, y: ra.y, z: s * 0.064 };
+      gf.add(tube(withZ(ssTop, s * 0.015), drop, 0.0086, M.frame, 1, 0.0066));
+      gf.add(tube({ x: -0.012, y: 0.004, z: s * 0.031 }, drop, 0.0118, M.frame, 1, 0.0076));
+      // エンド(車軸を受ける板)
+      gf.add(box(add3(drop, { x: 0.006, y: 0.006 }), [0.032, 0.03, 0.006], M.frame));
+    }
+    // ブレーキの台座(シートステーのブリッジ): 後ろの車軸から約35cm
+    const ssDir = unit(ra, ssTop);
+    const ssLen = Math.hypot(ssTop.x - ra.x, ssTop.y - ra.y);
+    const brT = Math.min(0.92, 0.352 / ssLen);
+    const brC = { x: ra.x + ssDir.x * 0.352, y: ra.y + ssDir.y * 0.352 };
+    const brZ = 0.064 + (0.015 - 0.064) * brT;
+    gf.add(tube({ x: brC.x, y: brC.y, z: -brZ }, { x: brC.x, y: brC.y, z: brZ }, 0.0062, M.frame));
+    // 変速機のハンガー(右のエンドから下へ)
+    gf.add(box({ x: ra.x + 0.004, y: ra.y - 0.022, z: 0.067 }, [0.018, 0.03, 0.005], M.black));
+    // シートクランプ(白っぽい銀の輪と締めボルト)
+    gf.add(tube(add3(stTop, mul3(sd, -0.014)), add3(stTop, mul3(sd, 0.004)), 0.0186, M.white));
+    gf.add(box(add3(stTop, add3(mul3(sd, -0.005), { x: -0.022 })), [0.016, 0.012, 0.03], M.white));
+    // ワイヤーの受け(ヘッドチューブの横・トップチューブの上)
+    const ttDir = unit(ttF, ttR);
+    const ttUp = { x: -ttDir.y, y: ttDir.x };
+    const stopF = add3(ttF, add3(mul3(ttDir, 0.075), mul3(ttUp, 0.0175)));
+    const stopR = add3(ttR, add3(mul3(ttDir, -0.06), mul3(ttUp, 0.0175)));
+    const dtDir = unit(dtF, bb);
+    const dtSide = add3(dtF, mul3(dtDir, 0.05));
+    const bits = [];
+    for (const st of [stopF, stopR]) bits.push(tube(add3(st, mul3(ttDir, -0.009)), add3(st, mul3(ttDir, 0.009)), 0.0042, null));
+    for (const s of [-1, 1]) bits.push(tube(withZ(add3(dtSide, mul3(dtDir, -0.008)), s * 0.021), withZ(add3(dtSide, mul3(dtDir, 0.008)), s * 0.021), 0.004, null)); // 左右の受け(左は使っていない)
+    gf.add(bake(bits, M.black));
+
+    // ===== フォーク: カーボン調のまっすぐな刃。根元が太く、先が細い =====
+    const gk = group("fork");
+    const crownC = add3(bk.htBot, mul3(up, -0.02));
+    gk.add(tube(withZ(crownC, -0.045), withZ(crownC, 0.045), 0.024, M.fork, 0.6));
+    for (const s of [-1, 1]) {
+      const top = withZ(add3(crownC, mul3(up, -0.008)), s * 0.035);
+      gk.add(tube(top, { x: bk.frontAxle.x, y: bk.frontAxle.y + 0.006, z: s * 0.05 }, 0.0195, M.fork, 0.55, 0.0085));
+      gk.add(box({ x: bk.frontAxle.x + 0.002, y: bk.frontAxle.y + 0.004, z: s * 0.05 }, [0.02, 0.024, 0.006], M.black));
+    }
+
+    // ===== ホイールとタイヤ: 低いアルミのリム(黒)、黒いスポーク(前20本ラジアル・後ろ24本)、銀のハブ =====
+    const gw = group("wheels");
+    const gt = group("tires");
+    group("tubes"); // 見えないが、選ぶとタイヤと一緒に光らせる
+    const w = at("wheels");
+    const tireW = at("tires").width || 25;
+    const wm = {};
+    const wo = { rimMat: mat(0x121315, { metalness: 0.55, roughness: 0.35 }), spokeMat: mat(0x101114, { metalness: 0.5, roughness: 0.4 }), hubMat: M.silver, track: 0x6f747a, sidewall: 0x7c7466, mats: wm };
+    const rimMm = (v) => Math.min(24, v || 22);
+    wheel(bk.frontAxle, bk.R, tireW, rimMm(w.rimFront), false, gw, gt, Object.assign({ spokes: 20, radial: true }, wo));
+    wheel(bk.rearAxle, bk.R, tireW, rimMm(w.rimRear), false, gw, gt, Object.assign({ spokes: 24 }, wo));
+    // クイックリリース(左側のレバー)
+    const qr = [];
+    for (const ax of [bk.frontAxle, bk.rearAxle]) {
+      qr.push(box({ x: ax.x - 0.022, y: ax.y + 0.004, z: -0.064 }, [0.058, 0.009, 0.006], null));
+      qr.push(cylZ(ax.x, ax.y, -0.062, 0.008, 0.01, null, 16));
+      qr.push(cylZ(ax.x, ax.y, 0.062, 0.007, 0.008, null, 16));
+    }
+    gw.add(bake(qr, M.silver));
+
+    // ===== 駆動系: 銀のアルミクランク(4本腕の X 形)・黒いチェーンリング1枚(フロントシングル)・黒い変速機 =====
+    const gg = group("groupset");
+    const ringR = 0.0875, ringZ = 0.049; // 42T(ナローワイドの1枚)
+    const ring = gear(ringR, 42, 0.0038, M.ring, 0.066);
+    ring.position.z = ringZ;
+    gg.add(ring);
+    const spider = new THREE.Group();
+    spider.userData.crank = true;
+    const bcd = 0.0415; // 104mm の PCD(ボルトは中心から 52mm)
+    const spiderParts = [], bolts = [];
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const sh = new THREE.Shape();
+      sh.moveTo(0.014, -0.0125);
+      sh.lineTo(bcd + 0.0105, -0.0075);
+      sh.absarc(bcd + 0.0105, 0, 0.0075, -Math.PI / 2, Math.PI / 2, false);
+      sh.lineTo(0.014, 0.0125);
+      sh.closePath();
+      const arm = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.005, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 8 }));
+      arm.rotation.z = a;
+      arm.position.z = ringZ + 0.002;
+      spiderParts.push(arm);
+      bolts.push(cylZ(Math.cos(a) * (bcd + 0.0105), Math.sin(a) * (bcd + 0.0105), ringZ + 0.0085, 0.0042, 0.003, null, 12));
+    }
+    spiderParts.push(cylZ(0, 0, ringZ + 0.004, 0.024, 0.009, null, 32));
+    spider.add(bake(spiderParts, M.silver), bake(bolts, M.black));
+    gg.add(spider);
+    // BB(カップと軸)
+    gg.add(bake([cylZ(0, 0, -0.0385, 0.0225, 0.009, null, 32), cylZ(0, 0, 0.0385, 0.0225, 0.009, null, 32)], M.black));
+    gg.add(cylZ(0, 0, -0.005, 0.012, 0.15, M.steel, 20));
+    // クランク(銀のアルミ。先細りの腕)
+    const crank = new THREE.Group();
+    crank.name = "crank";
+    crank.userData.crank = true;
+    const armShape = new THREE.Shape();
+    const cl = p.crank;
+    armShape.moveTo(-0.017, 0);
+    armShape.lineTo(-0.011, cl);
+    armShape.absarc(0, cl, 0.011, Math.PI, 0, true);
+    armShape.lineTo(0.017, 0);
+    armShape.absarc(0, 0, 0.017, 0, Math.PI, true);
+    const armGeo = new THREE.ExtrudeGeometry(armShape, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 3, curveSegments: 12 });
+    const armR = new THREE.Mesh(armGeo);
+    armR.position.z = 0.068;
+    const armL = new THREE.Mesh(armGeo.clone());
+    armL.rotation.z = Math.PI;
+    armL.position.z = -0.08;
+    crank.add(bake([armR, armL, cylZ(0, cl, 0.0845, 0.0085, 0.003, null, 16), cylZ(0, -cl, -0.0825, 0.0085, 0.003, null, 16)], M.silver));
+    crank.add(bake([cylZ(0, 0, 0.0845, 0.0105, 0.003, null, 20), cylZ(0, 0, -0.0825, 0.0105, 0.003, null, 20)], M.black));
+    gg.add(crank);
+    // スプロケット・リアディレイラー(黒)・チェーン
+    rearDrive(gg, bk, ringR, ringZ, { steel: M.steel, darkAl: M.black, blackM: M.black, chainM: M.chain, cogMat: M.cog });
+
+    // ===== ブレーキ: 銀と黒のデュアルピボットのキャリパー(前後) =====
+    // c: 台座の中心、axle: 車軸。シューはリムのブレーキ面(車軸から約30cm)に当てる
+    const caliper = (c, axle, flip) => {
+      const d = unit(axle, c);
+      const n = { x: -d.y * flip, y: d.x * flip }; // 車輪の外へ(前輪は前、後輪は後ろ)
+      const padR = bk.R - (tireW / 1000) * 0.92 - 0.006;
+      const pad = { x: axle.x + d.x * padR, y: axle.y + d.y * padR };
+      const reach = Math.hypot(c.x - pad.x, c.y - pad.y);
+      const arms = [], blk = [];
+      for (const s of [-1, 1]) {
+        // アーチ: 台座から横へ張り出し、タイヤをまたいでシューへ下りる
+        arms.push(
+          curveTube(
+            [
+              add3(c, mul3(n, 0.008)),
+              { x: c.x + n.x * 0.012 - d.x * 0.006, y: c.y + n.y * 0.012 - d.y * 0.006, z: s * 0.024 },
+              { x: c.x + n.x * 0.008 - d.x * reach * 0.6, y: c.y + n.y * 0.008 - d.y * reach * 0.6, z: s * 0.03 },
+              { x: pad.x + n.x * 0.004, y: pad.y + n.y * 0.004, z: s * 0.021 },
+            ],
+            s > 0 ? 0.0042 : 0.0038,
+            20,
+            8
+          )
+        );
+        // シュー(黒いゴム)と取り付けボルト
+        const sh = box({ x: pad.x, y: pad.y, z: s * 0.0175 }, [0.04, 0.008, 0.007], null);
+        sh.rotation.z = Math.atan2(n.y, n.x);
+        blk.push(sh);
+      }
+      // 真ん中のボルト・バネ・ワイヤーの止め
+      arms.push(tube(add3(c, mul3(n, -0.006)), add3(c, mul3(n, 0.02)), 0.0035, null));
+      blk.push(tube(withZ(add3(c, mul3(n, 0.012)), 0.0), withZ(add3(c, mul3(n, 0.012)), 0.028), 0.0055, null));
+      const g2 = new THREE.Group();
+      g2.add(bake(arms, M.silver), bake(blk, M.rubber));
+      return g2;
+    };
+    const fBrake = add3(crownC, mul3(bk.fwd, 0.024));
+    gg.add(caliper(fBrake, bk.frontAxle, 1));
+    gg.add(caliper(brC, ra, -1));
+
+    // ===== ハンドル: ステムと一体のカーボンハンドル(黒)。上は平たい翼の形で、ステムへなめらかにつながる。柄の入った黒いバーテープ =====
+    // 幅は pos.barWidth(芯-芯。実車は380mm)。ガレージの「ハンドル」の幅で変えられる
+    const gh = group("handlebar");
+    const gbt = group("bartape");
+    const c = bk.barClamp, reach = p.barReach, dropH = p.barDrop, hw = p.barWidth / 2;
+    const barMat = paint(0x08090a, { roughness: 0.55, metalness: 0.05, clearcoat: 0.3, clearcoatRoughness: 0.4, envMapIntensity: 0.45 });
+    const tapeMat = new THREE.MeshStandardMaterial({ map: tapeTex(build.tapeColor), color: 0xffffff, roughness: 0.9 });
+    const flatW = hw - 0.072; // 平たい所の端
+    // 平たい上の部分(前後に広く、上下に薄い)
+    gh.add(tube({ x: c.x + 0.004, y: c.y, z: -flatW }, { x: c.x + 0.004, y: c.y, z: flatW }, 0.0175, barMat, 0.52));
+    // ステムから上の部分へ広がるつなぎ(上から見ると T の字の角が丸く埋まった形)
+    {
+      const fl = new THREE.Shape();
+      const fw = Math.min(0.075, flatW - 0.01);
+      fl.moveTo(-0.042, -0.0155);
+      fl.quadraticCurveTo(-0.012, -0.02, -0.006, -fw);
+      fl.lineTo(0.016, -fw);
+      fl.lineTo(0.016, fw);
+      fl.lineTo(-0.006, fw);
+      fl.quadraticCurveTo(-0.012, 0.02, -0.042, 0.0155);
+      fl.closePath();
+      const fg = new THREE.ExtrudeGeometry(fl, { depth: 0.011, bevelEnabled: true, bevelThickness: 0.0035, bevelSize: 0.003, bevelSegments: 3, curveSegments: 10 });
+      fg.translate(0, 0, -0.0055);
+      fg.rotateX(-Math.PI / 2);
+      const fm = new THREE.Mesh(fg, barMat);
+      fm.position.set(c.x + 0.004, c.y, 0);
+      gh.add(fm);
+    }
+    for (const s of [-1, 1]) {
+      const path = new THREE.CatmullRomCurve3(
+        [
+          [c.x + 0.004, c.y, s * (flatW - 0.006)],
+          [c.x + 0.012, c.y + 0.002, s * (hw - 0.032)],
+          [c.x + reach * 0.7, c.y + 0.005, s * hw],
+          [c.x + reach, c.y - dropH * 0.25, s * hw],
+          [c.x + reach * 0.8, c.y - dropH * 0.8, s * (hw + 0.01)],
+          [c.x + reach * 0.3, c.y - dropH, s * (hw + 0.015)],
+          [c.x - 0.04, c.y - dropH + 0.01, s * (hw + 0.015)],
+        ].map((q) => new THREE.Vector3(...q))
+      );
+      gh.add(new THREE.Mesh(new THREE.TubeGeometry(path, 60, 0.0118, 12, false), barMat));
+      gbt.add(new THREE.Mesh(new THREE.TubeGeometry(path, 60, 0.0146, 14, false), tapeMat));
+      // 巻き終わりのテープ(つやのある黒の帯)とエンドキャップ
+      const p0 = path.getPointAt(0.012), p1 = path.getPointAt(0.04);
+      gbt.add(tube(p0, p1, 0.0152, M.gloss));
+      const e0 = path.getPointAt(0.995), e1 = path.getPointAt(1);
+      gbt.add(tube(e0, add3(e1, mul3(unit(e0, e1), 0.002)), 0.0148, M.black));
+    }
+
+    // ===== ブラケット(シフター): 黒いゴムのフードと黒いレバー、レバーの上は銀 =====
+    const hoods = bk.grips.hoods;
+    {
+      // フードの形: 前後に長い楕円体の先に、上へ突き出た角(ホーン)
+      const hg = new THREE.SphereGeometry(1, 22, 14);
+      const pa = hg.attributes.position;
+      for (let i = 0; i < pa.count; i++) {
+        const x = pa.getX(i) * 0.044;
+        let y = pa.getY(i) * 0.0185, z = pa.getZ(i) * 0.0158;
+        const f = Math.max(0, (x + 0.01) / 0.054); // 前ほど
+        if (y > 0) y += 0.016 * Math.pow(f, 3) * (1 - Math.abs(pa.getZ(i)) * 0.5);
+        z *= 1 - 0.25 * f;
+        pa.setXYZ(i, x, y, z);
+      }
+      hg.computeVertexNormals();
+      const hoodParts = [], blades = [], tips = [];
+      for (const s of [-1, 1]) {
+        const z = s * hoods.z;
+        const hood = new THREE.Mesh(hg.clone());
+        hood.position.set(hoods.pt.x - 0.004, hoods.pt.y - 0.006, z);
+        hood.rotation.z = 0.18;
+        hoodParts.push(hood);
+        // ブレーキレバー(前)と変速レバー(後ろの細いもの)
+        const L = [
+          new THREE.Vector3(hoods.pt.x + 0.036, hoods.pt.y + 0.004, z),
+          new THREE.Vector3(hoods.pt.x + 0.05, hoods.pt.y - 0.045, z),
+          new THREE.Vector3(hoods.pt.x + 0.034, hoods.pt.y - 0.1, s * (hoods.z + 0.006)),
+        ];
+        const lc = new THREE.CatmullRomCurve3(L);
+        blades.push(new THREE.Mesh(new THREE.TubeGeometry(lc, 18, 0.0058, 8, false)));
+        const L2 = L.map((v, i) => v.clone().add(new THREE.Vector3(-0.011, i ? 0.004 : 0, 0)));
+        L2[2].lerp(L2[0], 0.25);
+        blades.push(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(L2), 14, 0.0034, 6, false)));
+        // レバーの上の銀の部分
+        const tp = [0.02, 0.1, 0.2].map((t) => lc.getPoint(t));
+        tips.push(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tp), 8, 0.0066, 8, false)));
+      }
+      hg.dispose();
+      gg.add(bake(hoodParts, M.rubber), bake(blades, M.black), bake(tips, M.silver));
+    }
+
+    // ===== ステム(ハンドルと一体)・コラムスペーサー(カーボン調)・ヘッドの上のふた =====
+    const gs = gh;
+    gs.add(tube(htTop, add3(htTop, mul3(up, 0.011)), 0.0215, M.gloss)); // ヘッドパーツの上の玉押し
+    const spBot = add3(htTop, mul3(up, 0.011));
+    const spTop = add3(bk.steerer, mul3(up, -0.021));
+    const spLen = Math.hypot(spTop.x - spBot.x, spTop.y - spBot.y);
+    const nSp = Math.max(1, Math.round(spLen / 0.01));
+    const sps = [];
+    for (let i = 0; i < nSp && spLen > 0.003; i++) {
+      const a = add3(spBot, mul3(up, (spLen / nSp) * i));
+      sps.push(tube(a, add3(a, mul3(up, spLen / nSp - 0.0008)), 0.0182, null));
+    }
+    if (sps.length) gs.add(bake(sps, M.fork));
+    const stemMat = barMat;
+    gs.add(tube(add3(bk.steerer, mul3(up, -0.021)), add3(bk.steerer, mul3(up, 0.021)), 0.0198, stemMat));
+    gs.add(tube(bk.steerer, add3(c, { x: -0.01 }), 0.0172, stemMat, 0.9, 0.0152));
+    gs.add(tube(add3(bk.steerer, mul3(up, 0.021)), add3(bk.steerer, mul3(up, 0.026)), 0.0175, M.gloss)); // 上のキャップ
+    gs.add(bake([0.012, -0.012].map((dy) => tube(add3(bk.steerer, { x: -0.019, y: dy, z: -0.006 }), add3(bk.steerer, { x: -0.019, y: dy, z: 0.006 }), 0.0032, null)), M.steel));
+
+    // ===== シートポスト(黒)・サドル(黒い細身、真ん中に穴) =====
+    const gp = group("seatpost");
+    gp.add(tube(add3(stTop, mul3(sd, -0.02)), bk.clamp, 0.0136, paint(0x0a0b0c, { roughness: 0.5, metalness: 0.1, envMapIntensity: 0.5 })));
+    gp.add(box(add3(bk.clamp, { y: 0.012 }), [0.045, 0.018, 0.028], M.black));
+    const gsd = group("saddle");
+    const sh = new THREE.Shape();
+    // 上から見たサドルの形(後ろが広く、前が細い)
+    sh.moveTo(-0.128, 0);
+    sh.bezierCurveTo(-0.128, 0.068, -0.08, 0.07, -0.03, 0.046);
+    sh.bezierCurveTo(0.03, 0.022, 0.1, 0.018, 0.14, 0.011);
+    sh.bezierCurveTo(0.15, 0.005, 0.15, -0.005, 0.14, -0.011);
+    sh.bezierCurveTo(0.1, -0.018, 0.03, -0.022, -0.03, -0.046);
+    sh.bezierCurveTo(-0.08, -0.07, -0.128, -0.068, -0.128, 0);
+    // 真ん中の穴(前後に長い)
+    const hole = new THREE.Path();
+    hole.moveTo(-0.075, 0);
+    hole.bezierCurveTo(-0.075, -0.014, -0.06, -0.016, -0.03, -0.012);
+    hole.bezierCurveTo(0.0, -0.008, 0.045, -0.006, 0.055, 0);
+    hole.bezierCurveTo(0.045, 0.006, 0.0, 0.008, -0.03, 0.012);
+    hole.bezierCurveTo(-0.06, 0.016, -0.075, 0.014, -0.075, 0);
+    sh.holes.push(hole);
+    const sGeo = new THREE.ExtrudeGeometry(sh, { depth: 0.014, bevelEnabled: true, bevelThickness: 0.007, bevelSize: 0.006, bevelSegments: 4, curveSegments: 16 });
+    sGeo.rotateX(-Math.PI / 2);
+    // 後ろが少し反り上がり、横が下へ丸く落ちる
+    {
+      const pa = sGeo.attributes.position;
+      for (let i = 0; i < pa.count; i++) {
+        const x = pa.getX(i), z = pa.getZ(i);
+        const tail = Math.max(0, (-x - 0.07) / 0.058);
+        pa.setY(i, pa.getY(i) + 0.012 * tail * tail - 2.6 * z * z - (x > 0.09 ? (x - 0.09) * 0.08 : 0));
+      }
+      sGeo.computeVertexNormals();
+    }
+    const saddle = new THREE.Mesh(sGeo, mat(0x070708, { roughness: 0.72, metalness: 0, envMapIntensity: 0.35 }));
+    saddle.userData.decal = true; // 写真を貼るのはサドルの本体だけ(レールは貼らない)
+    saddle.position.set(bk.saddleTop.x - 0.015, bk.saddleTop.y - 0.022, 0);
+    gsd.add(saddle);
+    const rails = [];
+    const sT = bk.saddleTop;
+    for (const s of [-1, 1])
+      rails.push(curveTube([{ x: sT.x - 0.1, y: sT.y - 0.018, z: s * 0.028 }, { x: sT.x - 0.075, y: sT.y - 0.032, z: s * 0.021 }, { x: sT.x + 0.05, y: sT.y - 0.032, z: s * 0.017 }, { x: sT.x + 0.11, y: sT.y - 0.016, z: s * 0.006 }], 0.0035, 20, 6));
+    gsd.add(bake(rails, M.black));
+
+    // ===== ペダル: 黒いアルミの平たいペダル、赤いピン =====
+    const gpd = group("pedals");
+    {
+      const a = 0.05, b = 0.04; // 前後の半分・左右の半分
+      const ps = new THREE.Shape();
+      const rr = 0.008;
+      ps.moveTo(-a + rr, -b);
+      ps.lineTo(a - rr, -b);
+      ps.quadraticCurveTo(a, -b, a, -b + rr);
+      ps.lineTo(a, b - rr);
+      ps.quadraticCurveTo(a, b, a - rr, b);
+      ps.lineTo(-a + rr, b);
+      ps.quadraticCurveTo(-a, b, -a, b - rr);
+      ps.lineTo(-a, -b + rr);
+      ps.quadraticCurveTo(-a, -b, -a + rr, -b);
+      // 4つの窓(真ん中の軸の通る帯と、前後の真ん中の帯を残す)
+      const m = 0.007, cw = 0.009, cz = 0.006;
+      for (const sx of [-1, 1])
+        for (const sz of [-1, 1]) {
+          const h = new THREE.Path();
+          const x0 = sx > 0 ? cw : -a + m, x1 = sx > 0 ? a - m : -cw;
+          const z0 = sz > 0 ? cz : -b + m, z1 = sz > 0 ? b - m : -cz;
+          h.moveTo(x0, z0);
+          h.lineTo(x0, z1);
+          h.lineTo(x1, z1);
+          h.lineTo(x1, z0);
+          h.closePath();
+          ps.holes.push(h);
+        }
+      const body = new THREE.ExtrudeGeometry(ps, { depth: 0.014, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.0015, bevelSegments: 1, curveSegments: 4 });
+      body.translate(0, 0, -0.007);
+      body.rotateX(-Math.PI / 2);
+      // 軸の通る胴(左右方向の円柱)
+      const axle = new THREE.CylinderGeometry(0.009, 0.009, 2 * b - 0.004, 14);
+      axle.rotateX(Math.PI / 2);
+      const bodyGeo = mergeGeos([body, axle]);
+      // ピン: 上下の面の、縁に沿って10本ずつ
+      const pinG = [];
+      for (const yy of [0.0095, -0.0095])
+        for (const [px, pz] of [[-0.04, -0.03], [-0.04, 0], [-0.04, 0.03], [0.04, -0.03], [0.04, 0], [0.04, 0.03], [-0.015, -0.034], [0.015, -0.034], [-0.015, 0.034], [0.015, 0.034]]) {
+          const pg = new THREE.CylinderGeometry(0.0017, 0.0017, 0.006, 6);
+          pg.translate(px, yy, pz);
+          pinG.push(pg);
+        }
+      const pinGeo = mergeGeos(pinG);
+      const pedMat = mat(0x0d0e10, { metalness: 0.5, roughness: 0.42, envMapIntensity: 0.6 });
+      for (const s of [-1, 1]) {
+        const pg = new THREE.Group();
+        pg.userData.pedal = s;
+        const bm = new THREE.Mesh(bodyGeo, pedMat);
+        const pm = new THREE.Mesh(pinGeo, M.red);
+        bm.position.z = pm.position.z = s * 0.03; // 踏み面の真ん中は車体の中心から約13cm(クランクの外)
+        pg.add(bm, pm);
+        pg.add(tube({ x: 0, y: 0, z: -s * 0.018 }, { x: 0, y: 0, z: -s * 0.008 }, 0.005, M.steel));
+        pg.position.set(0, 0, s * 0.1);
+        gpd.add(pg);
+      }
+    }
+
+    // ===== ボトルケージ(黒)2つ: ダウンチューブの上とシートチューブの前。ボトルは付けている本数だけ =====
+    const gc = group("cages");
+    const bottles = at("cages").bottles != null ? at("cages").bottles : 0;
+    const dtMid = lerp3(dtF, bb, 0.5);
+    const stMid = lerp3(bb, stTop, 0.5);
+    const cage = (center, toward, side, tubeR) => {
+      const dir = unit(center, toward);
+      const n = { x: -dir.y * side, y: dir.x * side };
+      const off = tubeR + 0.036; // ボトルの中心までの距離
+      const cc = (t, k = 1) => ({ x: center.x + n.x * off * k + dir.x * t, y: center.y + n.y * off * k + dir.y * t, z: 0 });
+      const ps = [];
+      // 背骨(パイプに沿う2本)
+      for (const s of [-1, 1]) {
+        const q0 = cc(0.06, 0.55);
+        ps.push(
+          curveTube(
+            [
+              { x: center.x + n.x * (tubeR + 0.004) - dir.x * 0.07, y: center.y + n.y * (tubeR + 0.004) - dir.y * 0.07, z: s * 0.012 },
+              { x: center.x + n.x * (tubeR + 0.006) + dir.x * 0.02, y: center.y + n.y * (tubeR + 0.006) + dir.y * 0.02, z: s * 0.014 },
+              { x: q0.x, y: q0.y, z: s * 0.03 },
+            ],
+            0.0028,
+            14,
+            6
+          )
+        );
+      }
+      // 上の輪(ボトルを抱える。外側が開いた形)
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.037, 0.0028, 6, 28, Math.PI * 1.45));
+      const D = new THREE.Vector3(dir.x, dir.y, 0);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), D);
+      // 輪の開き口を外(n の向き)へ: 輪の始まり(x軸)を回して合わせる
+      const startDir = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+      const want = new THREE.Vector3(n.x, n.y, 0);
+      const spin = Math.atan2(new THREE.Vector3().crossVectors(startDir, want).dot(D), startDir.dot(want));
+      ring.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(D, spin + Math.PI * 0.275).multiply(q));
+      const rc = cc(0.045);
+      ring.position.set(rc.x, rc.y, 0);
+      ps.push(ring);
+      // 下の受け(ボトルの底を受けるかぎ)
+      ps.push(curveTube([cc(-0.07, 0.15), cc(-0.085, 0.7), cc(-0.078, 1.25)], 0.003, 10, 6));
+      return bake(ps, M.black);
+    };
+    gc.add(cage(dtMid, dtF, 1, 0.02), cage(stMid, stTop, -1, 0.017));
+    if (bottles >= 1) gc.add(bottleMesh(dtMid, dtF, 1));
+    if (bottles >= 2) gc.add(bottleMesh(stMid, stTop, -1));
+
+    // ===== ワイヤー: ブレーキと変速のアウターが、レバーからフレームの外を回る =====
+    {
+      const housings = [], wires = [];
+      const fbTop = add3(fBrake, mul3(unit(bk.frontAxle, fBrake), 0.012));
+      // 前ブレーキ(右レバー): バーテープの下から出て、前へ輪を描いてキャリパーの上へ
+      housings.push(curveTube([{ x: c.x + 0.03, y: c.y - 0.012, z: 0.07 }, { x: c.x + 0.075, y: c.y - 0.06, z: 0.05 }, { x: fbTop.x + 0.035, y: fbTop.y + 0.1, z: 0.025 }, { x: fbTop.x + 0.006, y: fbTop.y + 0.03, z: 0.022 }, { x: fbTop.x, y: fbTop.y, z: 0.022 }], 0.0023, 40));
+      // 後ろブレーキ(左レバー): ヘッドの前で輪を描き、トップチューブの受けへ。そこからインナーがむき出しで後ろへ
+      housings.push(curveTube([{ x: c.x + 0.03, y: c.y - 0.012, z: -0.07 }, { x: c.x + 0.07, y: c.y - 0.075, z: -0.05 }, { x: stopF.x + 0.03, y: stopF.y + 0.02, z: -0.022 }, add3(stopF, mul3(ttDir, -0.04)), add3(stopF, mul3(ttDir, -0.009))], 0.0023, 40));
+      wires.push(tube(stopF, stopR, 0.0008, null));
+      const rbTop = add3(brC, add3(mul3(unit(ra, brC), 0.01), { x: -0.006 }));
+      housings.push(curveTube([add3(stopR, mul3(ttDir, 0.009)), add3(stopR, mul3(ttDir, 0.05)), { x: rbTop.x - 0.02, y: rbTop.y + 0.07, z: 0.0 }, { x: rbTop.x - 0.008, y: rbTop.y + 0.02, z: 0.02 }, { x: rbTop.x, y: rbTop.y, z: 0.022 }], 0.0023, 30));
+      // 変速(右のレバー → 後ろの変速機。前はシングルなので左の変速ワイヤーはない): ヘッドチューブの前を回って、ダウンチューブの横の受けへ
+      for (const s of [1]) {
+        const st = withZ(add3(dtSide, mul3(dtDir, -0.008)), s * 0.021);
+        housings.push(curveTube([{ x: c.x + 0.025, y: c.y - 0.014, z: s * 0.05 }, { x: c.x + 0.06, y: c.y - 0.1, z: s * 0.04 }, { x: dtF.x + 0.05, y: dtF.y - 0.01, z: s * 0.035 }, add3(st, mul3(dtDir, -0.03)), st], 0.0023, 40));
+        // インナー: ダウンチューブの下を通ってBBの下へ
+        const under = (t) => add3(lerp3(dtF, bb, t), mul3({ x: -dtDir.y, y: dtDir.x }, -0.022));
+        wires.push(tube(withZ(add3(dtSide, mul3(dtDir, 0.008)), s * 0.02), withZ(under(0.3), s * 0.006), 0.0008, null));
+        wires.push(tube(withZ(under(0.3), s * 0.006), withZ(under(0.96), s * 0.006), 0.0008, null));
+      }
+      // BBの下から、右のチェーンステーに沿って後ろの変速機へ(アウターの輪は変速機の所で描く)
+      wires.push(tube({ x: 0.0, y: -0.026, z: 0.012 }, { x: -0.03, y: -0.01, z: 0.035 }, 0.0008, null));
+      wires.push(tube({ x: -0.03, y: -0.01, z: 0.035 }, { x: ra.x + 0.07, y: ra.y + 0.012, z: 0.04 }, 0.0008, null));
+      gg.add(bake(housings, M.housing), bake(wires, M.wire));
+    }
+
+    // ===== 小物: 前のライト(バーの右上)・スマホのマウント(ステムの上)・サイコンのマウント(バーの真ん中の前)・後ろのライト(シートポスト) =====
+    const ga = group("accessories");
+    const extras = at("accessories").extras || 0;
+    if (extras > 0) {
+      const blk = [];
+      // 前のライト: 黒い円柱をバーの上に留める
+      const lz = 0.055;
+      const ly = c.y + 0.0175 * 0.52 + 0.006 + 0.0135;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.0135, 0.088, 18));
+      body.rotation.z = Math.PI / 2;
+      body.position.set(c.x + 0.018, ly, lz);
+      blk.push(body, box({ x: c.x + 0.004, y: ly - 0.012, z: lz }, [0.02, 0.012, 0.018], null));
+      // スマホのマウント: ステムの上の丸い台(赤い輪)
+      const cap = add3(bk.steerer, mul3(up, 0.026));
+      const capQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), V(up));
+      const disc = (r, h, dy) => {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24));
+        m.quaternion.copy(capQ);
+        m.position.copy(V(add3(cap, mul3(up, dy))));
+        return m;
+      };
+      blk.push(disc(0.019, 0.007, 0.0035), disc(0.0125, 0.008, 0.013));
+      // サイコンのマウント: バーの真ん中から前へ出て、少し下に丸い受け
+      blk.push(tube({ x: c.x + 0.01, y: c.y - 0.01, z: 0 }, { x: c.x + 0.07, y: c.y - 0.026, z: 0 }, 0.0055, null, 0.6));
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.006, 24));
+      cup.position.set(c.x + 0.078, c.y - 0.022, 0);
+      blk.push(cup);
+      // 後ろのライト: シートポストに留めた黒い小箱
+      const rl = lerp3(add3(stTop, mul3(sd, 0.02)), bk.clamp, 0.35);
+      blk.push(box({ x: rl.x - 0.032, y: rl.y, z: 0 }, [0.026, 0.046, 0.036], null));
+      blk.push(tube(add3(rl, mul3(sd, -0.006)), add3(rl, mul3(sd, 0.006)), 0.0152, null));
+      ga.add(bake(blk, mat(0x111214, { metalness: 0.45, roughness: 0.4 })));
+      const red = new THREE.Mesh(new THREE.TorusGeometry(0.0165, 0.0026, 8, 32), M.red);
+      red.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), V(up));
+      red.position.copy(V(add3(cap, mul3(up, 0.0075))));
+      ga.add(red);
+      const sil = [];
+      for (const dz of [-0.006, 0.006]) {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.002, 8));
+        m.position.set(c.x + 0.078, c.y - 0.0185, dz);
+        sil.push(m);
+      }
+      ga.add(bake(sil, M.steel));
+      // ライトのレンズ(前)と、後ろのライトの赤いレンズ(点けていないので控えめ)
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.0115, 18), mat(0xf2f4f6, { emissive: 0xfff4d8, emissiveIntensity: 0.6, roughness: 0.1, metalness: 0.3 }));
+      lens.rotation.y = Math.PI / 2;
+      lens.position.set(c.x + 0.0625, ly, lz);
+      ga.add(lens);
+      const rlens = new THREE.Mesh(new THREE.PlaneGeometry(0.018, 0.03), mat(0x5a0a0e, { emissive: 0x6a0005, emissiveIntensity: 0.5, roughness: 0.25 }));
+      rlens.rotation.y = -Math.PI / 2;
+      rlens.position.set(rl.x - 0.0455, rl.y, 0);
+      ga.add(rlens);
+      if (extras >= 3) ga.add(box({ x: bk.saddleTop.x - 0.06, y: bk.saddleTop.y - 0.07, z: 0 }, [0.1, 0.06, 0.06], mat(0x222222, { roughness: 0.8 })));
+    }
+  }
+
+  // TCR の形(乗り換えの構成など)
+  function tcrBike(bk, at, build) {
+    const THREE = T();
+    const parts = build.parts;
+    // GIANT TCR のフレーム(乗り換えの構成): つや消しの黒・前下がりのトップチューブ(コンパクト)・太いダウンチューブ
+    // (どの構成でもこの見た目にする。フレームの名前で分けていたのをやめた)
+    const tcr = true;
+    const color = tcr ? "#0b0c0e" : build.color || "#0a3d91";
+    const frameMat = paint(new THREE.Color(color), tcr ? FINISH.matte : FINISH[build.finish] || {});
+    const aero = at("frame").aero === "aero";
+    const k = aero ? 1.2 : 1; // エアロフレームは太め
+    const flat = aero ? 0.55 : 1;
+    const bb = { x: 0, y: 0, z: 0 };
+    const blackM = mat(COLORS.dark, { metalness: 0.5, roughness: 0.35 });
+    const metal = mat(COLORS.metal, { metalness: 0.95, roughness: 0.22 });
+
+    // フレーム: 先細りのパイプと、つなぎ目の丸み
+    const gf = group("frame");
+    const ttBack = lerp3(bb, bk.stTop, tcr ? 0.8 : 0.97);
+    if (tcr) {
+      // トップチューブは前が太く後ろが細い平たい形、ダウンチューブは太い角ばった形、シートチューブは後輪に沿う薄い形
+      gf.add(tube(bk.ttFront, ttBack, 0.017, frameMat, 1.3, 0.011));
+      gf.add(tube(bk.dtFront, bb, 0.028, frameMat, 0.9, 0.032));
+      gf.add(tube(bb, bk.stTop, 0.022, frameMat, 0.7, 0.016));
+      gf.add(tube(bk.htBot, bk.htTop, 0.031, frameMat, 1, 0.024));
+    } else {
+      gf.add(tube(bk.ttFront, ttBack, 0.017 * k, frameMat, flat, 0.015 * k));
+      gf.add(tube(bk.dtFront, bb, 0.022 * k, frameMat, flat, 0.026 * k));
+      gf.add(tube(bb, bk.stTop, 0.02 * k, frameMat, flat, 0.016 * k));
+      gf.add(tube(bk.htBot, bk.htTop, 0.026 * k, frameMat, 1, 0.021 * k));
+    }
+    if (tcr) {
+      // ダウンチューブの文字(灰色)
+      try {
+        const cv = document.createElement("canvas");
+        cv.width = 512;
+        cv.height = 96;
+        const c2 = cv.getContext("2d");
+        c2.fillStyle = "#8d9096";
+        c2.font = "italic 900 78px Arial, Helvetica, sans-serif";
+        c2.textAlign = "center";
+        c2.textBaseline = "middle";
+        c2.fillText("TCR", 256, 52);
+        const tx = new THREE.CanvasTexture(cv);
+        const mid = lerp3(bk.dtFront, bb, 0.48);
+        const ang = Math.atan2(bk.dtFront.y - bb.y, bk.dtFront.x - bb.x);
+        for (const sd of [1, -1]) {
+          const lab = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.049), new THREE.MeshStandardMaterial({ map: tx, transparent: true, roughness: 0.8, depthWrite: false }));
+          lab.position.set(mid.x, mid.y, sd * 0.0282);
+          lab.rotation.set(0, sd > 0 ? 0 : Math.PI, sd > 0 ? ang : -ang);
+          gf.add(lab);
+        }
+      } catch (e) {}
+    }
+    for (const p of [bk.ttFront, bk.dtFront]) gf.add(ball(p, 0.021 * k, frameMat));
+    gf.add(ball(ttBack, 0.017 * k, frameMat));
+    const stJoin = lerp3(bb, bk.stTop, tcr ? 0.76 : 0.9);
+    for (const s of [-1, 1]) {
+      const drop = { x: bk.rearAxle.x, y: bk.rearAxle.y, z: s * 0.065 };
+      gf.add(tube({ x: stJoin.x, y: stJoin.y, z: s * 0.014 }, drop, 0.0095 * k, frameMat, 1, 0.007));
+      gf.add(tube({ x: 0, y: 0, z: s * 0.032 }, drop, 0.013 * k, frameMat, 1, 0.008));
+      gf.add(box(add3(drop, { x: 0.004, y: 0.004 }), [0.03, 0.03, 0.006], blackM));
+    }
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.072, 24), frameMat);
+    shell.rotation.x = Math.PI / 2;
+    gf.add(shell);
+    // ヘッドセットの上のふた・シートクランプ
+    gf.add(tube(bk.htTop, add3(bk.htTop, mul3(bk.up, 0.008)), 0.022, blackM));
+    gf.add(tube(lerp3(bb, bk.stTop, 0.985), add3(bk.stTop, mul3(bk.seatDir, 0.012)), 0.019, blackM));
+
+    // フォーク: 根元が太く、先が細い
+    const gk = group("fork");
+    const forkMat = frameMat.clone();
+    const crownC = add3(bk.crown, mul3(bk.up, -0.01));
+    gk.add(box(crownC, [0.05, 0.035, 0.085], forkMat));
+    for (const s of [-1, 1]) {
+      gk.add(tube({ x: crownC.x, y: crownC.y, z: s * 0.036 }, { x: bk.frontAxle.x, y: bk.frontAxle.y, z: s * 0.05 }, (aero ? 0.016 : 0.014) * 1, forkMat, aero ? 0.6 : 0.8, 0.008));
+      gk.add(box({ x: bk.frontAxle.x, y: bk.frontAxle.y + 0.004, z: s * 0.05 }, [0.022, 0.026, 0.006], blackM));
+    }
+
+    // ホイールとタイヤ
+    const gw = group("wheels");
+    const gt = group("tires");
+    group("tubes"); // 見えないが、選ぶとタイヤと一緒に光らせる
+    const w = at("wheels");
+    const tireW = at("tires").width || 28;
+    wheel(bk.frontAxle, bk.R, tireW, w.rimFront || 25, false, gw, gt);
+    wheel(bk.rearAxle, bk.R, tireW, w.rimRear || 25, !!w.discRear, gw, gt);
+    // クイックリリースのレバー
+    for (const ax of [bk.frontAxle, bk.rearAxle]) gw.add(box({ x: ax.x - 0.02, y: ax.y, z: -0.06 }, [0.06, 0.008, 0.006], metal));
+
+    // コンポ: チェーンリング・クランク・スプロケット・チェーン・変速機・ブレーキ・シフター
+    const gg = group("groupset");
+    const steel = mat(0xc4c9d0, { metalness: 0.95, roughness: 0.22 });
+    const darkAl = mat(0x25272c, { metalness: 0.75, roughness: 0.32 });
+    const chainM = mat(0x9aa0a8, { metalness: 0.95, roughness: 0.3 });
+    // z軸向きの円柱(ボルト・軸・カップなど)
+    const ringR = 0.1;
+    const ringZ = 0.052;
+    // チェーンリング: 細い歯の輪 + 5本腕のスパイダー + 固定ボルト
+    const ring = gear(ringR, 50, 0.0035, darkAl, 0.079);
+    ring.position.set(0, 0, ringZ);
+    gg.add(ring);
+    const spider = new THREE.Group();
+    spider.userData.crank = true;
+    const bcd = 0.0715;
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + Math.PI / 2;
+      const sh = new THREE.Shape();
+      sh.moveTo(0.012, -0.013);
+      sh.lineTo(bcd + 0.004, -0.0075);
+      sh.absarc(bcd + 0.004, 0, 0.0075, -Math.PI / 2, Math.PI / 2, false);
+      sh.lineTo(0.012, 0.013);
+      sh.closePath();
+      const arm = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.005, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 8 }), paint(0x1b1c20, { metalness: 0.4 }));
+      arm.rotation.z = a;
+      arm.position.z = ringZ + 0.002;
+      spider.add(arm);
+      // チェーンリングボルト
+      spider.add(cylZ(Math.cos(a) * (bcd + 0.004), Math.sin(a) * (bcd + 0.004), ringZ + 0.0085, 0.0042, 0.003, steel, 12));
+      spider.add(cylZ(Math.cos(a) * (bcd + 0.004), Math.sin(a) * (bcd + 0.004), ringZ + 0.0095, 0.002, 0.003, blackM, 6));
+    }
+    spider.add(cylZ(0, 0, ringZ + 0.004, 0.026, 0.008, paint(0x1b1c20, { metalness: 0.4 }), 32));
+    gg.add(spider);
+    // BB(カップと軸)
+    for (const sgn of [-1, 1]) gg.add(cylZ(0, 0, sgn * 0.0385, 0.0225, 0.009, darkAl, 32));
+    gg.add(cylZ(0, 0, -0.005, 0.012, 0.15, steel, 20));
+    // クランク(先細りの腕)
+    const crank = new THREE.Group();
+    crank.name = "crank";
+    crank.userData.crank = true;
+    const armShape = new THREE.Shape();
+    const cl = bk.p.crank;
+    armShape.moveTo(-0.018, 0);
+    armShape.lineTo(-0.012, cl);
+    armShape.absarc(0, cl, 0.012, Math.PI, 0, true);
+    armShape.lineTo(0.018, 0);
+    armShape.absarc(0, 0, 0.018, 0, Math.PI, true);
+    const armGeo = new THREE.ExtrudeGeometry(armShape, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 3, curveSegments: 12 });
+    const armR = new THREE.Mesh(armGeo, paint(0x1b1c20, { metalness: 0.4 }));
+    armR.position.z = 0.068;
+    const armL = new THREE.Mesh(armGeo, paint(0x1b1c20, { metalness: 0.4 }));
+    armL.rotation.z = Math.PI;
+    armL.position.z = -0.08;
+    crank.add(armR, armL);
+    // 軸のキャップと、ペダルを付ける側のボス
+    crank.add(cylZ(0, 0, 0.0845, 0.0105, 0.003, steel, 20), cylZ(0, 0, 0.0855, 0.004, 0.003, blackM, 6));
+    crank.add(cylZ(0, cl, 0.0845, 0.0085, 0.003, steel, 16), cylZ(0, -cl, -0.0825, 0.0085, 0.003, steel, 16));
+    crank.add(cylZ(0, 0, -0.0825, 0.0105, 0.003, blackM, 20));
+    gg.add(crank);
+    rearDrive(gg, bk, ringR, ringZ, { steel, darkAl, blackM, chainM, cogMat: steel });
     // ブレーキ(キャリパー)
     const caliper = (c, flipX) => {
       const g = new THREE.Group();
@@ -1442,24 +2071,6 @@ const View3D = (() => {
       if ((at("accessories").extras || 0) >= 3) ga.add(box({ x: bk.saddleTop.x - 0.06, y: bk.saddleTop.y - 0.07, z: 0 }, [0.1, 0.06, 0.06], mat(0x222222, { roughness: 0.8 })));
     }
 
-    // 影を落とす・受ける
-    bikeGroup.traverse((o) => o.isMesh && ((o.castShadow = true), (o.receiveShadow = true)));
-    // 外しているパーツは隠す
-    for (const id of Object.keys(groups)) {
-      groups[id].visible = !(parts[id] && parts[id].mounted === false);
-      groups[id].userData.offset = new THREE.Vector3();
-      groups[id].traverse((o) => {
-        if (o.isMesh) {
-          o.material = o.material.clone();
-          o.userData.baseEmissive = o.material.emissive ? o.material.emissive.clone() : null;
-          o.userData.baseEmissiveI = o.material.emissiveIntensity;
-        }
-      });
-    }
-    // タイヤとチューブは同じ場所にあるので、チューブを外したらタイヤを半透明にする
-    if (parts.tubes && parts.tubes.mounted === false) {
-      groups.tires.traverse((o) => o.isMesh && ((o.material.transparent = true), (o.material.opacity = 0.35)));
-    }
   }
 
   // ボトル(キャップとくびれつき)
@@ -1794,6 +2405,10 @@ const View3D = (() => {
     for (const sd of ["R", "L"]) {
       const l = pose.legs[sd];
       const H0 = V(l.hip), K0 = V(l.knee), A = V(l.ankle), To = V(l.toe);
+      // 見た目だけ: 足をペダルの踏み面の真ん中へ寄せる(計算の足の位置はクランクのすぐ外。ペダルの踏み面はもう少し外にある)
+      const out = (sd === "R" ? 1 : -1) * 0.045;
+      A.z += out;
+      To.z += out;
       const H = H0.clone().add(HIPB);
       let K = K0;
       {
@@ -2326,6 +2941,8 @@ const View3D = (() => {
     if (rig) rig.root.visible = on;
     if (flowPoints) flowPoints.visible = anim.flow && on;
     placeOnStand();
+    // 止めている間にペダルだけ回っていたときも、足をいまのペダルの位置に合わせる
+    if (on && state) updateRider();
   }
 
   function setFlow(on) {

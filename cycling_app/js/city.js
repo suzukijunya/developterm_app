@@ -10457,6 +10457,8 @@ const City = (() => {
       const tire = (b.parts.tires && b.parts.tires.attrs && b.parts.tires.attrs.width) || 28;
       // ガレージの保存データを書き換えないよう、複製して使う
       const bc = JSON.parse(JSON.stringify(b));
+      // 装着済み(いまのバイク)で走るときは、実車の形(小さいアルミフレーム・一体型ハンドル)。乗り換えの構成なら TCR の形
+      bc.look = b === G.builds.current ? "mine" : "tcr";
       // 写真から作ったバイクで走るときは、乗り手の姿勢をそのバイクの形に合わせる。
       // (絵のバイクは、ガレージのバイクとサドル・ブラケットの位置が違う。そのままだと手が届かず、サドルから浮く)
       try {

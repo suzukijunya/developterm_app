@@ -126,7 +126,7 @@ const Catalog = (() => {
       id: "g-fc5700", slot: "groupset", kind: "delta", name: "クランク SHIMANO 105 FC-5700 + BB SM-BBR60", deltaG: 150, short: "105クランク(FC-5700)",
       price: 20000, used: [5000, 9000],
       score: { light: 1, speed: 1 }, needsShop: true,
-      note: "四角軸のクランクから中空のホローテックIIに替える。フロントシングルならチェーンリングを1枚にして使う。BB(約2,500円)は新品で",
+      note: "四角軸のクランクから中空のホローテックIIに替える。フロントシングルならチェーンリングを1枚にして使う(FC-5700 は130BCDなので、付く歯は38T以上。110BCDのシングル用の歯を使うならコンパクトの FC-5750)。BB(約2,500円)は新品で",
     },
     {
       id: "g-chain", slot: "groupset", kind: "delta", name: "チェーン SHIMANO CN-HG95 (10速)", deltaG: 0, short: "新品チェーン(CN-HG95)",

@@ -385,6 +385,18 @@
   }
   // 装着済みの更新と乗り換えプランは、setMeasured・accGrams ができてから
   applyCurrentFix();
+  // 装着済みの一体型ハンドルは幅380mm(芯-芯)。幅がまだ初期値(400mm)のままの構成だけ、一度だけ合わせる
+  // (装着済みと、同じ一体型ハンドルを引き継いだ構成。あとからガレージの「ハンドル」の幅で変えられる)
+  const MY_BAR_WIDTH = 0.38;
+  if (G.builds && G.builds.current && !G.barWidthFix) {
+    for (const [k, b] of Object.entries(G.builds)) {
+      if (!b || !b.pos) continue;
+      const atDefault = b.pos.barWidth == null || Math.abs(b.pos.barWidth - Fit.DEFAULT_POS.barWidth) < 1e-6;
+      if (atDefault && (k === "current" || /一体型/.test((b.parts && b.parts.handlebar && b.parts.handlebar.name) || ""))) b.pos.barWidth = MY_BAR_WIDTH;
+    }
+    G.barWidthFix = { w: MY_BAR_WIDTH, at: Date.now() };
+    Store.setGarage(G);
+  }
   // 消した列(リム最上級)の構成は片づける
   if (G.builds && G.builds.rimMax) {
     delete G.builds.rimMax;
@@ -505,7 +517,8 @@
       pending3D = false;
       try {
         const decals = await loadDecals(B());
-        View3D.setModel(Fit.compute(input(G.active), G.body), B(), G.body, decals);
+        // 装着済み(いまのバイク)は実車の形、ほかの構成(乗り換えなど)は TCR の形で描く
+        View3D.setModel(Fit.compute(input(G.active), G.body), Object.assign({}, B(), { look: G.active === "current" ? "mine" : "tcr" }), G.body, decals);
         if (selected) View3D.highlight(selected, false);
         playFx();
       } catch (e) {
@@ -955,10 +968,10 @@
     {
       part: "クランク+BB(+チェーンリング)",
       now: "四角軸クランク 780g + 純正BB 300g + Pass Quest 115g",
-      to: "SHIMANO 105 FC-5700(クランクだけ使う)+ BB SM-BBR60 + 110BCDのナローワイド歯 1枚",
+      to: "SHIMANO 105 FC-5750(コンパクト・クランクだけ使う)+ BB SM-BBR60 + 110BCDのナローワイド歯 1枚",
       dg: -440, yen: 12000,
-      ok: ["フレームのBBは BSA 68mm(ネジ式)で、SM-BBR60 が付く", "10速のチェーンでそのまま使える", "外側の歯だけ外して、110BCD(5本腕)のシングル用の歯に替える"],
-      warn: ["今の Pass Quest が110BCD用でなければ、歯も買い直し(約¥4,000)", "取り付けはお店で(専用工具が要る)"],
+      ok: ["フレームのBBは BSA 68mm(ネジ式)で、SM-BBR60 が付く", "10速のチェーンでそのまま使える", "外側の歯だけ外して、110BCD(5本腕)のシングル用の歯に替える(110BCDはコンパクトの FC-5750 か ULTEGRA FC-6750。ふつうの53-39T の FC-5700 / FC-6700 は130BCDで、付く歯は38T以上)"],
+      warn: ["今の Pass Quest が110BCD用でなければ、歯も買い直し(約¥4,000)", "FC-5700(53-39T)を買うと130BCDなので、110BCDの歯は付かない。中古を選ぶときは型番の「5750」を確かめる", "取り付けはお店で(専用工具が要る)"],
     },
     {
       part: "左のSTIレバー",
