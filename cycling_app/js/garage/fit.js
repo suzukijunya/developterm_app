@@ -179,7 +179,26 @@ const Fit = (() => {
   function rider(bk, s, crankDeg) {
     const p = bk.p;
     // 股関節: 坐骨(サドル上面)から約9cm。骨盤が前傾しているので前上方(サドルの沈みも見込む)
-    const hipMid = add(bk.saddle, mul(v(0.06, 0.045), s.H / 1.72));
+    let hipMid = add(bk.saddle, mul(v(0.06, 0.045), s.H / 1.72));
+    // p.stand: 0=座る(ふだん) 〜 1=立ちこぎ(スプリントのダンシング)。シティデュエルのスプリントで使う
+    const st = Math.max(0, Math.min(1, p.stand || 0));
+    const sinT = Math.sin(crankDeg * RAD);
+    let sway = 0;
+    if (st > 0) {
+      const sc = s.H / 1.72;
+      // 腰はサドルから浮かせて、BBの少し後ろ・サドルより約11cm上へ。
+      // ただし下死点の足首に脚が届く高さまで(脚の長さの96%)。踏み込むたびに体重を乗せて少し沈む
+      const fa = s.footBase + 18 * RAD;
+      const ankB = v(-Math.cos(fa) * s.ballToAnkle, -p.crank + Math.sin(fa) * s.ballToAnkle);
+      const L = (s.thigh + s.shank) * 0.96;
+      const hx = -0.05 * sc;
+      const yMax = ankB.y + Math.sqrt(Math.max(0, L * L - (hx - ankB.x) ** 2));
+      const hy = Math.min(bk.saddle.y + 0.11 * sc, yMax) - 0.018 * sinT * sinT;
+      hipMid = v(hipMid.x + (hx - hipMid.x) * st, hipMid.y + (hy - hipMid.y) * st);
+      // 車体は踏み込む足と反対へ傾く。体はほぼ真上に残るので、車体から見ると踏み込む足の側へ寄る
+      sway = sinT * 0.07 * st;
+      hipMid = withZ(hipMid, sway);
+    }
     const legs = {};
     for (const side of ["R", "L"]) {
       const th = (crankDeg + (side === "L" ? 180 : 0)) * RAD;
@@ -188,7 +207,7 @@ const Fit = (() => {
       // 足首: 母指球をペダルに乗せる。足裏はつま先が少し下がり、下死点ほど下がる(アンクリング)
       const fa = s.footBase + (10 - 8 * Math.cos(th)) * RAD;
       const ankle = add(pedal, v(-Math.cos(fa) * s.ballToAnkle, Math.sin(fa) * s.ballToAnkle));
-      const hip = withZ(hipMid, (side === "R" ? 1 : -1) * s.hipHalf);
+      const hip = withZ(hipMid, (side === "R" ? 1 : -1) * s.hipHalf + sway);
       const ik = twoBone(hip, ankle, s.thigh, s.shank, 1); // 膝は前に出る
       // 2Dで解いた膝を、腰と足首の左右位置の間に置く
       const knee = withZ(ik.joint, (hip.z + ankle.z) / 2);
@@ -196,24 +215,27 @@ const Fit = (() => {
     }
     // 上半身: 胴の長さ(股関節から肩)と、肘を少し曲げた腕の長さで、肩の位置が決まる
     const grip = bk.grips[p.hands] || bk.grips.hoods;
-    const elbowRad = p.elbow * RAD;
+    // 立ちこぎでは肘を深く曲げて外へ張り、上体を低く平らに倒す
+    const elbowRad = (p.elbow + 65 * st) * RAD;
     const armEff = Math.sqrt(s.upperArm ** 2 + s.forearm ** 2 + 2 * s.upperArm * s.forearm * Math.cos(elbowRad));
     const dz = Math.max(0, grip.z - s.shoulderHalf);
     const armSag = Math.sqrt(Math.max(0.01, armEff ** 2 - dz ** 2));
     const sh = twoBone(hipMid, grip.pt, s.torso, armSag, 1); // 肩は上側
-    const shoulderMid = sh.joint;
+    const shoulderMid = withZ(sh.joint, sway * 1.3);
     const torsoAngle = Math.atan2(shoulderMid.y - hipMid.y, shoulderMid.x - hipMid.x) / RAD;
     const reachGap = Math.hypot(grip.pt.x - hipMid.x, grip.pt.y - hipMid.y) - (s.torso + armSag); // +: 届かない
     const arms = {};
     for (const side of ["R", "L"]) {
       const sgn = side === "R" ? 1 : -1;
-      const shoulder = withZ(shoulderMid, sgn * s.shoulderHalf);
+      // 立ちこぎ: 肩は体といっしょに踏み込む足の側へ寄り、踏み込む側の腕でハンドルを引く(その側の肩が少し下がって前へ)
+      const pull = sgn * sinT * st;
+      const shoulder = add(withZ(shoulderMid, sgn * s.shoulderHalf + shoulderMid.z), v(0.012 * pull, -0.02 * pull));
       const hand = withZ(grip.pt, sgn * grip.z);
       const ik = twoBone(shoulder, hand, s.upperArm, s.forearm, -1); // 肘は下・後ろ
-      arms[side] = { shoulder, elbow: withZ(ik.joint, (shoulder.z + hand.z) / 2 + sgn * 0.03), hand };
+      arms[side] = { shoulder, elbow: withZ(ik.joint, (shoulder.z + hand.z) / 2 + sgn * (0.03 + 0.07 * st)), hand };
     }
     // 頭: 首は胴より少し起こし、前を見る
-    const neckAng = (torsoAngle + 30) * RAD;
+    const neckAng = (torsoAngle + 30 + 10 * st) * RAD; // 立ちこぎで上体が低いときは、首を少し多めに起こして前を見る
     const headC = add(shoulderMid, v(Math.cos(neckAng) * (s.neck + s.head * 0.6), Math.sin(neckAng) * (s.neck + s.head * 0.6)));
     return { hipMid, shoulderMid, legs, arms, head: headC, torsoAngle, reachGap, sh };
   }

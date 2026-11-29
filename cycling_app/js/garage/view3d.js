@@ -2406,7 +2406,8 @@ const View3D = (() => {
     };
     // 腰の骨はお尻の肉より前にあるので、そのままだとサドルの前のほうに座って見える。
     // 腰を少し後ろへ下げて、お尻がサドルの広い所に乗るようにする(ひざは脚の長さを保って解き直す)
-    const HIPB = new THREE.Vector3(-0.065, -0.008, 0);
+    // 立ちこぎ(サドルから腰を浮かせているとき)は、ずらさない
+    const HIPB = new THREE.Vector3(-0.065, -0.008, 0).multiplyScalar(1 - Math.max(0, Math.min(1, state.fit.bike.p.stand || 0)));
     const hip = V(pose.hipMid).add(HIPB), sh = V(pose.shoulderMid);
     const spine = sh.clone().sub(hip);
     // 背中を少し丸める: 腰は立て気味、胸は前に倒す
@@ -4106,8 +4107,14 @@ const View3D = (() => {
       bk.p.hands = "blend";
       state.build.pos = Object.assign({}, state.build.pos, { hands: k > 0.5 ? "drops" : "hoods" });
     }
-    // スプリントのダンシング: ペダルを踏み下ろす足と反対側へ、車体を傾ける(最大 約8°)
-    root.rotation.x = Math.sin((crankDeg * Math.PI) / 180) * 0.14 * Math.max(0, Math.min(1, drops));
+    // スプリントのダンシング: サドルから腰を浮かせ(p.stand)、ペダルを踏み下ろす足と反対側へ車体を傾ける(最大 約10°)。
+    // 右足が踏み下ろす間(0〜180°)は左(-z)へ。傾ける軸はタイヤの接地点を通る線(BBのまわりで回すと、タイヤが横へすべって見える)
+    const kd = Math.max(0, Math.min(1, drops));
+    bk.p.stand = kd;
+    const phi = -Math.sin((crankDeg * Math.PI) / 180) * 0.175 * kd, hBB = bk.R - bk.g.bbDrop;
+    root.rotation.x = phi;
+    root.position.y = hBB * Math.cos(phi);
+    root.position.z = hBB * Math.sin(phi);
     if (rig && rig.root.parent !== root) root.add(rig.root);
     if (rig) rig.root.visible = true;
     updateRider();

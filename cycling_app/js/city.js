@@ -10569,6 +10569,7 @@ const City = (() => {
     for (const c of meFallback.g.children) c.visible = false;
     meFallback.g.add(root);
     meFallback.pose = () => {};
+    meFallback.ownRock = true;
     // 写真から作ったバイク(コマ画像)に差し替える: 3Dのバイクは隠し、カメラから見た角度のコマを板に貼って立てる。
     // ライダーは3Dのまま。ライバルはガレージの3Dのバイク(赤)のまま
     let imp = null, bikeG = null;
@@ -10647,6 +10648,7 @@ const City = (() => {
         for (const ch of rivalFallback.g.children) if (!ch.isSprite) ch.visible = false;
         rivalFallback.g.add(c);
         rivalFallback.pose = () => {};
+        rivalFallback.ownRock = true;
         st.clone = c;
       } catch (e) {
         // 複製できなければ、ライバルは簡単な形のまま
@@ -14939,7 +14941,8 @@ const City = (() => {
     d.ph += d.cad * dt;
     const stand = pedaling && (b.sp || gr > 0.055) ? 1 : 0;
     d.stand = (d.stand || 0) + (stand - (d.stand || 0)) * Math.min(1, dt * 4);
-    lean += Math.sin(d.ph) * 0.085 * d.stand; // 立ちこぎの振り
+    // 立ちこぎの振り。ガレージの3Dモデル(ownRock)のスプリントは、クランクの角度に合わせて View3D.poseAt で振るので、ここでは振らない
+    if (!(b.ownRock && b.sp)) lean += Math.sin(d.ph) * 0.085 * d.stand;
     if (v < 0.4) lean = -0.06; // 止まっているときは左足をつく
     else if (v < 3) lean += Math.sin(d.ph * 0.5) * 0.02; // ゆっくりのときのふらつき
     d.lean += (lean - d.lean) * Math.min(1, dt * 5);
