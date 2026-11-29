@@ -2420,12 +2420,14 @@ const View3D = (() => {
     const head = V(pose.head);
     // 首: 背中の続きで前へ伸ばす(背中より少しだけ起こす)。立てすぎると、頭が後ろへ引けて見える
     const spineAng = Math.atan2(spine.y, spine.x);
-    const neckAng = Math.min(Math.atan2(head.y - sh.y, head.x - sh.x), spineAng + 0.3);
+    const stand = Math.max(0, Math.min(1, state.fit.bike.p.stand || 0));
+    const neckAng = Math.min(Math.atan2(head.y - sh.y, head.x - sh.x), spineAng + 0.3 - 0.12 * stand);
     const neckDir = new THREE.Vector3(Math.cos(neckAng), Math.sin(neckAng), 0);
     const neckP = along(rig.frac.Neck);
     set("Neck", neckP, rig.up, rig.right, neckDir, Z);
-    // 頭: 前を見るように、首より起こす(あごを少し前へ出す形)
-    const headAng = Math.max(neckAng, Math.min(1.2, neckAng + 0.42));
+    // 頭: 前を見るように、首より少し起こす。起こしすぎると空を見上げて、あごが突き出て見える。
+    // 立ちこぎ(もがき)では、ほとんど起こさず目線を下げる(数m先の路面を見る)
+    const headAng = Math.max(neckAng, Math.min(1.2, neckAng + 0.28 - 0.2 * stand));
     const neckLen = rest.Head.p.distanceTo(rest.Neck.p) * sc;
     const headP = neckP.clone().addScaledVector(neckDir, neckLen);
     set("Head", headP, rig.up, rig.right, new THREE.Vector3(Math.cos(headAng), Math.sin(headAng), 0), Z);

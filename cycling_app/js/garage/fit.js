@@ -235,7 +235,7 @@ const Fit = (() => {
       arms[side] = { shoulder, elbow: withZ(ik.joint, (shoulder.z + hand.z) / 2 + sgn * (0.03 + 0.07 * st)), hand };
     }
     // 頭: 首は胴より少し起こし、前を見る
-    const neckAng = (torsoAngle + 30 + 10 * st) * RAD; // 立ちこぎで上体が低いときは、首を少し多めに起こして前を見る
+    const neckAng = (torsoAngle + 30 - 8 * st) * RAD; // 立ちこぎ(もがき)のときは首を寝かせ、目線を下げて数m先の路面を見る
     const headC = add(shoulderMid, v(Math.cos(neckAng) * (s.neck + s.head * 0.6), Math.sin(neckAng) * (s.neck + s.head * 0.6)));
     return { hipMid, shoulderMid, legs, arms, head: headC, torsoAngle, reachGap, sh };
   }
