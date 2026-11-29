@@ -42,6 +42,7 @@ const City = (() => {
     const cum = [0];
     for (let i = 1; i < xy.length; i++) cum.push(cum[i - 1] + Math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]));
     Object.assign(route, { xy, cum, length: cum[cum.length - 1], points });
+    route.sm = SM_R.map((r) => smoothRoute(r)); // 曲がり角を丸めた、走るための線(角の半径ごと)
     // ルートの線を、50mのマス目に入れておく(建物がルートに重なっていないか、すばやく調べるため)
     const grid = new Map();
     for (let i = 0; i < xy.length - 1; i++) {
@@ -119,6 +120,181 @@ const City = (() => {
     const a = at(along), b = at(along + ahead);
     const dot = Math.max(-1, Math.min(1, a.tx * b.tx + a.tz * b.tz));
     return (Math.acos(dot) * 180) / Math.PI;
+  }
+  // ---- 曲がり角をなめらかにした、走るための線 ----
+  // 地図のルートは折れ線なので、そのまま走ると角で向きも位置もカクッと変わる。
+  // 1) 細かいギザギザ(1m未満のずれ)を間引いて、本当の曲がり角だけを残す
+  // 2) 角ごとに、円の弧で角を丸める。道の中心で半径 RC。ゆるい折れ目は、片側3m以上かけて曲がる。
+  //    角と角が近いときは、まとめるか、間の直線に収まるように小さく丸める。
+  //    RC は 6・9・12・16m の4通りを作っておき、走る位置(中心から左へ o m)に合わせて RC ≒ o + 5m の線を混ぜて使う(atS)。
+  //    中心から左へずらした線は、左折では内側を小さく(半径 約5m: 左の縁石ぞいに小さく回る)、
+  //    右折では外側を大きく(2車線の道で約10m、広い道では15m以上: 交差点の中を大きく回る)回ることになる
+  // 3) along(ルートの始点からの距離)はそのまま使えるように、角の前後の along の範囲を弧の上に割り当てる
+  //    (弧は折れ線より少し短いので、角の中では少しだけゆっくり進む)
+  // 4) 最後に前後3.5mの三角形の重みで位置をならす。弧の入口・出口で曲がり具合が急に変わらず、
+  //    少しずつ増えて少しずつ減る(クロソイドのような入り方)。近い角どうし(クランク)も、ひと続きのS字になる
+  // 結果は along 0.5m ごとの点(位置・向き・曲がり具合)にしておき、at() で間を補う
+  function smoothRoute(RC) {
+    const { xy, cum } = route, len = route.length;
+    // 1) 間引き(Douglas-Peucker、1m)
+    const keep = new Uint8Array(xy.length);
+    keep[0] = keep[xy.length - 1] = 1;
+    const st = [[0, xy.length - 1]];
+    while (st.length) {
+      const [a, b] = st.pop();
+      const A = xy[a], B = xy[b], dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz);
+      let best = -1, bd = 1.0;
+      for (let i = a + 1; i < b; i++) {
+        const px = xy[i][0] - A[0], pz = xy[i][1] - A[1];
+        const d = L > 1e-6 ? Math.abs(px * dz - pz * dx) / L : Math.hypot(px, pz);
+        if (d > bd) (bd = d), (best = i);
+      }
+      if (best > 0) (keep[best] = 1), st.push([a, best], [best, b]);
+    }
+    const V = [], AL = [];
+    for (let i = 0; i < xy.length; i++) if (keep[i] && (!V.length || cum[i] - AL[AL.length - 1] > 0.05)) V.push(xy[i]), AL.push(cum[i]);
+    if (V.length < 2) V.push(xy[xy.length - 1]), AL.push(len);
+    AL[AL.length - 1] = len;
+    // 区間ごとの向き・長さ・along 1m あたりの長さ(間引いた分だけ1より少し小さい。角をまとめた所では少し大きいこともある)と、
+    // 角ごとの曲がる角度(右が正)・弧の入口までの距離 t(のぞましい長さ)
+    let m, D, SL, RHO, TH, TT;
+    const geom = () => {
+      m = V.length;
+      (D = []), (SL = []), (RHO = []), (TH = new Float64Array(m)), (TT = new Float64Array(m));
+      for (let j = 0; j < m - 1; j++) {
+        const dx = V[j + 1][0] - V[j][0], dz = V[j + 1][1] - V[j][1], L = Math.hypot(dx, dz) || 1e-6;
+        D.push([dx / L, dz / L]), SL.push(L), RHO.push(Math.max(0.2, L / Math.max(1e-6, AL[j + 1] - AL[j])));
+      }
+      for (let j = 1; j < m - 1; j++) {
+        const a = D[j - 1], b = D[j];
+        const th = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
+        if (Math.abs(th) < 0.003) continue;
+        TH[j] = Math.sign(th) * Math.min(Math.abs(th), 2.97);
+        TT[j] = Math.max(RC * Math.tan(Math.abs(TH[j]) / 2), 3);
+      }
+    };
+    geom();
+    // 2) 近すぎる角をまとめる(丸めた弧が重なるほど近い角)
+    //    同じ向きに続けて曲がる角(角を2つの点で描いた交差点など)は、前後の道をのばして交わる1つの角にする。
+    //    逆向きの角がすぐ続く「ずれた交差点」(左へ数m・すぐ右へ)は、手前から先へ斜めに渡る線にする
+    for (let guard = 0; guard < 400; guard++) {
+      let done = true;
+      for (let j = 1; j + 1 < m - 1; j++) {
+        if (!TH[j] || !TH[j + 1] || SL[j] >= TT[j] + TT[j + 1]) continue;
+        const a = D[j - 1], c = D[j + 1], cr = a[0] * c[1] - a[1] * c[0];
+        if (Math.sign(TH[j]) === Math.sign(TH[j + 1]) && Math.abs(TH[j] + TH[j + 1]) < 2.9 && Math.abs(cr) > 0.05) {
+          // V[j] + a·u = V[j+1] − c·w となる点
+          const ex = V[j + 1][0] - V[j][0], ez = V[j + 1][1] - V[j][1], u = (ex * c[1] - ez * c[0]) / cr;
+          const w = (a[0] * ez - a[1] * ex) / cr; // 交わる点が、2つの角から遠すぎるときはまとめない(Uターンに近い角など)
+          if (u < -1 || u > SL[j] + 3 || w < -1 || w > SL[j] + 3) continue;
+          const W = [V[j][0] + a[0] * u, V[j][1] + a[1] * u];
+          V.splice(j, 2, W), AL.splice(j, 2, (AL[j] + AL[j + 1]) / 2);
+        } else if (Math.sign(TH[j]) !== Math.sign(TH[j + 1]) && SL[j] < 10) {
+          const e = Math.min(8, SL[j - 1] * 0.45, SL[j + 1] * 0.45);
+          const Pp = [V[j][0] - a[0] * e, V[j][1] - a[1] * e], Qp = [V[j + 1][0] + c[0] * e, V[j + 1][1] + c[1] * e];
+          V.splice(j, 2, Pp, Qp), AL.splice(j, 2, AL[j] - e / RHO[j - 1], AL[j + 1] + e / RHO[j + 1]);
+        } else continue;
+        geom();
+        done = false;
+        break;
+      }
+      if (done) break;
+    }
+    // 間の直線に収まるように縮める(両どなりの角で、直線の長さを t の比で分け合う)
+    for (let pass = 0; pass < 2; pass++)
+      for (let j = 1; j < m - 1; j++) {
+        if (!TT[j]) continue;
+        const lim = (k, j2) => (SL[k] * TT[j]) / Math.max(1e-6, TT[j] + (j2 > 0 && j2 < m - 1 ? TT[j2] : 0));
+        TT[j] = Math.min(TT[j], lim(j - 1, j - 1), lim(j, j + 1));
+      }
+    // 3) along 0.5m ごとの点にする(前後にのばした分 P も作っておく: 4) でならすときに、端が縮まないように)
+    const SD = 0.5, n = Math.max(2, Math.ceil(len / SD) + 1), P = 8, NN = n + 2 * P;
+    const X = new Float64Array(NN), Z = new Float64Array(NN);
+    const B0 = new Float64Array(m), B1 = new Float64Array(m);
+    for (let j = 1; j < m - 1; j++) (B0[j] = AL[j] - TT[j] / RHO[j - 1]), (B1[j] = AL[j] + TT[j] / RHO[j]);
+    let j = 0;
+    for (let kk = 0; kk < NN; kk++) {
+      const a = (kk - P) * SD;
+      while (j < m - 2 && a > AL[j + 1]) j++;
+      let c = -1;
+      if (j + 1 < m - 1 && TT[j + 1] && a > B0[j + 1]) c = j + 1;
+      else if (j > 0 && TT[j] && a < B1[j]) c = j;
+      if (c < 0) {
+        const f = (a - AL[j]) * RHO[j]; // 始点より前・終点より先は、そのまま直線をのばす
+        (X[kk] = V[j][0] + D[j][0] * f), (Z[kk] = V[j][1] + D[j][1] * f);
+        continue;
+      }
+      // 角 c の弧の上(along の範囲 [B0, B1] を、弧の長さに比例して割り当てる)
+      const th = TH[c], t = TT[c], R = t / Math.tan(Math.abs(th) / 2), d = D[c - 1];
+      const u = (a - B0[c]) / (B1[c] - B0[c]), g = th * u;
+      // 弧の中心: 入口から、曲がる側(右なら右)へ R
+      const sg = Math.sign(th), nx = -d[1] * sg, nz = d[0] * sg; // 曲がる側
+      const sx = V[c][0] - d[0] * t, sz = V[c][1] - d[1] * t, cx = sx + nx * R, cz = sz + nz * R;
+      // 中心から入口への向き(-n)を、g だけ回す
+      const ca = Math.cos(g), sa = Math.sin(g), rx = -nx, rz = -nz;
+      (X[kk] = cx + (rx * ca - rz * sa) * R), (Z[kk] = cz + (rx * sa + rz * ca) * R);
+    }
+    // 4) 位置をならす(幅3.5mの箱で2回 = 前後3.5mの三角形)
+    const box = (src) => {
+      const r = 3, L = src.length, cs = new Float64Array(L + 1), out = new Float64Array(L);
+      for (let i = 0; i < L; i++) cs[i + 1] = cs[i] + src[i];
+      for (let i = 0; i < L; i++) {
+        const a = Math.max(0, i - r), b = Math.min(L, i + r + 1);
+        out[i] = (cs[b] - cs[a]) / (b - a);
+      }
+      return out;
+    };
+    const XS = box(box(X)), ZS = box(box(Z));
+    const XX = XS.subarray(P, P + n), ZZ = ZS.subarray(P, P + n);
+    // 5) 向きと曲がり具合(1/m。右が正)
+    const TX = new Float32Array(n), TZ = new Float32Array(n), K0 = new Float64Array(n);
+    for (let k = 0; k < n; k++) {
+      const dx = XS[k + P + 1] - XS[k + P - 1], dz = ZS[k + P + 1] - ZS[k + P - 1], L = Math.hypot(dx, dz) || 1;
+      (TX[k] = dx / L), (TZ[k] = dz / L);
+    }
+    for (let k = 1; k < n - 1; k++) {
+      const ax = TX[k], az = TZ[k], bx = TX[k + 1], bz = TZ[k + 1], ds = Math.hypot(XX[k + 1] - XX[k], ZZ[k + 1] - ZZ[k]) || SD;
+      K0[k] = Math.atan2(ax * bz - az * bx, ax * bx + az * bz) / ds;
+    }
+    const K = Float32Array.from(K0);
+    function at(along) {
+      const u = Math.max(0, Math.min(n - 1.0001, along / SD)), i = Math.floor(u), f = u - i;
+      const tx = TX[i] + (TX[i + 1] - TX[i]) * f, tz = TZ[i] + (TZ[i + 1] - TZ[i]) * f, L = Math.hypot(tx, tz) || 1;
+      return { x: XX[i] + (XX[i + 1] - XX[i]) * f, z: ZZ[i] + (ZZ[i + 1] - ZZ[i]) * f, tx: tx / L, tz: tz / L, k: K[i] + (K[i + 1] - K[i]) * f };
+    }
+    return { at, K, SD, n };
+  }
+  // 走るための線の上の along(m)の位置と向き。k = 道の中心の曲がり具合(1/m、右が正)
+  // (at() は地図の折れ線のまま。建物・タイル・店などの場所決めはそちらを使い、乗り手・車・人の動きはこちらを使う)
+  // off: 中心から左へ何mの所を走るか(角の半径を選ぶのに使う)
+  const SM_R = [6, 9, 12, 16];
+  function atS(along, off = 0) {
+    if (!route.sm) {
+      const p = at(along);
+      p.k = 0;
+      return p;
+    }
+    const rc = Math.max(SM_R[0], Math.min(SM_R[SM_R.length - 1], Math.abs(off) + 5));
+    let i = 0;
+    while (i < SM_R.length - 2 && rc > SM_R[i + 1]) i++;
+    const w = (rc - SM_R[i]) / (SM_R[i + 1] - SM_R[i]), a = route.sm[i].at(along);
+    if (w <= 0) return a;
+    const b = route.sm[i + 1].at(along), mix = (p, q) => p + (q - p) * w;
+    const tx = mix(a.tx, b.tx), tz = mix(a.tz, b.tz), L = Math.hypot(tx, tz) || 1;
+    return { x: mix(a.x, b.x), z: mix(a.z, b.z), tx: tx / L, tz: tz / L, k: mix(a.k, b.k) };
+  }
+  // 中心から左へ off m の所を走るときの、ずらす量。角の内側では、曲がる半径が小さくなりすぎないように(中心の半径の約30%まで)、
+  // 少し外へ寄せる(近い角が続いて小さくしか丸められない所で、その場で回るような動きにしない)。
+  // 寄せ始めがカクッとしないように、なめらかに頭打ちにする(x = 内側へのずれ × 曲がり具合 が 0.7 に近づくと、ゆるやかに止まる)
+  function innerOff(off, k) {
+    const x = -off * k;
+    if (x <= 0) return off;
+    return off / Math.pow(1 + (x / 0.7) ** 6, 1 / 6);
+  }
+  // 中心から左へ off m の線の上の位置・向き・曲がり具合(kr: 1/m、右が正)
+  function lane(along, off) {
+    const c = atS(along, off), o = innerOff(off, c.k);
+    return { x: c.x + c.tz * o, z: c.z - c.tx * o, tx: c.tx, tz: c.tz, k: c.k, kr: c.k / (1 + o * c.k), o };
   }
 
   // ---------- 端末への保存(IndexedDB) ----------
@@ -5945,11 +6121,11 @@ const City = (() => {
   function rebuildStrip() {
     const THREE = T();
     const pos = [];
-    const n = Math.ceil(route.length / 3);
+    const n = Math.ceil(route.length / 1.5); // 1.5mごと(角の丸みがなめらかに見えるように)
     let prev = null;
     for (let i = 0; i <= n; i++) {
-      const al = Math.min(route.length, i * 3), p = at(al), r = Roads.ride(al), o = r ? r.off : 0;
-      const x = p.x + p.tz * o, z = p.z - p.tx * o, y = H(x, z) + 0.072; // 路面(約+6.5cm)のすぐ上
+      const al = Math.min(route.length, i * 1.5), r = rideAt(al), p = lane(al, r ? r.off : 0); // 自分が走る線と同じ(角は丸める)
+      const x = p.x, z = p.z, y = H(x, z) + 0.072; // 路面(約+6.5cm)のすぐ上
       if (prev) {
         const dx = x - prev[0], dz = z - prev[2], L = Math.hypot(dx, dz) || 1, nx = (-dz / L) * 0.32, nz = (dx / L) * 0.32;
         pos.push(prev[0] - nx, prev[1], prev[2] - nz, x - nx, y, z - nz, x + nx, y, z + nz, prev[0] - nx, prev[1], prev[2] - nz, x + nx, y, z + nz, prev[0] + nx, prev[1], prev[2] + nz);
@@ -9393,8 +9569,8 @@ const City = (() => {
         }
         e.along += e.dir * v * dt;
         r = Roads.ride(e.along);
-        const p = at(e.along);
-        const x = p.x + p.tz * off, z = p.z - p.tx * off;
+        // 角を丸めた線(自分と同じ線)から横へずらした所。車・自転車は角をなめらかに曲がる
+        const p = lane(e.along, off), x = p.x, z = p.z;
         e.obj.position.set(x, H(x, z) + (e.kind === "ped" && W5(r) ? 0.17 : 0), z);
         e.obj.rotation.y = -Math.atan2(p.tz, p.tx) + (e.dir < 0 ? Math.PI : 0);
         if (e.obj.userData.step) e.obj.userData.step(dt, v);
@@ -14413,23 +14589,23 @@ const City = (() => {
     s.grade = Terrain.grade(s.along);
     let F = P / v - 0.5 * 1.2 * 0.32 * s.v * s.v - 0.005 * s.mass * 9.81 * (s.v > 0.05 ? 1 : 0) - s.mass * 9.81 * (s.grade / 100);
     if (s.brake) F -= s.mass * 4;
-    // 曲がり角では、曲がれる速さまで自動で落とす
-    const turn = turnAhead(s.along);
+    // 曲がり角では、曲がれる速さまで自動で落とす(角の半径から決めた速さに、手前からゆっくりブレーキ。角を出たら、こいで加速)
+    const turn = cornerV(s.along, s.dodge || 0);
     // 信号: 主人公とライバルは信号待ちをしない(赤でもそのまま進む。信号は街の車と人だけが守る)
     const vsig = 99;
-    const vmax = Math.min(turn > 75 ? 16 / KMH : turn > 50 ? 23 / KMH : turn > 28 ? 31 / KMH : 99, vsig);
+    const vmax = Math.min(turn, vsig);
     s.v = Math.max(0, s.v + (F / s.mass) * dt);
-    if (s.v > vmax) s.v = Math.max(vmax, s.v - (vsig < 99 ? 4 : 6) * dt);
+    if (s.v > vmax) s.v = Math.max(vmax, s.v - 4 * dt);
     s.waiting = vsig === 0 && s.v < 0.3;
     s.along = Math.min(route.length, s.along + s.v * dt);
     s.power = P;
     // ライバル: 決めたペースを中心に、少し速くなったり遅くなったりする
-    const rt = turnAhead(s.rAlong);
-    const rmax = rt > 75 ? 16 / KMH : rt > 50 ? 23 / KMH : rt > 28 ? 31 / KMH : 99;
+    const rmax = cornerV(s.rAlong, 1.1);
     // ライバルも、上りでは遅く・下りでは速く(1%で約7%)
     const rg = Terrain.grade(s.rAlong);
     const target = Math.min(rmax, s.rivalV * Math.max(0.45, Math.min(1.3, 1 - rg * 0.07)) * (1 + 0.09 * Math.sin(s.t / 37) + 0.05 * Math.sin(s.t / 11 + 2)));
     s.rV += Math.max(-4, Math.min(0.55, target - s.rV)) * Math.min(1, dt * 1.2);
+    if (s.rV > rmax) s.rV = Math.max(rmax, s.rV - 4 * dt); // 角の手前では、自分と同じようにブレーキ
     // ライバルも信号待ちはしない
     s.rAlong = Math.min(route.length, s.rAlong + s.rV * dt);
     s.t += dt;
@@ -14920,24 +15096,65 @@ const City = (() => {
     c.fillText("地理院地図", W - 47 * dpr, H - 3.5 * dpr);
   }
 
-  // 向きをならすときの [位置のずれ(m), 重み] の並び(毎コマ作り直さない)
-  const SMOOTH = [-3, 1, -1.5, 2, 0, 3, 1.5, 3, 3, 2, 5, 1];
-  // side: 走る位置(車道の左端から約0.9m)から、さらに右へ何m
-  function riderPos(along, side) {
-    const p = at(along), r = Roads.ride(along), o = (r ? r.off : 0) - side;
-    // 向きは、少し後ろ〜少し先の向きをならして使う(道の折れ目でカクッと向きが変わらないように)
-    {
-      let tx = 0, tz = 0;
-      for (let i = 0; i < 12; i += 2) {
-        const q = at(along + SMOOTH[i]), w = SMOOTH[i + 1];
-        (tx += q.tx * w), (tz += q.tz * w);
-      }
-      const L = Math.hypot(tx, tz);
-      if (L > 1e-3) (p.tx = tx / L), (p.tz = tz / L);
+  // 走る位置(道の中心から左へ何m)。道幅の値は4mごと(Roads の STEP)なので、前後16mを三角形の重みでならす
+  // (4mごとに段がついて横にピクッと動いたり、道幅が変わる所で急に横へ寄ったりしないように。3m寄るのに25mほどかける)
+  function rideAt(along) {
+    let sw = 0, so = 0, r = null, rd = 9;
+    for (let i = Math.ceil((along - 16) / 4), i1 = Math.floor((along + 16) / 4); i <= i1; i++) {
+      const q = Roads.ride(i * 4);
+      if (!q) continue;
+      const u = Math.abs(along - i * 4), w = 1 - u / 16;
+      if (w <= 0) continue;
+      (sw += w), (so += q.off * w);
+      if (u < rd) (rd = u), (r = q);
     }
-    const x = p.x + p.tz * o, z = p.z - p.tx * o;
+    if (!(sw > 0)) return null;
+    let off = so / sw;
+    // アンダーパスの中は、ならしても擁壁の内側におさめる(Roads.ride と同じ範囲)
+    const d = Xing.any() && Xing.dipOf(along);
+    if (d) off = Math.max(d.lo + 3.2, Math.min(off, d.hi - 2.4));
+    return { off, r };
+  }
+  // 角を曲がるときの、横向きの加速度の上限(m/s²): 路面の摩擦(約0.7g)に、乗り手が怖くない余裕をみて約半分。
+  // A_BRK: 角の手前で、ゆっくり速さを落とすときの減速(m/s²)
+  const A_LAT = 3.4, A_BRK = 2.2;
+  // side: 走る位置(車道の左端から約0.9m)から、さらに右へ何m
+  // 位置は、角を丸めた線(atS)から横へずらした線の上。向きはその線の向き(前後0.5mの位置の差)、kr はその線の曲がり具合
+  function riderPos(along, side) {
+    const ro = rideAt(along), r = ro && ro.r, o = (ro ? ro.off : 0) - side;
+    const p = lane(along, o);
+    {
+      const a = rideAt(along - 0.5), b = rideAt(along + 0.5);
+      const q0 = lane(along - 0.5, (a ? a.off : 0) - side), q1 = lane(along + 0.5, (b ? b.off : 0) - side);
+      const dx = q1.x - q0.x, dz = q1.z - q0.z, L = Math.hypot(dx, dz);
+      if (L > 1e-3) (p.tx = dx / L), (p.tz = dz / L);
+    }
     // 道の面(アスファルト)は地面より約6.5cm上に敷いてある。その面にタイヤを乗せる(地面の高さのままだとタイヤが沈む)
-    return { x, z, y: H(x, z) + (r ? 0.068 : 0), tx: p.tx, tz: p.tz };
+    return { x: p.x, z: p.z, y: H(p.x, p.z) + (r ? 0.068 : 0), tx: p.tx, tz: p.tz, kr: p.kr };
+  }
+  // この先で、角を曲がれる速さまで落とすための上限の速さ(m/s)。
+  // 角の手前 x m の所では、そこからゆっくりブレーキ(A_BRK)をかけて、角で v = √(A_LAT × 半径) になる速さ
+  function cornerV(along, side) {
+    let vm = 99;
+    for (let x = 0; x <= 48; x += 2) {
+      const ro = Roads.ride(along + x), kr = Math.abs(lane(along + x, (ro ? ro.off : 0) - side).kr);
+      if (kr < 0.004) continue;
+      vm = Math.min(vm, Math.sqrt(A_LAT / kr + 2 * A_BRK * x));
+    }
+    return vm;
+  }
+  // 角度 a と b の差(-π〜π。近い方の回り方)
+  const angD = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  // 角度のばね(ちょうど振動しない強さ: 行き過ぎず、すっと追いつく)。st = { a: 角度, w: 回る速さ }。
+  // dt が大きいときは細かく刻む。大きく飛んだとき(場所を移したときなど)は、すぐ合わせる
+  function angSpring(st, target, om, dt) {
+    if (st.a == null || Math.abs(angD(target, st.a)) > 1.4 || dt > 0.5) return (st.a = target), (st.w = 0), st.a;
+    for (let n = Math.max(1, Math.ceil(dt * 120)), h = dt / n; n > 0; n--) {
+      const e = angD(target, st.a);
+      st.w += (om * om * e - 2 * om * st.w) * h;
+      st.a += st.w * h;
+    }
+    return st.a;
   }
   function placeBiker(b, along, side, dt, v, pedaling) {
     const p = riderPos(along, side);
@@ -14945,24 +15162,28 @@ const City = (() => {
     // 実際のロードバイクらしい動き: コーナーでは速さと曲がり具合に合わせて車体を倒す、坂では前後に傾く、
     // 立ちこぎ(スプリント・きつい上り)では車体を左右に振る、下りの速い所は脚を止める、止まったら少し左へ傾けて足をつく
     const d = b.dyn || (b.dyn = { lean: 0, pitch: 0, ph: 0, cad: 0 });
-    const q0 = at(along - 4), q1 = at(along + 5);
-    const kap = Math.asin(Math.max(-1, Math.min(1, q0.tx * q1.tz - q0.tz * q1.tx))) / 9; // 曲がり具合(1/m)。右が正
+    // 向き: 走る線の向きに、ばねでなめらかに合わせる(線の向きはもうなめらかなので、遅れは0.1秒ほど)
+    const yaw = angSpring(d.yaw || (d.yaw = {}), Math.atan2(p.tz, p.tx), 16, dt);
     const gr = Terrain.grade(along) / 100;
-    let lean = Math.max(-0.48, Math.min(0.48, Math.atan((v * v * kap) / 9.8)));
+    // コーナーの傾き: tan(傾き) = v² × 曲がり具合 / g(右が正)。25度まで。止まっているときは左足をつく
+    const cl = v < 0.4 ? -0.06 : Math.max(-0.44, Math.min(0.44, Math.atan((v * v * p.kr) / 9.8)));
+    angSpring(d.cl || (d.cl = {}), cl, 7, dt);
     const coast = gr < -0.035 && v > 9.5;
     const cadW = !pedaling || coast ? 0 : Math.max(5.5, Math.min(10.8, 3.2 + v * 0.62 - Math.max(0, gr) * 28)) * (b.sp ? 1.18 : 1);
     d.cad += (cadW - d.cad) * Math.min(1, dt * 3);
     d.ph += d.cad * dt;
     const stand = pedaling && (b.sp || gr > 0.055) ? 1 : 0;
     d.stand = (d.stand || 0) + (stand - (d.stand || 0)) * Math.min(1, dt * 4);
-    // 立ちこぎの振り。ガレージの3Dモデル(ownRock)のスプリントは、クランクの角度に合わせて View3D.poseAt で振るので、ここでは振らない
-    if (!(b.ownRock && b.sp)) lean += Math.sin(d.ph) * 0.085 * d.stand;
-    if (v < 0.4) lean = -0.06; // 止まっているときは左足をつく
-    else if (v < 3) lean += Math.sin(d.ph * 0.5) * 0.02; // ゆっくりのときのふらつき
-    d.lean += (lean - d.lean) * Math.min(1, dt * 5);
+    // 立ちこぎの振り・ゆっくりのときのふらつきは、コーナーの傾きとは別にならして足す(打ち消し合わないように)
+    // ガレージの3Dモデル(ownRock)のスプリントは、クランクの角度に合わせて View3D.poseAt で振るので、ここでは振らない
+    let rock = 0;
+    if (!(b.ownRock && b.sp)) rock += Math.sin(d.ph) * 0.085 * d.stand;
+    if (v >= 0.4 && v < 3) rock += Math.sin(d.ph * 0.5) * 0.02;
+    d.rk = (d.rk || 0) + (rock - (d.rk || 0)) * Math.min(1, dt * 5);
+    d.lean = d.cl.a + d.rk;
     d.pitch += (Math.atan(gr) - d.pitch) * Math.min(1, dt * 4);
     b.g.rotation.order = "YXZ";
-    b.g.rotation.y = -Math.atan2(p.tz, p.tx) - d.lean * 0.12 * d.stand;
+    b.g.rotation.y = -yaw - d.rk * 0.12 * d.stand;
     b.g.rotation.x = d.lean;
     b.g.rotation.z = d.pitch;
     b.pose(d.cad * dt, (v * dt) / 0.34);
@@ -15174,10 +15395,19 @@ const City = (() => {
       const k = Math.min(1, real * 2.5);
       (orbit.yaw -= orbit.yaw * k), (orbit.pit -= orbit.pit * k);
     }
+    // カメラの向き: 乗り手の向きに、ばねでなめらかについていく(角でカメラが急に振られない)。
+    // 曲がり始めは、曲がる先を少しのぞきこむ(少し先の線の向きを3割まぜる)
+    {
+      const q = atS(s.along + 5 + s.v * 0.7), hy = Math.atan2(p.tz, p.tx);
+      const ty = hy + 0.3 * angD(Math.atan2(q.tz, q.tx), hy);
+      if (!s.camPos) s.camYaw = null;
+      angSpring(s.camYaw || (s.camYaw = {}), ty, vm === "close" ? 5 : 4, real * Math.max(1, s.speedX));
+    }
+    const cyx = Math.cos(s.camYaw.a), cyz = Math.sin(s.camYaw.a);
     const oy = orbit.yaw, cs = Math.cos(oy), sn = Math.sin(oy);
-    const bx = -(p.tx * cs - p.tz * sn), bz = -(p.tx * sn + p.tz * cs); // 後ろ向きを、回した分だけ回す
+    const bx = -(cyx * cs - cyz * sn), bz = -(cyx * sn + cyz * cs); // 後ろ向きを、回した分だけ回す
     const back = s.vw[0], up = Math.max(0.5, s.vw[1] + back * Math.tan(orbit.pit)), side = s.vw[3] * Math.max(0, 1 - Math.abs(oy) * 2);
-    const want = (camWant || (camWant = new THREE.Vector3())).set(p.x + bx * back + p.tz * side, p.y + up, p.z + bz * back - p.tx * side);
+    const want = (camWant || (camWant = new THREE.Vector3())).set(p.x + bx * back + cyz * side, p.y + up, p.z + bz * back - cyx * side);
     if (!s.camPos) s.camPos = want.clone();
     // 早送りでもカメラが遅れないように、追いつく速さも倍速に合わせる
     s.camPos.lerp(want, 1 - Math.exp(-real * (orbit.down ? 14 : vm === "close" ? 5 : 3.2) * Math.max(1, s.speedX)));
@@ -15185,7 +15415,7 @@ const City = (() => {
     camera.position.copy(s.camPos);
     // 回して見ているときは乗り手を、ふだんは少し先を見る
     const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5);
-    camera.lookAt(p.x + p.tx * la, p.y + 1.2, p.z + p.tz * la);
+    camera.lookAt(p.x + cyx * la, p.y + 1.2, p.z + cyz * la);
     camera.fov = s.vw[4] + Math.min(16, s.v * 1.1);
     camera.updateProjectionMatrix();
     // ライバルを抜き去ったときの演出(js/overtake.js)。カメラを決めたあと・描く前に
