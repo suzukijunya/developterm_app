@@ -15090,6 +15090,19 @@ const City = (() => {
     viewMode = localStorage.getItem("city_view") || "auto";
   } catch (e) {}
   let camWant = null; // カメラを置きたい場所(毎コマ作り直さない)
+  // 抜き去り演出に渡すもの(ゲッターなので、走るたびに作り直した sim や scene もそのまま届く)
+  const otCtx = {
+    get sim() { return sim; },
+    get scene() { return scene; },
+    get camera() { return camera; },
+    get renderer() { return renderer; },
+    get rival() { return rival; },
+    get THREE() { return T(); },
+    banner: (t, sec) => banner(t, sec),
+    say: (l) => sayLine(l),
+    sfx: (n, d, a) => sfx(n, d, a),
+    $: (id) => $(id),
+  };
   function loop() {
     if (!running) return;
     raf = requestAnimationFrame(loop);
@@ -15161,6 +15174,8 @@ const City = (() => {
     camera.lookAt(p.x + p.tx * la, p.y + 1.2, p.z + p.tz * la);
     camera.fov = s.vw[4] + Math.min(16, s.v * 1.1);
     camera.updateProjectionMatrix();
+    // ライバルを抜き去ったときの演出(js/overtake.js)。カメラを決めたあと・描く前に
+    if (typeof Overtake !== "undefined") Overtake.frame(real, p, otCtx);
     updateGround(p);
     Land.update(p);
     popU.uPopT.value = performance.now() / 1000;

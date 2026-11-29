@@ -7,6 +7,8 @@ const DuelLines = (() => {
   const L = {
     stopped: () => ["止まりすぎた…", "you", "low"],
     ghostPass: () => ["ゴーストを抜いた! このまま突っ切るぜ!", "you", "shout"],
+    overtake: () => ["抜いたぜ! 前は譲らない!", "you", "shout"],
+    overtaken: () => ["お先に。その背中、もう見飽きたぜ", "opp", "low"],
     ghostPassed: () => ["抜かれたか…まだだ、ここからだ!", "you", "low"],
     accel: () => ["ライディング・デュエル、アクセラレーション!", "you", "shout"],
     foeIntro: (f) => [`相手は${f.name}。デッキは${f.deckName}!`, "opp", ""],
