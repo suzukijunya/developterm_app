@@ -851,7 +851,7 @@ const Battle = (() => {
   //   失敗: 「まだだ…」。SPC+1 だけ(次のチャンスに望みをつなぐ)
   // 全体の成功率のめやす(このファイルの最後の数字の計算どおり): e=0.9 で約8%、1.0 で約18%、1.1 で約38%、1.2 で約62%、1.3 で約82%
   const CH = { M: 2 * STEP_M, CP: [0.2, 0.4, 0.6, 0.8], P: [0.08, 0.22, 0.42, 0.66, 0.9, 1], NAMES: ["白", "青", "緑", "赤", "金", "虹"], TRIES: 2, COOL: 4 };
-  const pUp = (e) => clamp(0.28 + 1.5 * (e - 0.9), 0.1, 0.85);
+  const pUp = (e) => clamp(0.36 + 1.5 * (e - 0.9), 0.1, 0.85);
   const pUp2 = (e) => clamp(1.3 * (e - 1), 0, 0.4);
   function chanceStart(b, ride, t, steps, lp0) {
     if (b.pendingFoe || b.chance || b.destinyFoe === b.foe || b.turn < 3) return null;
