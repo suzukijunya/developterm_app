@@ -458,3 +458,270 @@
 
 /* 負けたとき: 勝利のあおりではなく、少し見下ろしてうなだれた角度に */
 .shot-finish.tone-red .cn-av.finish .cn-hero { transform: perspective(110vh) rotateX(-6deg) rotate(-3deg) scale(1.12); }
+
+/* ==================== 見せ方のバリエーション(cinema.js の VAR) ==================== */
+/* カメラの動き */
+.cn-stage.v-cam-pull .cn-cam { animation-name: cn-cam-pull; }
+.cn-stage.v-cam-dutch .cn-cam { animation-name: cn-cam-dutch; }
+.cn-stage.v-cam-panl .cn-cam { animation-name: cn-cam-panl; }
+.cn-stage.v-cam-panr .cn-cam { animation-name: cn-cam-panr; }
+.cn-stage.v-cam-whip .cn-cam { animation-name: cn-cam-whip; animation-timing-function: ease-out; }
+.cn-stage.v-cam-orbit .cn-cam { animation-name: cn-cam-orbit; }
+.cn-stage.v-cam-crash .cn-cam { animation-name: cn-cam-crash; animation-timing-function: linear; }
+@keyframes cn-cam-pull { from { transform: scale(1.17); } to { transform: scale(1.01); } }
+@keyframes cn-cam-dutch { from { transform: rotate(-5deg) scale(1.12); } to { transform: rotate(-2.5deg) scale(1.16); } }
+@keyframes cn-cam-panl { from { transform: scale(1.09) translateX(3.5vw); } to { transform: scale(1.11) translateX(-3.5vw); } }
+@keyframes cn-cam-panr { from { transform: scale(1.09) translateX(-3.5vw); } to { transform: scale(1.11) translateX(3.5vw); } }
+@keyframes cn-cam-whip { 0% { transform: scale(1.7) rotate(4deg); filter: blur(5px) brightness(1.6); } 13% { transform: scale(1.02); filter: none; } 100% { transform: scale(1.07); } }
+@keyframes cn-cam-orbit { from { transform: perspective(110vh) rotateY(10deg) scale(1.1); } to { transform: perspective(110vh) rotateY(-5deg) scale(1.12); } }
+@keyframes cn-cam-crash { 0% { transform: scale(1.4) rotate(4deg); } 7% { transform: scale(0.97) rotate(-1.5deg); } 11% { transform: scale(1.05) rotate(1deg); } 15% { transform: scale(1.01) rotate(-0.4deg); } 100% { transform: scale(1.1) rotate(0); } }
+/* 組み方: 絵の上にのせる層 */
+.cn-vx { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.cn-vx.speed { inset: -10%; background: repeating-conic-gradient(from 0deg at 50% 50%, transparent 0 1.3deg, rgba(var(--hir), 0.6) 1.5deg 1.8deg, transparent 2.1deg 4.2deg, rgba(var(--c1r), 0.5) 4.4deg 4.7deg, transparent 5deg 7.3deg); -webkit-mask-image: radial-gradient(circle at 50% 50%, transparent 28%, #000 72%); mask-image: radial-gradient(circle at 50% 50%, transparent 28%, #000 72%); mix-blend-mode: screen; opacity: 0.6; animation: cn-vspd 0.14s steps(2) infinite; }
+@keyframes cn-vspd { 50% { transform: rotate(1.4deg) scale(1.03); } }
+/* 画面を斜めに斬って開く: 白い斬撃 → 黒い2枚が斜めに割れて飛ぶ */
+.cn-vx.slash { z-index: 6; overflow: hidden; }
+.cn-vx.slash i { position: absolute; inset: 0; background: #000; }
+.cn-vx.slash i:first-child { clip-path: polygon(0 0, 100% 0, 0 100%); animation: cn-sl1 0.42s 0.16s cubic-bezier(0.6, 0, 0.2, 1) both; }
+.cn-vx.slash i:nth-child(2) { clip-path: polygon(100% 0, 100% 100%, 0 100%); animation: cn-sl2 0.42s 0.16s cubic-bezier(0.6, 0, 0.2, 1) both; }
+.cn-vx.slash b { position: absolute; left: -20%; top: 50%; width: 140%; height: 1vh; margin-top: -0.5vh; background: #fff; box-shadow: 0 0 2vh #fff, 0 0 6vh var(--c1); transform-origin: 50% 50%; transform: rotate(-29.4deg) scaleX(0); animation: cn-slb 0.5s ease-out both; }
+@keyframes cn-sl1 { to { transform: translate(-62%, -62%); } }
+@keyframes cn-sl2 { to { transform: translate(62%, 62%); } }
+@keyframes cn-slb { 0% { transform: rotate(-29.4deg) scaleX(0); opacity: 1; } 30% { transform: rotate(-29.4deg) scaleX(1); opacity: 1; } 100% { transform: rotate(-29.4deg) scaleX(1) scaleY(0.1); opacity: 0; } }
+@keyframes cn-slb-p { 0% { transform: rotate(-64deg) scaleX(0); opacity: 1; } 30% { transform: rotate(-64deg) scaleX(1); opacity: 1; } 100% { transform: rotate(-64deg) scaleX(1) scaleY(0.1); opacity: 0; } }
+/* 逆光のシルエット: はじめは黒い影、光が引くと色がつく */
+.cn-vx.sil { background: radial-gradient(ellipse 60% 70% at 50% 58%, rgba(255, 255, 255, 0.95), rgba(var(--hir), 0.55) 30%, rgba(var(--c1r), 0.25) 52%, transparent 72%); mix-blend-mode: screen; z-index: 1; animation: cn-vsil var(--dur, 2s) ease-out both; }
+@keyframes cn-vsil { 0%, 38% { opacity: 1; } 62%, 100% { opacity: 0; } }
+.v-lay-sil .cn-av .cn-hero, .v-lay-sil .cn-av .dl-img, .v-lay-sil .cn-monb, .v-lay-sil .bm-av { animation: cn-sil var(--dur, 2s) ease-out both; }
+@keyframes cn-sil { 0%, 40% { filter: brightness(0) drop-shadow(0 0 0.6vh #fff) drop-shadow(0 0 3vh rgba(var(--c1r), 1)); } 56% { filter: brightness(1.8) drop-shadow(0 0 2vh #fff); } 100% { filter: brightness(1) drop-shadow(0 0 2vh rgba(var(--c1r), 0.7)); } }
+/* 顔のアップを、斜めの窓で割り込ませる */
+.cn-vsplit { position: absolute; right: -1vw; top: var(--bar); bottom: var(--bar); width: 36vw; z-index: 3; overflow: hidden; clip-path: polygon(18% 0, 100% 0, 100% 100%, 0 100%); background: linear-gradient(160deg, var(--c3), var(--c4)); animation: cn-vsp 0.4s 0.12s cubic-bezier(0.2, 1, 0.3, 1) both; }
+.cn-vsplit.opp { right: auto; left: -1vw; clip-path: polygon(0 0, 82% 0, 100% 100%, 0 100%); animation-name: cn-vsp-l; }
+.cn-vsplit > i { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(var(--hir), 0.9) 0 0.5vh, transparent 0.5vh), repeating-linear-gradient(115deg, transparent 0 3vh, rgba(var(--c1r), 0.12) 3vh 3.4vh); }
+.cn-vface { position: absolute; left: 50%; width: 70vh; margin-left: -35vh; top: calc(43vh - var(--bar) - 18vh); filter: contrast(1.15) saturate(1.2) drop-shadow(0 0 2vh rgba(var(--c1r), 0.8)); animation: cn-vfz var(--dur, 2s) ease-out both; }
+.cn-vsplit.you .cn-vface { transform: scaleX(-1); }
+.cn-vface .dl-img, .cn-vface .dl-svg { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; object-position: 50% 0; border: 0 !important; border-radius: 0 !important; }
+@keyframes cn-vsp { from { transform: translateX(110%); } }
+@keyframes cn-vsp-l { from { transform: translateX(-110%); } }
+@keyframes cn-vfz { from { scale: 1.12; } to { scale: 1.24; } }
+/* 上に目の帯 */
+.cn-veyes { position: absolute; left: 0; right: 0; top: var(--bar); height: 21vh; z-index: 3; overflow: hidden; border-bottom: 0.5vh solid var(--c1); box-shadow: 0 0 4vh rgba(var(--c1r), 0.8); animation: cn-veye 0.45s 0.1s cubic-bezier(0.2, 1, 0.3, 1) both; }
+.cn-veyes .cn-eye { position: absolute; left: 0; top: 50%; width: 100%; height: 300%; transform: translateY(-50%); }
+@keyframes cn-veye { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+/* 色 */
+.v-pal-duo.side-you, .v-pal-duo .side-you { --c1: #5ff5c0; --c1r: 95, 245, 192; --c2: #3db8ff; --c2r: 61, 184, 255; --c3: #064a3a; }
+.v-pal-duo.side-opp, .v-pal-duo .side-opp { --c1: #c060ff; --c1r: 192, 96, 255; --c2: #ff3d6a; --c2r: 255, 61, 106; --c3: #3a0a5e; }
+.v-pal-noir .cn-bg { filter: grayscale(1) contrast(1.35) brightness(0.8); }
+.v-pal-noir .cn-bg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, rgba(255, 255, 255, 0.18) 30%, transparent 34%) 0 0 / 0.8vh 0.8vh; mix-blend-mode: overlay; }
+.cn-vx.neg { z-index: 7; background: #fff; mix-blend-mode: difference; animation: cn-vneg 0.42s steps(1) both; }
+@keyframes cn-vneg { 0% { opacity: 1; } 30% { opacity: 0; } 45% { opacity: 1; } 60%, 100% { opacity: 0; } }
+.cn-vx.hot { background: radial-gradient(ellipse at 50% 120%, rgba(255, 90, 20, 0.55), transparent 60%), linear-gradient(180deg, rgba(255, 40, 60, 0.18), transparent 40%); mix-blend-mode: screen; animation: cn-throb 0.6s ease-in-out infinite; }
+/* 文字の出方(大見出しと字幕) */
+.v-tx-slam .cn-kt .cn-m { animation-name: cn-kt-slam; animation-duration: 0.36s; }
+@keyframes cn-kt-slam { from { opacity: 0; transform: scale(0.15); filter: blur(4px) brightness(3); } 70% { transform: scale(1.25); opacity: 1; } }
+.v-tx-type .cn-kt .cn-m { animation-name: cn-kt-type; animation-duration: 0.08s; animation-timing-function: steps(1); }
+@keyframes cn-kt-type { from { opacity: 0; } }
+.v-tx-slide .cn-kt .cn-m { animation-name: cn-kt-slide; }
+@keyframes cn-kt-slide { from { opacity: 0; transform: translateX(-1.6em) skewX(-28deg); filter: brightness(3); } }
+.v-tx-shake .cn-kt { animation: cn-kt-shake 0.09s 0.9s linear 8; }
+@keyframes cn-kt-shake { 25% { translate: 0.6vh -0.4vh; } 50% { translate: -0.5vh 0.5vh; } 75% { translate: 0.4vh 0.3vh; } }
+.cn-sub.tx-type span { animation: cn-sub-type calc(var(--n, 12) * 0.05s) steps(var(--n, 12)) both; }
+@keyframes cn-sub-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.cn-sub.tx-slide span { animation: cn-sub-slide 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }
+@keyframes cn-sub-slide { from { opacity: 0; transform: translateX(-12vw) skewX(-12deg); } }
+.cn-sub.tx-slam span { animation: cn-sub-slam 0.35s cubic-bezier(0.2, 1.6, 0.4, 1) both; }
+@keyframes cn-sub-slam { from { opacity: 0; transform: scale(1.8); } }
+.cn-sub.tx-shake span { animation: cn-sub 0.35s ease-out both, cn-kt-shake 0.08s 0.4s linear 6; }
+
+/* ==================== 逆転チャンス ==================== */
+/* 予告の色: 白 → 青 → 緑 → 赤 → 金 → 虹 */
+.tone-t0 { --c1: #cfe0ff; --c1r: 207, 224, 255; --c2: #ffffff; --c2r: 255, 255, 255; --c3: #16223c; --c4: #02040a; --hi: #ffffff; --hir: 255, 255, 255; --k: #20283a; }
+.tone-t1 { --c1: #3d8bff; --c1r: 61, 139, 255; --c2: #7fd8ff; --c2r: 127, 216, 255; --c3: #0a2a72; --c4: #020818; --hi: #e6f4ff; --hir: 230, 244, 255; --k: #041a4a; }
+.tone-t2 { --c1: #2fe07a; --c1r: 47, 224, 122; --c2: #c4ff5a; --c2r: 196, 255, 90; --c3: #0a5a2e; --c4: #02140a; --hi: #eaffef; --hir: 234, 255, 239; --k: #043a1a; }
+.tone-t3 { --c1: #ff3048; --c1r: 255, 48, 72; --c2: #ff9a3d; --c2r: 255, 154, 61; --c3: #6e0a18; --c4: #160206; --hi: #ffe8ea; --hir: 255, 232, 234; --k: #4a0612; }
+.tone-t4 { --c1: #ffcf3d; --c1r: 255, 207, 61; --c2: #ff8a1f; --c2r: 255, 138, 31; --c3: #6e3e00; --c4: #150b00; --hi: #fff6d0; --hir: 255, 246, 208; --k: #4a2a00; }
+.tone-t5 { --c1: #ff5ad0; --c1r: 255, 90, 208; --c2: #5ff5ff; --c2r: 95, 245, 255; --c3: #3a1a6e; --c4: #0a0418; --hi: #ffffff; --hir: 255, 255, 255; --k: #2a0a4a; }
+.tone-miss { --c1: #6f86b0; --c1r: 111, 134, 176; --c2: #a8bcd8; --c2r: 168, 188, 216; --c3: #1c2638; --c4: #05070c; --hi: #e8eef8; --hir: 232, 238, 248; --k: #141c2c; }
+.tone-t5 .cn-bg .l1, .tone-t5 .cn-flrays { animation: cn-hue 1.6s linear infinite; }
+@keyframes cn-hue { to { filter: hue-rotate(360deg); } }
+/* 突入・決着の大見出しとランプ */
+.cn-chz { inset: var(--bar) 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.6vh; pointer-events: none; }
+.cn-chz.start { left: 36vw; right: 2vw; }
+.cn-chz .cn-kt { position: relative; font-size: min(14vh, 8.6vw); transform: rotate(-5deg); }
+.cn-chz .cn-kt.ch2 { font-size: min(11vh, 7vw); margin: -2vh 0 0 18vw; --d: 0.7s; }
+.cn-chz.climax .cn-kt.ch1 { --d: 0.12s; }
+.cn-chsub { margin: 0; font-weight: 900; font-size: min(4.6vh, 2.9vw); letter-spacing: 0.06em; text-shadow: 0 0.2vh 0 #000, 0 0 1.2vh rgba(var(--c1r), 0.9); animation: cn-slide 0.45s 0.7s cubic-bezier(0.2, 1, 0.3, 1) both; }
+.cn-chsub b { color: var(--c2); font-size: 1.15em; margin: 0 0.15em; }
+.cn-lamps { display: flex; gap: min(2.4vh, 1.5vw); margin-top: 1.6vh; }
+.cn-lamps i { --lc: #f2f6ff; position: relative; width: min(9vh, 5.6vw); height: min(9vh, 5.6vw); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-style: normal; background: radial-gradient(circle at 40% 35%, rgba(255, 255, 255, 0.2), rgba(18, 22, 32, 0.92) 62%); border: 0.4vh solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 0 1.6vh rgba(0, 0, 0, 0.8); }
+.cn-lamps i b { font-weight: 900; font-size: min(3.6vh, 2.2vw); color: rgba(255, 255, 255, 0.32); }
+.cn-lamps .lt1, .cc-lamps .lt1 { --lc: #3d8bff; } .cn-lamps .lt2, .cc-lamps .lt2 { --lc: #2fe07a; } .cn-lamps .lt3, .cc-lamps .lt3 { --lc: #ff3048; } .cn-lamps .lt4, .cc-lamps .lt4 { --lc: #ffcf3d; } .cn-lamps .lt5, .cc-lamps .lt5 { --lc: #ff5ad0; }
+.cn-lamps i.on { animation: cn-lamp 0.32s calc(0.9s + var(--k) * 0.24s) cubic-bezier(0.2, 1.8, 0.4, 1) both; }
+.cn-chz.start .cn-lamps i.on { animation-delay: 0.9s; }
+.cn-lamps i.on b, .cc-lamps i.on b { color: #fff; text-shadow: 0 0 0.6vh #000, 0 0.2vh 0 #000; }
+.cn-lamps i.fk { animation: cn-lampfk 0.7s calc(0.9s + var(--k) * 0.24s) steps(1) both; }
+@keyframes cn-lamp { from { transform: scale(0.6); } to { transform: scale(1.12); background: radial-gradient(circle at 40% 35%, #fff, var(--lc) 45%, rgba(0, 0, 0, 0.55) 100%); border-color: #fff; box-shadow: 0 0 2.4vh var(--lc), 0 0 7vh var(--lc); } }
+@keyframes cn-lampfk { 0%, 30% { background: radial-gradient(circle at 40% 35%, #fff, var(--lc) 45%, rgba(0, 0, 0, 0.55) 100%); box-shadow: 0 0 3vh var(--lc); } 15%, 45%, 100% { background: radial-gradient(circle at 40% 35%, rgba(255, 255, 255, 0.2), rgba(18, 22, 32, 0.92) 62%); box-shadow: inset 0 0 1.6vh rgba(0, 0, 0, 0.8); } }
+.cn-lamps .lt5.on, .cc-lamps .lt5.on { background: conic-gradient(from 0deg, #ff5a5a, #ffcf3d, #7dff6a, #5ff5ff, #6a7dff, #ff5ad0, #ff5a5a) !important; }
+.cn-lamps .lt5.on { animation: cn-lamp 0.32s calc(0.9s + var(--k) * 0.24s) cubic-bezier(0.2, 1.8, 0.4, 1) both, cn-hue 1.2s linear infinite; }
+.cn-chg { position: relative; width: min(64vw, 108vh); height: 2.6vh; margin-top: 2.4vh; border-radius: 99px; background: rgba(0, 0, 0, 0.6); border: 0.3vh solid rgba(255, 255, 255, 0.5); }
+.cn-chg i { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--g, 0.5) * 100%); border-radius: 99px; background: linear-gradient(90deg, rgba(var(--c1r), 0.6), var(--c1), #fff); box-shadow: 0 0 2vh var(--c1); animation: cn-gfill 0.8s 0.3s cubic-bezier(0.2, 1, 0.3, 1) both; }
+.cn-chg u { position: absolute; left: 37.5%; top: -1vh; bottom: -1vh; width: 0.4vh; background: #fff; box-shadow: 0 0 1vh #fff; }
+.cn-chg small { position: absolute; right: 0; top: 3.4vh; font-weight: 800; font-size: min(2.6vh, 1.7vw); text-shadow: 0 0.2vh 0 #000; }
+@keyframes cn-gfill { from { width: 0; } }
+.cn-av.chz { left: -6vw; bottom: -8vh; width: 62vh; height: 96vh; animation: cn-from-l 0.45s cubic-bezier(0.2, 1, 0.3, 1) both; }
+/* 運命のドロー: ゆっくりめくれる → 時が止まる → 光 */
+.cn-fl { left: 50vw; top: 44vh; width: 0; height: 0; z-index: 3; perspective: 140vh; --cs: calc(var(--cnh) * 0.56 / 130); }
+.cn-flb, .cn-flf { position: absolute; left: -44px; top: -65px; width: 88px; height: 130px; border-radius: 5px; backface-visibility: hidden; }
+.cn-flb { box-sizing: border-box; background: radial-gradient(circle at 50% 50%, #ffcf3d 0 9%, #8a5a00 10% 14%, transparent 15%), repeating-conic-gradient(from 0deg at 50% 50%, #2a1206 0 10deg, #5a2a10 10deg 20deg); border: 3px solid #c9a24a; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5), 0 0 26px rgba(var(--c1r), 0.9); animation: cn-flb 3.3s linear both; }
+@keyframes cn-flb {
+  0% { opacity: 0; transform: scale(calc(var(--cs) * 0.4)) translateY(80px) rotateZ(-30deg); animation-timing-function: cubic-bezier(0.2, 1.3, 0.4, 1); }
+  10% { opacity: 1; transform: scale(var(--cs)) rotateY(0); animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6); }
+  41% { transform: scale(calc(var(--cs) * 1.05)) rotateY(80deg); }
+  54.5% { opacity: 1; transform: scale(calc(var(--cs) * 1.05)) rotateY(82deg); }
+  56% { opacity: 1; transform: scale(calc(var(--cs) * 1.05)) rotateY(90deg); }
+  56.1%, 100% { opacity: 0; transform: scale(var(--cs)) rotateY(90deg); }
+}
+.cn-flf { transform: scale(var(--cs)) rotateY(-90deg); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), 0 0 18px #fff, 0 0 50px rgba(var(--c1r), 1); animation: cn-flf 0.55s 1.84s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+.cn-flf .df-card { margin: 0; animation: none; box-shadow: none; }
+.cn-flf.blank { background: linear-gradient(160deg, #2a3448, #0a0e18); }
+@keyframes cn-flf { from { transform: scale(var(--cs)) rotateY(-90deg); } to { transform: scale(calc(var(--cs) * 1.1)) rotateY(0) rotateZ(-4deg); } }
+.cn-fl.ng .cn-flf { filter: saturate(0.35) brightness(0.7); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.3), 0 0 20px rgba(var(--c1r), 0.6); animation-name: cn-flf-ng; animation-timing-function: ease-out; }
+@keyframes cn-flf-ng { from { transform: scale(var(--cs)) rotateY(-90deg); } to { transform: scale(calc(var(--cs) * 0.92)) rotateY(0) rotateZ(3deg) translateY(10px); } }
+.cn-flf .cn-shine { animation-delay: 2.1s; }
+.cn-flrays { left: 50%; top: 44%; width: 0; height: 0; z-index: 2; }
+.cn-flrays::before { content: ""; position: absolute; left: -90vmax; top: -90vmax; width: 180vmax; height: 180vmax; background: repeating-conic-gradient(from 0deg, transparent 0 7deg, rgba(var(--c1r), 0.5) 9deg 12deg, transparent 14deg 22deg); -webkit-mask-image: radial-gradient(circle, #000 4%, transparent 52%); mask-image: radial-gradient(circle, #000 4%, transparent 52%); opacity: 0; animation: cn-flr 1.6s 1.8s ease-out both, cn-rot 9s 1.8s linear infinite; }
+.shot-flip.tone-miss .cn-flrays::before { display: none; }
+@keyframes cn-flr { 0% { opacity: 0; transform: scale(0.2); } 15% { opacity: 1; } 100% { opacity: 0.8; transform: scale(1); } }
+/* 時が止まる: 色が抜け、横に光の線が走って止まる */
+.cn-freeze { inset: 0; z-index: 4; pointer-events: none; opacity: 0; background: rgba(190, 215, 255, 0.14); -webkit-backdrop-filter: grayscale(1) contrast(1.2); backdrop-filter: grayscale(1) contrast(1.2); animation: cn-frz 0.47s 1.35s steps(1); }
+.cn-freeze i { position: absolute; left: 0; right: 0; height: 0.35vh; background: #fff; box-shadow: 0 0 1.4vh #fff; }
+.cn-freeze i:nth-child(1) { top: 28%; } .cn-freeze i:nth-child(2) { top: 61%; width: 70%; } .cn-freeze i:nth-child(3) { top: 74%; left: 40%; }
+@keyframes cn-frz { 0%, 100% { opacity: 1; } }
+.cn-kt.fl { left: 0; right: 0; bottom: calc(var(--bar) + 15vh); text-align: center; font-size: min(14vh, 9vw); --d: 1.88s; }
+.cn-kt.fl.ng { left: 63vw; right: 2vw; bottom: 47vh; text-align: left; font-size: min(10vh, 7vw); font-style: normal; transform: rotate(-3deg); }
+.cn-flsub { left: 63vw; right: 3vw; bottom: 38vh; margin: 0; text-align: left; font-weight: 800; font-size: min(3.4vh, 2.2vw); color: #dfe8f8; text-shadow: 0 0.2vh 0 #000; animation: cn-slide 0.45s 2.1s ease-out both; }
+
+/* ==================== チェーン: 積み上げ → 逆順に解決 ==================== */
+.cn-split.dim > .cn-bg, .cn-split.dim > .cn-av { filter: brightness(0.5) saturate(0.85); }
+.cn-chead { left: 50%; top: calc(var(--bar) + 2.4vh); transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 2vw; white-space: nowrap; }
+.cn-ccount { font-family: var(--disp); font-style: italic; font-weight: 900; font-size: min(9vh, 5.6vw); line-height: 1; --c1: #ff9a1f; --c1r: 255, 154, 31; --k: #4a2a00; }
+.cn-ccount.bump { animation: cn-bump 0.34s cubic-bezier(0.2, 1.8, 0.4, 1); }
+@keyframes cn-bump { from { transform: scale(1.7); filter: brightness(2.5); } }
+.cn-cphase { font-weight: 900; font-size: min(3.4vh, 2.1vw); padding: 0.35em 1.1em; color: #fff; background: rgba(0, 0, 0, 0.62); border: 0.2vh solid rgba(255, 255, 255, 0.45); border-radius: 99px; }
+.cn-cphase.res { color: #1a0e00; background: #ffd23d; border-color: #fff; box-shadow: 0 0 3vh #ff9a1f; animation: cn-bump 0.34s cubic-bezier(0.2, 1.8, 0.4, 1); }
+.cn-cstack { left: 50%; top: 56vh; width: 0; height: 0; z-index: 4; }
+.cn-ck { position: absolute; left: max(-31vw, -54vh); top: -11vh; width: min(62vw, 108vh); height: 22vh; box-sizing: border-box; display: grid; grid-template-columns: 22vh 1fr; align-items: center; gap: 2.4vh; padding-right: 3vh; border-radius: 1.2vh; background: linear-gradient(100deg, rgba(var(--c1r), 0.55), rgba(4, 8, 20, 0.96) 36%, rgba(4, 8, 20, 0.93)); border: 0.35vh solid rgba(var(--c1r), 0.95); box-shadow: inset 0 0 0 0.15vh rgba(255, 255, 255, 0.7), 0 0 3vh rgba(var(--c1r), 0.7), 0 2vh 4vh rgba(0, 0, 0, 0.65); opacity: 0; transform: translate(calc(var(--d) * 2.4vw), calc(var(--d) * -7vh)) scale(calc(1 - var(--d) * 0.07)); filter: brightness(calc(1 - var(--d) * 0.2)); z-index: calc(20 - var(--d)); transition: transform 0.34s cubic-bezier(0.2, 1, 0.3, 1), filter 0.34s, opacity 0.2s; }
+.cn-ck.in { opacity: 1; animation: cn-ckin 0.42s cubic-bezier(0.2, 1.25, 0.4, 1) backwards; }
+.cn-ck.side-opp.in { animation-name: cn-ckin-r; }
+@keyframes cn-ckin { from { opacity: 0; transform: translate(-50vw, 6vh) rotate(-14deg) scale(1.3); filter: brightness(3); } }
+@keyframes cn-ckin-r { from { opacity: 0; transform: translate(50vw, 6vh) rotate(14deg) scale(1.3); filter: brightness(3); } }
+.cn-ckn { position: absolute; left: -1.8vh; top: -2.8vh; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 9vh; height: 9vh; border-radius: 50%; font-style: normal; font-family: var(--disp); font-size: 5vh; line-height: 0.9; color: #1a0e00; background: radial-gradient(circle at 40% 30%, #fff6c0, #ffd23d 45%, #c97a00); border: 0.35vh solid #fff; box-shadow: 0 0 2vh #ff9a1f, 0 0.4vh 0 #000; }
+.cn-ckn small { font-size: 0.34em; letter-spacing: 0.1em; }
+.cn-cka { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: 12vh; border-radius: 1vh 0 0 1vh; border-right: 0.3vh solid rgba(var(--c1r), 0.8); background: radial-gradient(circle, rgba(var(--hir), 0.4), rgba(var(--c1r), 0.32) 45%, rgba(0, 0, 0, 0.45) 75%); }
+.cn-ck.k-trap .cn-cka { background: radial-gradient(circle, rgba(255, 220, 255, 0.45), rgba(170, 60, 220, 0.5) 45%, rgba(30, 0, 40, 0.7) 78%); }
+.cn-ck.k-spell .cn-cka { background: radial-gradient(circle, rgba(220, 255, 230, 0.45), rgba(30, 180, 110, 0.5) 45%, rgba(0, 30, 16, 0.7) 78%); }
+.cn-ck.k-attack .cn-cka, .cn-ck.k-monster .cn-cka { background: radial-gradient(circle, rgba(255, 240, 210, 0.45), rgba(220, 120, 30, 0.5) 45%, rgba(40, 14, 0, 0.7) 78%); }
+.cn-cka .cn-img { width: 100%; height: 100%; object-fit: contain; }
+.cn-cka span { filter: drop-shadow(0 0.4vh 0.6vh rgba(0, 0, 0, 0.6)); }
+.cn-ckt { min-width: 0; display: flex; flex-direction: column; gap: 0.7vh; }
+.cn-ckt small { font-weight: 800; font-size: min(2.5vh, 1.6vw); letter-spacing: 0.1em; color: rgba(var(--hir), 0.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cn-ckt small b { display: inline-block; padding: 0 0.6em; margin-right: 0.4em; border-radius: 0.4vh; color: #000; background: var(--c1); }
+.cn-ck.k-trap .cn-ckt small { color: #f0c8ff; } .cn-ck.k-spell .cn-ckt small { color: #c8ffdc; }
+.cn-ckt strong { font-weight: 900; font-size: min(5vh, calc(40vw / var(--n, 8)), 3.2vw); line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 1.2vh rgba(var(--c1r), 0.9), 0.2vh 0.2vh 0 #000; }
+.cn-ckt p { margin: 0; font-weight: 700; font-size: min(3vh, 1.85vw); line-height: 1.3; color: #e4ecff; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cn-cko { position: absolute; right: 2vh; bottom: -2.8vh; z-index: 3; opacity: 0; pointer-events: none; transform: rotate(-5deg) scale(2.4); }
+.cn-cko span { display: inline-block; padding: 0.3em 0.9em; font-weight: 900; font-size: min(3.6vh, 2.3vw); white-space: nowrap; color: #1a0e00; background: linear-gradient(180deg, #fff6c0, #ffd23d); border: 0.35vh solid #fff; border-radius: 0.6vh; box-shadow: 0 0 2.6vh rgba(var(--c1r), 1), 0 0.4vh 0 #000; }
+.cn-ck.ng .cn-cko span { color: #e8eef8; background: linear-gradient(180deg, #4a5466, #262c38); border-color: #9aa6bc; box-shadow: 0 0.4vh 0 #000; }
+.cn-ck.res { filter: brightness(1.2); box-shadow: inset 0 0 0 0.3vh #fff, 0 0 7vh rgba(var(--c1r), 1), 0 2vh 4vh rgba(0, 0, 0, 0.65); }
+.cn-ck.ng.res { filter: grayscale(0.75) brightness(0.85); }
+.cn-ck.res .cn-cko { animation: cn-stamp 0.3s cubic-bezier(0.2, 1.6, 0.4, 1) both; }
+@keyframes cn-stamp { from { opacity: 0; transform: rotate(-5deg) scale(2.4); } to { opacity: 1; transform: rotate(-5deg) scale(1); } }
+.cn-ck.gone { opacity: 0; transform: translate(46vw, -14vh) rotateY(75deg) rotate(12deg) scale(0.7); transition: transform 0.42s cubic-bezier(0.6, 0, 0.8, 0.4), opacity 0.42s ease-in; }
+.cn-ck.side-opp.gone { transform: translate(-46vw, -14vh) rotateY(-75deg) rotate(-12deg) scale(0.7); }
+/* 2つだけのチェーン: 小さく軽く */
+.cn-cstack.lite .cn-ck { left: max(-26vw, -46vh); width: min(52vw, 92vh); height: 17vh; top: -8.5vh; grid-template-columns: 17vh 1fr; gap: 2vh; }
+.cn-cstack.lite .cn-cka { font-size: 9vh; }
+.cn-cstack.lite .cn-ckt strong { font-size: min(4.2vh, calc(34vw / var(--n, 8)), 2.7vw); }
+.cn-chead.lite .cn-ccount { font-size: min(7vh, 4.4vw); }
+/* すっきり表示: 説明の文を省き、字幕を小さく */
+.cine.clean .cn-ckt p, .cine.clean .cn-chsub, .cine.clean .cn-flsub { display: none; }
+.cine.clean .cn-sub span { font-size: clamp(0.95rem, 2.8vh, 2.2rem); }
+.cine.clean .cn-plate > i { display: none; }
+
+/* ==================== 逆転チャンスの区間(走りながら見る、画面の縁の演出) ==================== */
+.cchz { --tc: #e8eef8; --tcr: 232, 238, 248; position: fixed; inset: 0; z-index: 1900; pointer-events: none; color: #fff; font-family: "Hiragino Sans", "Noto Sans JP", sans-serif; animation: cn-in 0.3s ease-out; }
+.cchz.out { opacity: 0; transition: opacity 0.4s; }
+.cchz.tier-1 { --tc: #3d8bff; --tcr: 61, 139, 255; } .cchz.tier-2 { --tc: #2fe07a; --tcr: 47, 224, 122; } .cchz.tier-3 { --tc: #ff3048; --tcr: 255, 48, 72; } .cchz.tier-4 { --tc: #ffcf3d; --tcr: 255, 207, 61; } .cchz.tier-5 { --tc: #ff5ad0; --tcr: 255, 90, 208; }
+.cc-edge { position: absolute; inset: 0; box-shadow: inset 0 0 3vmin rgba(var(--tcr), 0.9), inset 0 0 12vmin rgba(var(--tcr), 0.45); animation: cc-beat 1.6s ease-in-out infinite; }
+.cchz.tier-3 .cc-edge { animation-duration: 1.1s; } .cchz.tier-4 .cc-edge { animation-duration: 0.9s; box-shadow: inset 0 0 4vmin rgba(var(--tcr), 1), inset 0 0 16vmin rgba(var(--tcr), 0.55); }
+.cchz.tier-5 .cc-edge { animation: cc-beat 0.8s ease-in-out infinite, cn-hue 1.4s linear infinite; box-shadow: inset 0 0 4vmin #ff5ad0, inset 0 0 16vmin rgba(95, 245, 255, 0.6); }
+@keyframes cc-beat { 0%, 100% { opacity: 0.55; } 12% { opacity: 1; } 24% { opacity: 0.7; } 34% { opacity: 0.95; } }
+.cc-top { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 9vh); transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.4em 0.8em; width: max-content; max-width: 92vw; padding: 0.45em 1.2em; font-weight: 900; font-size: clamp(13px, 2.2vh, 20px); background: linear-gradient(180deg, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.5)); border: 2px solid var(--tc); border-radius: 10px; box-shadow: 0 0 18px rgba(var(--tcr), 0.8); text-shadow: 0 1px 0 #000; }
+.cc-top b { color: var(--tc); letter-spacing: 0.08em; }
+.cc-tier em { font-style: normal; display: inline-block; min-width: 1.6em; padding: 0 0.4em; border-radius: 6px; color: #000; background: var(--tc); text-shadow: none; text-align: center; }
+.cchz.tier-5 .cc-tier em { background: linear-gradient(90deg, #ff5a5a, #ffcf3d, #7dff6a, #5ff5ff, #6a7dff, #ff5ad0); }
+.cc-left { opacity: 0.85; font-variant-numeric: tabular-nums; }
+.cc-ask { flex-basis: 100%; margin: 0; text-align: center; font-size: 1.2em; color: #fff; }
+.cchz.tier-3 .cc-ask, .cchz.tier-4 .cc-ask, .cchz.tier-5 .cc-ask { color: var(--tc); animation: cn-throb 0.6s ease-in-out infinite; }
+.cc-gauge { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 19vh); transform: translateX(-50%); width: min(70vw, 460px); text-align: center; }
+.cc-bar { position: relative; height: 14px; border-radius: 99px; background: rgba(0, 0, 0, 0.6); border: 2px solid rgba(255, 255, 255, 0.6); box-shadow: 0 0 12px rgba(var(--tcr), 0.7); }
+.cc-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 99px; background: linear-gradient(90deg, rgba(var(--tcr), 0.5), var(--tc), #fff); box-shadow: 0 0 12px var(--tc); transition: width 0.4s ease-out; }
+.cc-ghost { position: absolute; top: -6px; bottom: -6px; width: 3px; margin-left: -1px; background: #fff; box-shadow: 0 0 6px #fff; }
+.cc-ghost::after { content: "ゴースト"; position: absolute; top: -17px; left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 800; white-space: nowrap; text-shadow: 0 1px 0 #000; }
+.cc-msg { display: inline-block; margin-top: 5px; font-weight: 900; font-size: clamp(12px, 1.9vh, 17px); text-shadow: 0 1px 0 #000, 0 0 8px rgba(var(--tcr), 0.9); }
+.cc-lamps { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 19vh + 70px); transform: translateX(-50%); display: flex; gap: 6px; }
+.cc-lamps i { --lc: #f2f6ff; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-style: normal; background: rgba(18, 22, 32, 0.85); border: 2px solid rgba(255, 255, 255, 0.25); }
+.cc-lamps i b { font-size: 12px; font-weight: 900; color: rgba(255, 255, 255, 0.35); }
+.cc-lamps i.on { background: radial-gradient(circle at 40% 35%, #fff, var(--lc) 50%, rgba(0, 0, 0, 0.5)); border-color: #fff; box-shadow: 0 0 10px var(--lc); }
+/* 予告が上がった・ガセのときの大きな札 */
+.cc-pop { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%) scale(0.6); opacity: 0; display: flex; flex-direction: column; align-items: center; text-align: center; font-weight: 900; text-shadow: 0 3px 0 #000; white-space: nowrap; }
+.cc-pop.on { animation: cc-pop 1.4s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+.cc-pop small { font-size: clamp(16px, 3vh, 28px); letter-spacing: 0.2em; }
+.cc-pop b { font-size: clamp(64px, 16vh, 150px); line-height: 1; padding: 0 0.15em; color: #fff; -webkit-text-stroke: 6px #000; paint-order: stroke fill; }
+.cc-pop em { font-style: italic; font-size: clamp(22px, 5vh, 46px); }
+.cc-pop.t0 b { text-shadow: 0 0 30px #fff; } .cc-pop.t1 b { color: #3d8bff; text-shadow: 0 0 30px #3d8bff; } .cc-pop.t2 b { color: #2fe07a; text-shadow: 0 0 30px #2fe07a; } .cc-pop.t3 b { color: #ff3048; text-shadow: 0 0 34px #ff3048; } .cc-pop.t4 b { color: #ffcf3d; text-shadow: 0 0 40px #ff8a1f; }
+.cc-pop.t5 b { color: #fff; text-shadow: 0 0 20px #ff5ad0, 0 0 40px #5ff5ff; animation: cn-hue 1s linear infinite; }
+.cc-pop.t3 em, .cc-pop.t4 em, .cc-pop.t5 em { color: #fff; text-shadow: 0 0 14px rgba(var(--tcr), 1), 0 3px 0 #000; }
+.cc-pop.fake.on { animation: cc-fake 1.3s ease-out both; }
+@keyframes cc-pop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(2.2); } 14% { opacity: 1; transform: translate(-50%, -50%) scale(0.95); } 22% { transform: translate(-50%, -50%) scale(1.05); } 80% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(0.9); } }
+@keyframes cc-fake { 0% { opacity: 0; transform: translate(-50%, -50%) scale(2); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1); filter: none; } 45% { opacity: 1; filter: none; } 55% { opacity: 0.9; filter: grayscale(1) brightness(0.6); transform: translate(-50%, -50%) scale(1) skewX(-8deg); } 100% { opacity: 0; filter: grayscale(1) brightness(0.4); transform: translate(-50%, -30%) scale(0.9) skewX(-8deg); } }
+/* すっきり表示: 縁の光と、細いゲージだけ */
+.cchz.clean .cc-top, .cchz.clean .cc-lamps, .cchz.clean .cc-msg { display: none; }
+.cchz.clean .cc-bar { height: 8px; }
+.cchz.clean .cc-gauge { width: min(50vw, 320px); }
+.cchz.clean .cc-pop b { font-size: clamp(40px, 9vh, 90px); }
+.cchz.clean .cc-pop em, .cchz.clean .cc-pop small { display: none; }
+@media (prefers-reduced-motion: reduce) { .cchz *, .cchz { animation-duration: 0.01s !important; animation-iteration-count: 1 !important; } }
+
+/* 縦長(スマホ) */
+@media (max-aspect-ratio: 4/5) {
+  .cn-vsplit { width: 56vw; top: 46vh; bottom: auto; height: 30vh; }
+  .cn-vface { width: 60vw; margin-left: -30vw; top: calc(15vh - 15vw); }
+  .cn-veyes { height: 13vh; }
+  .cn-vx.slash b { transform: rotate(-64deg) scaleX(0); animation-name: cn-slb-p; left: -60%; width: 220%; }
+  .cn-chz, .cn-chz.start { left: 5vw; right: 5vw; }
+  .cn-chz.start { justify-content: flex-start; padding-top: 6vh; }
+  .cn-chz .cn-kt { font-size: 9vw; } .cn-chz .cn-kt.ch2 { font-size: 10vw; margin-left: 10vw; }
+  .cn-chsub { font-size: 4.6vw; padding: 0 4vw; text-align: center; }
+  .cn-lamps { gap: 2vw; } .cn-lamps i { width: 12.5vw; height: 12.5vw; } .cn-lamps i b { font-size: 5vw; }
+  .cn-chg { width: 86vw; height: 2vh; } .cn-chg small { font-size: 3.4vw; }
+  .cn-av.chz { left: -10vw; bottom: 4vh; width: 90vw; height: 52vh; }
+  .cn-fl { top: 40vh; --cs: calc(var(--cnw) * 0.56 / 88); }
+  .cn-flrays { top: 40%; }
+  .cn-kt.fl { font-size: 10vw; bottom: calc(var(--bar) + 17vh); } .cn-kt.fl.ng { left: 0; right: 0; text-align: center; bottom: calc(var(--bar) + 20vh); font-size: 11vw; }
+  .cn-flsub { left: 4vw; right: 4vw; text-align: center; font-size: 4vw; bottom: calc(var(--bar) + 14vh); }
+  .cn-chead { top: calc(var(--bar) + 2vh); flex-direction: column; gap: 1vh; }
+  .cn-ccount { font-size: 11vw; } .cn-cphase { font-size: 3.8vw; }
+  .cn-cstack { top: 50vh; }
+  .cn-ck { left: -45vw; width: 90vw; height: 15vh; top: -7.5vh; grid-template-columns: 15vh 1fr; gap: 2.6vw; padding-right: 3vw; transform: translate(calc(var(--d) * 2vw), calc(var(--d) * -6.4vh)) scale(calc(1 - var(--d) * 0.06)); }
+  .cn-cka { font-size: 8vh; }
+  .cn-ckn { width: 11vw; height: 11vw; font-size: 6vw; left: -2vw; top: -2.4vh; }
+  .cn-ckt small { font-size: 2.9vw; } .cn-ckt strong { font-size: min(5vw, calc(62vw / var(--n, 8))); } .cn-ckt p { font-size: 3.2vw; }
+  .cn-cko span { font-size: 3.8vw; }
+  .cn-cstack.lite .cn-ck { left: -42vw; width: 84vw; height: 12vh; top: -6vh; grid-template-columns: 12vh 1fr; }
+  .cn-cstack.lite .cn-ckt strong { font-size: min(4.6vw, calc(56vw / var(--n, 8))); }
+  .cc-top { top: calc(env(safe-area-inset-top, 0px) + 14vh); font-size: 13px; }
+  .cc-gauge { bottom: calc(env(safe-area-inset-bottom, 0px) + 24vh); }
+  .cc-lamps { bottom: calc(env(safe-area-inset-bottom, 0px) + 24vh + 70px); }
+}

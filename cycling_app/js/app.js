@@ -444,6 +444,9 @@
     const bs = Battle.state(ride);
     const names = { you: "YOU", opp: Battle.foeOf(bs).name };
     const bev = Battle.step(ride, (L && L.speed) || 18 / 3.6);
+    // 逆転チャンスの区間: 予告の色・ゲージ・鼓動を画面の縁に出す(画面を見ていないときは声だけ)
+    const chz = Battle.chanceTick(ride, (L && L.speed) || 18 / 3.6);
+    if (typeof Cinema !== "undefined" && Cinema.chance) Cinema.chance(chz, { fast: document.visibilityState !== "visible", sound: true, say: (l) => duelLine(l, false, true) });
     if (bev) {
       DuelFx.setRival(Battle.FOES.indexOf(bev.foe));
       // 見せ場(サビ)だけ、カメラの画角を切り替える全画面の演出。ふつうのターンは小さな盤面でさっと流す
@@ -505,9 +508,12 @@
     if (!lines.length && mine && ev.turn % 4 === 1) lines.push([1, DL.myDraw()]);
     const tags = (ev.drama && ev.drama.tags) || [];
     if (tags.includes("destiny")) lines.push([11, DL.destinyFull()]);
+    if (tags.includes("chance")) lines.push([10, DL.chanceIn("you")]);
+    if (tags.includes("chanceMiss")) lines.push([10, DL.chanceMiss()]);
     if (tags.includes("reversal")) lines.push([10, DL.reversal()]);
     if (tags.includes("reversed")) lines.push([8, DL.reversed(foe)]);
-    if (tags.includes("pinch") || (ev.drama && ev.drama.hint && ev.turn % 4 === 0)) lines.push([9, DL.pinchHint()]);
+    // ピンチ: 逆転チャンスに入れたときだけ「次の区間、全力で踏めば…」と言う
+    if (tags.includes("pinch")) lines.push([9, ev.drama && ev.drama.hint ? DL.pinchHint() : DL.pinch()]);
     if (pick("info")[0]) lines.push([4, DL.deckOut()]);
     lines.sort((a, b) => b[0] - a[0]);
     lines.slice(0, 2).forEach(([, l], i) => duelLine(l, false, i > 0));

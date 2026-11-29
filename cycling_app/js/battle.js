@@ -52,6 +52,8 @@ const Battle = (() => {
     chainreact: C({ kind: "trap", name: "チェーン・リアクション", icon: "⛓️", fx: "chainBurn", text: "チェーン2以降で発動。チェーンの数×400ダメージ" }),
     // 運命のドロー(ピンチのときに、ゴーストより速く走ると引ける。デッキの40枚とは別)
     destiny: C({ kind: "spell", name: "リミット・オーバー・ドライブ", icon: "🌠", cost: 0, fx: "destiny", noChain: true, text: "運命のカード。相手のいちばん強いモンスターを破壊し、エースを呼ぶ。この発動は無効にされない" }),
+    // 逆転チャンスで「虹」の予告まで上げきったときだけ引ける運命のカード(デッキにもカード図鑑のデッキにも入らない)
+    miracle: C({ kind: "spell", name: "ミラクル・オーバーテイク", icon: "🌈", cost: 0, fx: "miracle", noChain: true, chanceOnly: true, text: "逆転チャンスで虹の予告が出たときだけ引ける運命のカード。相手のモンスターを全部破壊し、エースを呼ぶ。LPを1000回復。この発動は無効にされない" }),
     tailwind: C({ kind: "trap", name: "テイルウィンド", icon: "🍃", fx: "guardUp", text: "攻撃された自分のモンスターの攻撃力+800" }),
     // --- ライバルたちのカード ---
     sprinter: C({ kind: "monster", name: "ゼロヨン・スプリンター", icon: "🏎️", lv: 4, atk: 1900, text: "スタートダッシュの鬼" }),
@@ -134,7 +136,7 @@ const Battle = (() => {
     callLow: [{ on: "summon", do: "call", n: 3 }], guard: [{ on: "cont", do: "guard" }], pierce: [{ on: "hit", do: "burn", n: 500 }],
     draw2: [{ on: "cast", do: "draw", n: 2 }], atk1000: [{ on: "cast", do: "boost", n: 1000 }], allAtk500: [{ on: "cast", do: "boostAll", n: 500 }], destroy: [{ on: "cast", do: "destroy" }],
     burn1000: [{ on: "cast", do: "burn", n: 1000 }], burn800: [{ on: "cast", do: "burn", n: 800 }], burn1500: [{ on: "cast", do: "burn", n: 1500 }], heal1500: [{ on: "cast", do: "heal", n: 1500 }],
-    revive: [{ on: "cast", do: "revive", n: 9 }], destiny: [{ on: "cast", do: "destiny" }],
+    revive: [{ on: "cast", do: "revive", n: 9 }], destiny: [{ on: "cast", do: "destiny" }], miracle: [{ on: "cast", do: "destiny", all: true, heal: 1000 }],
     negateAtk: [{ on: "trap", do: "negateAtk" }], counter: [{ on: "trap", do: "counter" }], killAtk: [{ on: "trap", do: "killAtk" }], chainBurn: [{ on: "trap", do: "chainBurn", n: 400 }],
     reflectDmg: [{ on: "trap", do: "reflectDmg" }], guardUp: [{ on: "trap", do: "guardUp", n: 800 }],
   };
@@ -383,33 +385,91 @@ const Battle = (() => {
       responder = responder === "you" ? "opp" : "you";
     }
     if (links.length === 1) return { negated: false, links };
-    steps.push({ t: "chain", links: links.map((l, i) => ({ side: l.side, key: l.key, name: l.card ? l.card.name : trigger.attacker ? `${trigger.attacker.name}の攻撃` : "", icon: l.card ? l.card.icon : "⚔️", n: i + 1, kind: l.card ? l.card.kind : "attack" })) });
+    // 画面で1枚ずつ見せるための情報: だれが・どのカード(種類)で・何をしようとしているか(eff)。解決した結果は out に入れる
+    const A = trigger.attacker;
+    const cs = {
+      t: "chain",
+      links: links.map((l, i) => ({
+        side: l.side, key: l.key, n: i + 1,
+        name: l.card ? l.card.name : A ? `${A.name}の攻撃` : "",
+        icon: l.card ? l.card.icon : A ? A.icon || "⚔️" : "⚔️",
+        kind: l.card ? l.card.kind : "attack",
+        type: linkType(l.card),
+        eff: i === 0 && !l.card ? (A ? `攻撃力${r50(power(b, trigger.side, A))}で攻撃する` : "") : effLine(l.card),
+        mon: !l.card && A ? { name: A.name, icon: A.icon, atk: A.atk, lv: A.lv, synchro: A.synchro, ace: A.ace, legend: A.legend, key: A.key } : undefined,
+        out: null,
+      })),
+    };
+    steps.push(cs);
     // 後ろから解決
     const negated = new Set();
     const out = { negated: false, killAtk: false, reflect: false, bounce: false, guardUp: 0, links };
     for (let i = links.length - 1; i >= 1; i--) {
       if (negated.has(i)) {
+        cs.links[i].out = { ok: false, text: "不発: 無効にされた" };
         steps.push({ t: "resolve", n: i + 1, text: `チェーン${i + 1} ${links[i].card.name}は無効!`, side: links[i].side });
         continue;
       }
       const L = links[i], e = main(L.card), fx = e.do;
-      const res = (text) => steps.push({ t: "resolve", n: i + 1, side: L.side, text: `チェーン${i + 1} ${L.card.name}! ${text}` });
-      if (fx === "counter") (negated.add(i - 1), res(`チェーン${i}を無効にする`));
-      else if (fx === "chainBurn") damage(b, L.side, steps, links.length * (e.n || 400), `チェーン${i + 1} ${L.card.name}(${links.length}チェーン)`);
-      else if (fx === "negateAtk") ((out.negated = true), res("攻撃を無効に"));
-      else if (fx === "reflectDmg") ((out.negated = out.reflect = true), res("攻撃をはね返す"));
-      else if (fx === "killAtk") ((out.killAtk = true), res("攻撃モンスターを破壊"));
-      else if (fx === "bounceAtk") ((out.negated = out.bounce = true), res("攻撃モンスターを手札に戻す"));
+      const res = (text, short) => ((cs.links[i].out = { ok: true, text: short || text + "!" }), steps.push({ t: "resolve", n: i + 1, side: L.side, text: `チェーン${i + 1} ${L.card.name}! ${text}` }));
+      if (fx === "counter") (negated.add(i - 1), res(`チェーン${i}を無効にする`, `チェーン${i}を無効にした!`));
+      else if (fx === "chainBurn") {
+        const n = links.length * (e.n || 400);
+        cs.links[i].out = { ok: true, burn: true, text: `${links.length}チェーン×${e.n || 400} = ${n}ダメージ!` };
+        damage(b, L.side, steps, n, `チェーン${i + 1} ${L.card.name}(${links.length}チェーン)`);
+      } else if (fx === "negateAtk") ((out.negated = true), res("攻撃を無効に", "攻撃を無効にした!"));
+      else if (fx === "reflectDmg") ((out.negated = out.reflect = true), res("攻撃をはね返す", "攻撃をはね返した!"));
+      else if (fx === "killAtk") ((out.killAtk = true), res("攻撃モンスターを破壊", "攻撃モンスターを破壊!"));
+      else if (fx === "bounceAtk") ((out.negated = out.bounce = true), res("攻撃モンスターを手札に戻す", "攻撃モンスターを手札へ!"));
       else if (fx === "drainAtk") {
         if (trigger.attacker) trigger.attacker.atk = Math.max(0, trigger.attacker.atk - e.n);
-        res(`攻撃モンスターの攻撃力-${e.n}`);
-      } else if (fx === "guardUp") ((out.guardUp += e.n || 800), res(`守るモンスターの攻撃力+${e.n || 800}`));
-      else if (fx === "onAtk") res("発動!");
+        res(`攻撃モンスターの攻撃力-${e.n}`, `ATK−${e.n}!`);
+      } else if (fx === "guardUp") ((out.guardUp += e.n || 800), res(`守るモンスターの攻撃力+${e.n || 800}`, `守備側ATK+${e.n || 800}!`));
+      else if (fx === "onAtk") res("発動!", "発動!");
+      else cs.links[i].out = { ok: true, quiet: true, text: "発動!" };
       // おまけの効果
       for (const x of effs(L.card)) if (x.on === "also" && ok(b, L.side, L.card, x, trigger)) exec(b, L.side, steps, L.card, x);
     }
     if (negated.has(0)) out.negated = true, (out.base = "negated");
+    // チェーン1(元の攻撃・魔法)がどうなったか
+    cs.links[0].out = negated.has(0) ? { ok: false, text: "発動を無効にされた…" }
+      : trigger.kind !== "attack" ? { ok: true, text: "効果が通る!" }
+      : out.killAtk ? { ok: false, text: "攻撃モンスターが破壊された…" }
+      : out.reflect ? { ok: false, text: "攻撃をはね返された…" }
+      : out.bounce ? { ok: false, text: "手札に戻された…" }
+      : out.negated ? { ok: false, text: "攻撃は止められた…" }
+      : { ok: true, text: "攻撃続行!" };
     return out;
+  }
+  // チェーンに乗ったカードの種類(画面の札に出す)
+  function linkType(c) {
+    if (!c) return "攻撃宣言";
+    const e = main(c);
+    if (c.kind === "trap") return e && e.do === "counter" ? "カウンター罠" : "罠カード";
+    if (c.kind === "spell") return "スピード・スペル";
+    return "効果モンスター";
+  }
+  // 効果を、ひとことで(カードの説明文から、条件などを省いて)
+  function effLine(c) {
+    if (!c) return "";
+    const e = main(c), n = (e && e.n) || 0;
+    const M = {
+      negateAtk: "相手モンスター1体の攻撃を無効にする", reflectDmg: "攻撃を無効にし、攻撃力の半分を返す", killAtk: "攻撃してきたモンスターを破壊する",
+      bounceAtk: "攻撃してきたモンスターを手札に戻す", drainAtk: `攻撃してきたモンスターの攻撃力−${n}`, guardUp: `攻撃された自分のモンスターの攻撃力+${n || 800}`,
+      counter: "ひとつ前の魔法・罠の発動を無効にする", chainBurn: `チェーンの数×${n || 400}のダメージを与える`,
+      draw: `カードを${n}枚ドローする`, boost: `モンスター1体の攻撃力+${n}`, boostAll: `自分のモンスター全部の攻撃力+${n}`, destroy: "相手のいちばん強いモンスターを破壊する",
+      burn: `相手に${n}ダメージを与える`, heal: `LPを${n}回復する`, revive: "墓地のモンスター1体をよみがえらせる",
+    };
+    if (e && M[e.do]) return M[e.do];
+    return String(c.text || "").replace(/^Sp\(\d+\)\s*/, "").replace(/^(カウンター罠|チェーン2以降で発動)。/, "").split("。")[0];
+  }
+  // チェーンを1行の文にする(早送りのときの文字だけの表示に使う)。例: 「チェーン3: ①⚔️攻撃 ②🪞リフレクト・ギア ③🔁カウンター・ドラフト → ③無効にした ②不発 ①攻撃続行」
+  const CIRC = "①②③④⑤⑥⑦⑧⑨";
+  function chainText(st) {
+    const L = st.links || [];
+    const head = L.map((l) => `${CIRC[l.n - 1] || l.n}${l.icon}${l.kind === "attack" ? "攻撃" : l.name}`).join(" ");
+    const res = L.slice().reverse().filter((l) => l.out).map((l) => `${CIRC[l.n - 1] || l.n}${l.out.text.replace(/[!…]+$/, "")}`).join(" ");
+    return `チェーン${L.length}: ${head}${res ? " → " + res : ""}`;
   }
 
   // スピード・スペルを使う(相手のカウンター罠で止められることがある)
@@ -425,8 +485,9 @@ const Battle = (() => {
     for (const e of effs(c)) {
       if (e.on !== "cast" || !ok(b, s, c, e)) continue;
       if (e.do === "destiny") {
-        const t = strongest(O.field);
-        if (t) destroy(b, other(s), t, steps, `${c.name}で`);
+        // all: 相手のモンスターを全部(ミラクル・オーバーテイク)。ふつうは、いちばん強い1体
+        for (const t of e.all ? O.field.slice() : [strongest(O.field)]) if (t) destroy(b, other(s), t, steps, `${c.name}で`);
+        if (e.heal) (P.lp += e.heal), steps.push({ t: "effect", side: s, text: `${c.name}の効果! LP+${e.heal}`, heal: e.heal });
         if (P.field.length >= ZONES) {
           const weak = weakest(P.field);
           P.field = P.field.filter((x) => x !== weak);
@@ -549,7 +610,7 @@ const Battle = (() => {
       });
     let i, guard = 0;
     // 運命のカードは最優先
-    if ((i = P.hand.indexOf("destiny")) >= 0) castSpell(b, s, steps, i);
+    for (const k of ["miracle", "destiny"]) if ((i = P.hand.indexOf(k)) >= 0) castSpell(b, s, steps, i);
     // SPCをためる・手札を増やす
     while ((i = hasSpell("charge", "search", "draw")) >= 0 && guard++ < 6) castSpell(b, s, steps, i);
     if ((i = hasSpell("setTrap")) >= 0 && P.sets.length < SETS) castSpell(b, s, steps, i);
@@ -738,14 +799,11 @@ const Battle = (() => {
     const before = { you: snap(b.you), opp: snap(b.opp) };
     P.spc = Math.min(SPC_MAX, P.spc + 1);
     b.fxN = 0;
-    // 運命のドロー: ピンチ(LP3000以下で負けている)のとき、前の区間をゴーストと同じかそれより速く走れていたら、
-    // デッキの一番上が運命のカードになる(ライバル1人につき1回)
-    let destiny = false;
-    if (side === "you" && b.you.lp <= 3000 && b.you.lp < b.opp.lp && ratio >= 1 && b.destinyFoe !== b.foe) {
-      b.destinyFoe = b.foe;
-      b.you.deck.push("destiny");
-      P.spc = Math.min(SPC_MAX, P.spc + 3);
-      destiny = true;
+    // 逆転チャンスの決着(運命のドロー): 区間の走りで上げた予告の色で、運命のカードを引けるかが決まる
+    let destiny = false, chance = null;
+    if (side === "you" && b.chance) {
+      chance = chanceClimax(b, ratio, steps);
+      destiny = chance.success;
     }
     // 背水の陣: 大きく負けている側は、1枚多く引いてSPCも増える(逆転の逆転が起きるように)
     if (b[side].lp <= b[other].lp - 2500 && b.turn > 2) {
@@ -769,14 +827,118 @@ const Battle = (() => {
       b.pendingFoe = true; // 次のターンに次のライバル
       b.you.lp = Math.max(b.you.lp, 1);
     }
-    const drama = judge(b, side, steps, lp0, destiny);
-    // ピンチになったら、次の区間で全力を出せば運命のドローがあることを知らせる
-    drama.hint = side === "opp" && b.you.lp <= 3000 && b.you.lp < b.opp.lp && b.destinyFoe !== b.foe && !b.pendingFoe;
-    return { turn: b.turn, side, ratio, steps, acts, drama, lp0, before, you: b.you, opp: b.opp, foe: foeOf(b), deckLeft: b.you.deck.length };
+    // 相手の猛攻のあと: 逆転チャンスに入る(次の自分のターンまでの区間を、ふだんの倍にのばす)
+    if (side === "opp" && !chance) chance = chanceStart(b, ride, t, steps, lp0);
+    const drama = judge(b, side, steps, lp0, destiny, chance);
+    // 逆転チャンスに入ったら、次の区間で全力を出せば運命のドローがあることを知らせる
+    drama.hint = !!(chance && chance.stage === "start");
+    return { turn: b.turn, side, ratio, steps, acts, drama, lp0, before, you: b.you, opp: b.opp, foe: foeOf(b), deckLeft: b.you.deck.length, chance };
+  }
+
+  // ---------- 逆転チャンス ----------
+  // 相手に攻め込まれたあと、次の区間(220m)の走りしだいで「運命のドロー」が起きる。区間のあいだはターンが進まない。
+  // 突入: 相手のターンのあと、LPが相手より少なく、次のどれか(ライバル1人につき2回まで。運命のドローが決まったら、そのライバルには終わり)
+  //   ピンチ: LP3000以下 / 猛攻: このターンに2000以上くらい、差が2500以上 / 伝説: 相手が伝説を呼び、差が1500以上 / 大差: 差が4500以上
+  //   1回目が外れたら、次の突入まで4ターン空ける
+  // 予告: 区間の 20・40・60・80% の地点で、色が上がるかを抽選する。白 → 青 → 緑 → 赤 → 金 → 虹
+  //   e = 区間の平均の速さ ÷ ゴースト(0.7〜1.35)
+  //   1段上がる確率 = 0.10 + 1.7×(e − 0.9)(6%〜80%)。e=1.0 で 27%、1.1 で 44%、1.2 で 61%、1.3 で 78%
+  //   上がったとき、さらにもう1段 = 1.3×(e − 1.0)(0〜40%)
+  //   上がらなかったとき、緑以下なら 35% で「ガセ」(色が一瞬上がって戻る。見た目だけで、確率は変わらない)
+  // 運命のドロー(区間のあとの自分のターン): 最後の色で成功率が決まる
+  //   白 4% / 青 14% / 緑 32% / 赤 58% / 金 86% / 虹 100%
+  //   成功: 虹なら「ミラクル・オーバーテイク」(相手のモンスターを全部破壊+エース+LP1000)、ほかは「リミット・オーバー・ドライブ」(いちばん強い1体を破壊+エース)をデッキの一番上に。SPC+3
+  //   失敗: 「まだだ…」。SPC+1 だけ(次のチャンスに望みをつなぐ)
+  // 全体の成功率のめやす(このファイルの最後の数字の計算どおり): e=0.9 で約8%、1.0 で約18%、1.1 で約38%、1.2 で約62%、1.3 で約82%
+  const CH = { M: 2 * STEP_M, CP: [0.2, 0.4, 0.6, 0.8], P: [0.08, 0.22, 0.42, 0.66, 0.9, 1], NAMES: ["白", "青", "緑", "赤", "金", "虹"], TRIES: 2, COOL: 4 };
+  const pUp = (e) => clamp(0.28 + 1.5 * (e - 0.9), 0.1, 0.85);
+  const pUp2 = (e) => clamp(1.3 * (e - 1), 0, 0.4);
+  function chanceStart(b, ride, t, steps, lp0) {
+    if (b.pendingFoe || b.chance || b.destinyFoe === b.foe || b.turn < 3) return null;
+    if (b.chanceFoe !== b.foe) (b.chanceFoe = b.foe), (b.chanceTries = 0), (b.chanceCool = 0);
+    if (b.chanceTries >= CH.TRIES || b.turn < (b.chanceCool || 0)) return null;
+    const gap = b.opp.lp - b.you.lp, took = lp0.you - b.you.lp;
+    const leg = steps.some((x) => x.t === "summon" && x.side === "opp" && x.how === "legend");
+    const why = gap <= 0 ? null : b.you.lp <= 3000 ? "pinch" : took >= 2000 && gap >= 2500 ? "hammer" : leg && gap >= 1500 ? "legend" : gap >= 4500 ? "gap" : null;
+    if (!why) return null;
+    b.chance = { id: b.turn, foe: b.foe, at: ride.distance, t0: t, tier: 0, cp: 0, hist: [], why, e: 1, try: b.chanceTries + 1 };
+    // 次の自分のターンを、区間の終わりまでのばす。区間の速さは、ここから測り直す
+    b.nextAt = ride.distance + CH.M;
+    b.segD = ride.distance;
+    b.segT = t;
+    steps.push({ t: "effect", side: "you", chance: "start", why, text: `⚡逆転チャンス突入! 次の${CH.M}m、全力で踏めば運命のドロー!` });
+    return { stage: "start", why, tier: 0, m: CH.M, try: b.chance.try };
+  }
+  // 1回の抽選(予告の色が上がるか)
+  function chanceRoll(b, c, e) {
+    const from = c.tier;
+    let k = "stay", fake = 0;
+    if (c.tier < 5 && rnd(b) < pUp(e)) {
+      c.tier++;
+      if (c.tier < 5 && rnd(b) < pUp2(e)) c.tier++;
+      k = "up";
+    } else if (c.tier <= 2 && rnd(b) < 0.35) (k = "fake"), (fake = Math.min(5, c.tier + 1 + (rnd(b) < 0.3 ? 1 : 0)));
+    const r = { k, from, to: c.tier, fake, cp: c.cp, e: Math.round(e * 100) / 100 };
+    c.hist.push(r);
+    c.cp++;
+    return r;
+  }
+  const chanceEffort = (c, ride, gs, t) => {
+    const sec = (t - c.t0) / 1000, d = ride.distance - c.at;
+    return sec < 4 || d < 12 ? c.e : clamp(d / sec / Math.max(0.5, gs || 5), 0.7, 1.35);
+  };
+  // 走っているあいだ、測位ごとに呼ぶ。区間の進み具合・いまの走りの比・予告の色と、新しく起きた抽選(evs)を返す(チャンス中でなければ null)
+  function chanceTick(ride, ghostSpeed) {
+    const b = state(ride), c = b.chance;
+    if (!c) return null;
+    const t = ride.last ? ride.last.t : Date.now();
+    c.e = chanceEffort(c, ride, ghostSpeed, t);
+    const u = clamp((ride.distance - c.at) / CH.M, 0, 1);
+    const evs = [];
+    while (c.cp < CH.CP.length && u >= CH.CP[c.cp]) evs.push(chanceRoll(b, c, c.e));
+    return { active: true, id: c.id, u, e: c.e, gauge: clamp((c.e - 0.85) / 0.4, 0, 1), tier: c.tier, name: CH.NAMES[c.tier], evs, why: c.why, left: Math.max(0, Math.round(CH.M * (1 - u))), try: c.try };
+  }
+  // 区間のあとの自分のターンのはじめ: 残りの抽選をして、運命のドロー
+  function chanceClimax(b, ratio, steps) {
+    const c = b.chance, P = b.you;
+    b.chance = null;
+    const e = clamp(ratio, 0.7, 1.35);
+    while (c.cp < CH.CP.length) chanceRoll(b, c, e);
+    const success = rnd(b) < CH.P[c.tier];
+    const key = c.tier >= 5 ? "miracle" : "destiny";
+    if (success) {
+      b.destinyFoe = b.foe;
+      P.deck.push(key);
+      P.spc = Math.min(SPC_MAX, P.spc + 3);
+      steps.push({ t: "effect", side: "you", chance: "hit", tier: c.tier, text: `🌠運命のドロー! 予告は「${CH.NAMES[c.tier]}」…引き寄せた!` });
+    } else {
+      b.chanceTries = (b.chanceTries || 0) + 1;
+      b.chanceCool = b.turn + CH.COOL;
+      P.spc = Math.min(SPC_MAX, P.spc + 1);
+      steps.push({ t: "effect", side: "you", chance: "miss", tier: c.tier, text: `予告は「${CH.NAMES[c.tier]}」…運命のカードは来なかった。まだだ! SPC+1` });
+    }
+    return { stage: "climax", success, tier: c.tier, name: CH.NAMES[c.tier], e: Math.round(e * 100) / 100, hist: c.hist, why: c.why, card: success ? card(key) : null, p: CH.P[c.tier], try: c.try };
+  }
+  // 走りの比 e で、運命のドローが決まる確率(予告の抽選4回 → 色ごとの成功率)。ドキュメントと調整用
+  function chanceOdds(e) {
+    let dist = [1, 0, 0, 0, 0, 0];
+    for (let k = 0; k < CH.CP.length; k++) {
+      const nx = [0, 0, 0, 0, 0, 0];
+      dist.forEach((p, tier) => {
+        if (!p) return;
+        if (tier >= 5) return void (nx[5] += p);
+        const up = pUp(e), up2 = tier + 1 < 5 ? pUp2(e) : 0;
+        nx[tier] += p * (1 - up);
+        nx[tier + 1] += p * up * (1 - up2);
+        if (up2) nx[tier + 2] += p * up * up2;
+      });
+      dist = nx;
+    }
+    return { tiers: dist, success: dist.reduce((a, p, i) => a + p * CH.P[i], 0) };
   }
 
   // このターンの「熱さ」: 逆転・ピンチ・運命のドロー・エースやシンクロ・長いチェーン・大ダメージ・決着
-  function judge(b, side, steps, lp0, destiny) {
+  function judge(b, side, steps, lp0, destiny, chance) {
     const tags = [];
     const lead0 = lp0.you - lp0.opp, lead1 = b.you.lp - b.opp.lp;
     const win = steps.find((x) => x.t === "win");
@@ -784,6 +946,8 @@ const Battle = (() => {
     if (lead0 <= -500 && lead1 > 0) tags.push("reversal");
     if (lead0 >= 500 && lead1 < 0) tags.push("reversed");
     if (destiny) tags.push("destiny");
+    if (chance && chance.stage === "start") tags.push("chance");
+    if (chance && chance.stage === "climax" && !chance.success) tags.push("chanceMiss");
     if (lp0.you > 3000 && b.you.lp <= 3000 && b.you.lp > 0) tags.push("pinch");
     if (steps.some((x) => x.t === "summon" && x.how === "synchro")) tags.push("synchro");
     if (steps.some((x) => x.t === "summon" && (x.mon.atk >= 2500 || x.how === "ace") && x.how !== "synchro" && x.how !== "legend")) tags.push("ace");
@@ -791,7 +955,7 @@ const Battle = (() => {
     if (steps.some((x) => x.t === "chain" && x.links.length >= 3)) tags.push("bigchain");
     const dmg = Math.max(lp0.you - b.you.lp, lp0.opp - b.opp.lp);
     if (dmg >= 2000) tags.push("bigdmg");
-    const W = { win: 10, lose: 8, reversal: 9, reversed: 7, destiny: 9, pinch: 6, synchro: 5, ace: 4, bigchain: 5, bigdmg: 3, legend: 10 };
+    const W = { win: 10, lose: 8, reversal: 9, reversed: 7, destiny: 9, pinch: 6, synchro: 5, ace: 4, bigchain: 5, bigdmg: 3, legend: 10, chance: 4, chanceMiss: 8 };
     const score = tags.reduce((a, t) => a + W[t], 0);
     return { tags, score, dmg, side };
   }
@@ -817,7 +981,7 @@ const Battle = (() => {
     const th = myTheme();
     return { th, keys: th ? G.deck(th) : YOU_DECK, extra: th ? G.extra(th) : SYNCHROS.you };
   };
-  return { LP0, ZONES, STEP_M, FOES, POOL, YOU_DECK, SYNCHROS, ACE, LEGENDS, legendStatus, state, deal, step, verdict, summary, foeOf, cardOf, effs, myDeck };
+  return { LP0, ZONES, STEP_M, FOES, POOL, YOU_DECK, SYNCHROS, ACE, LEGENDS, legendStatus, state, deal, step, chanceTick, chanceOdds, chainText, CHANCE: CH, verdict, summary, foeOf, cardOf, effs, myDeck };
 })();
 
 if (typeof module !== "undefined") module.exports = Battle;

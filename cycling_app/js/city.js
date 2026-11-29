@@ -14431,6 +14431,8 @@ const City = (() => {
     s.ride.distance = s.along;
     s.ride.last.t = s.ride.startedAt + s.t * 1000;
     const ev = Battle.step(s.ride, s.rivalV);
+    // 逆転チャンスの区間: 走りに合わせて予告の色・ゲージ・鼓動を画面の縁に出す(×5以上は文字だけ)
+    if (typeof Cinema !== "undefined" && Cinema.chance) Cinema.chance(Battle.chanceTick(s.ride, s.rivalV), { fast: s.speedX > 2, clean: $("ct-hud").classList.contains("clean"), sound: !!($("ct-bgm") && $("ct-bgm").checked), say: sayLine, ticker });
     if (!ev) return;
     const names = { you: "YOU", opp: ev.foe ? ev.foe.name : "相手" };
     for (const line of turnLines(ev, names)) ticker(line[0], line[1]);
@@ -14440,7 +14442,7 @@ const City = (() => {
     if (s.speedX > 2) return;
     // ふつうのターンは、画面の右上に小さな盤面を出して、1手ずつ動かして見せる
     const sc = ev.drama ? ev.drama.score : 0;
-    const big = typeof Cinema !== "undefined" && sc >= 7 && s.t - (s.cineT || -99) > 45;
+    const big = typeof Cinema !== "undefined" && sc >= 7 && (s.t - (s.cineT || -99) > 45 || (ev.chance && ev.chance.stage === "climax"));
     if (!big && typeof Board !== "undefined" && ev.before && !(typeof Cinema !== "undefined" && Cinema.busy())) {
       try {
         Board.play(ev, names);
@@ -14469,7 +14471,7 @@ const City = (() => {
       else if (st.t === "attack") out.push([`${who(sd)}: ${st.mon.name} の攻撃${st.dmg ? ` −${st.dmg}` : ""}`, sd]);
       else if (st.t === "burn") out.push([`${who(sd === "you" ? "opp" : "you")} に効果ダメージ −${st.dmg}`, sd]);
       else if (st.t === "destroy") out.push([`${st.mon.name} 破壊`, sd]);
-      else if (st.t === "chain") out.push([`チェーン${st.links.length}!`, sd]);
+      else if (st.t === "chain") out.push([Battle.chainText ? Battle.chainText(st) : `チェーン${st.links.length}!`, sd]);
       else if (st.t === "win") out.push([st.side === "you" ? `${st.foe} を撃破!` : "ライフがゼロに…", st.side]);
       else if ((st.t === "effect" || st.t === "info") && st.text) out.push([st.text, sd]);
     }

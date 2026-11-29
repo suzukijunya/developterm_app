@@ -52,6 +52,36 @@ const DuelLines = (() => {
     legendSeal: (side) => (side === "you" ? ["走りが、封印を解いた…! 伝説が目を覚ます!", "you", "low"] : ["この走り…伝説の封印が解ける…!", "opp", "low"]),
     legendChant: (side) => (side === "you" ? ["道の果てに眠る伝説よ、今こそ目覚めろ! 伝説召喚!", "you", "shout"] : ["封じられた伝説よ、我が前に現れよ…伝説召喚!", "opp", "shout"]),
     legendCry: (mon, side) => (side === "you" ? [`これが俺の走りの答えだ! ${mon}!!`, "you", "shout"] : [`伝説の…${mon}だと…!?`, "you", "low"]),
+    // 逆転チャンス(相手の猛攻のあと、次の区間の走りで運命のドローを狙う)
+    chanceIn: (side) => (side === "you" ? ["まだ終わらせない…! 次の区間、全力で踏み抜く!", "you", "shout"] : ["フン…ここから逆転できるものなら、やってみろ", "opp", "low"]),
+    // 予告の色が上がったとき(tier: 1=青 2=緑 3=赤 4=金 5=虹)
+    chanceTier: (tier) =>
+      [
+        ["鼓動が…聞こえる…", "you", "low"],
+        ["風が、変わった…!?", "you", "low"],
+        ["来る…何かが来る…!", "you", "shout"],
+        ["逆転できるか!? できるか!?", "you", "shout"],
+        ["見えた…! 運命の光だ!!", "you", "shout"],
+        ["道が…虹色に輝いている…!!", "you", "shout"],
+      ][Math.max(0, Math.min(5, tier))],
+    // 予告の色が上がったときの、相手の反応(赤から)
+    chanceFoe: (tier) => (tier >= 4 ? ["バカな…この光は…!?", "opp", "low"] : ["何だ…このプレッシャーは…", "opp", "low"]),
+    // ガセ(色が一瞬上がって戻った)
+    chanceFake: () => ["…今のは? いや、まだだ。踏み続けろ!", "you", "low"],
+    // 区間の途中で、ゴーストより遅れているとき
+    chancePush: () => ["脚を止めるな…! 運命は、走る者にだけ微笑む!", "you", "shout"],
+    // 決着(運命のドローの直前)
+    chanceClimax: () => ["運命よ…俺の走りに応えろ!! ドロー!!", "you", "shout"],
+    chanceHit: (card) => [`来た…! これが俺の運命のカード、${card}!!`, "you", "shout"],
+    miracle: () => ["虹の向こうから…ミラクル・オーバーテイク!!", "you", "shout"],
+    // 外れたとき(責めない。次につなぐ)
+    chanceMiss: () => ["まだだ…! 脚は、まだ回る!", "you", "low"],
+    chanceMissFoe: () => ["運命は来なかったようだな…だが、その目は死んでいない", "opp", "low"],
+    // 運命のカードからの反撃
+    turnaround: () => ["ここからが、俺のレースだ!!", "you", "shout"],
+    turnaroundFoe: () => ["この局面から…ひっくり返すだと…!?", "opp", "low"],
+    // チェーンの解決(逆順に)
+    chainSolve: (side) => (side === "you" ? ["チェーン、逆順に解決! 最後に重ねたカードから!", "you", "shout"] : ["チェーンを解決する…上から順にな", "opp", "low"]),
   };
 
   // 話す可能性のあるセリフを全部(音声パック用)。ctx: { partner: 相棒の名前 }
@@ -67,7 +97,13 @@ const DuelLines = (() => {
     for (const f of foes) [L.foeIntro(f), L.newRival(f), L.rivalEnter(f), L.ko(f.name), L.reversed(f.name), L.glareStart(f.name)].forEach(add);
     const traps = [...new Set(Object.values(P).filter((c) => c.kind === "trap").map((c) => c.name))];
     for (const t of traps) for (const s of ["you", "opp"]) add(L.trap(t, s));
+    for (let k = 0; k <= 5; k++) add(L.chanceTier(k));
+    for (const k of [3, 4]) add(L.chanceFoe(k));
+    if (P.destiny) add(L.chanceHit(P.destiny.name));
+    if (P.miracle) add(L.chanceHit(P.miracle.name));
     for (const s of ["you", "opp"]) {
+      add(L.chanceIn(s));
+      add(L.chainSolve(s));
       for (let n = 2; n <= 7; n++) add(L.chain(n, s));
       for (let n = 5; n <= 20; n++) add(L.combo(n, s));
       add(L.direct(s));

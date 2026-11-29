@@ -258,6 +258,34 @@ const Board = (() => {
       await sleep(T(250));
     };
     const center$ = () => $(".bmid");
+    // チェーンの札の山: 発動した順に番号つきで積み、逆順に(上から)結果を出して消す
+    let chainShown = 0;
+    async function chainStack(st) {
+      const L = st.links || [];
+      if (L.length < 2 || !alive()) return;
+      const box = document.createElement("div");
+      box.className = "bchst";
+      box.innerHTML = `<b class="bchst-h">チェーン ${L.length}</b>` + L.map((l) => `<div class="bchl ${l.side} ${l.out && !l.out.ok ? "ng" : "ok"}" style="--i:${l.n - 1}"><em>${l.n}</em><i>${esc(l.icon || "")}</i><div><b>${esc(l.kind === "attack" ? l.name : l.name)}</b><small>${esc(l.type || "")}・${esc(l.eff || "")}</small></div><u>${esc((l.out && l.out.text) || "")}</u></div>`).join("");
+      fx.appendChild(box);
+      const rows = [...box.querySelectorAll(".bchl")];
+      for (const r of rows) {
+        r.classList.add("in");
+        await sleep(T(260));
+        if (!alive()) return;
+      }
+      await sleep(T(250));
+      box.querySelector(".bchst-h").textContent = "逆順に解決!";
+      for (let k = rows.length - 1; k >= 0; k--) {
+        rows[k].classList.add("res");
+        if (typeof Cinema !== "undefined") Cinema.sfx(rows[k].classList.contains("ng") ? "sweep" : "clink");
+        await sleep(T(560));
+        rows[k].classList.add("gone");
+        if (!alive()) return;
+      }
+      await sleep(T(200));
+      box.remove();
+      chainShown = L.filter((l, i) => i > 0 && l.out && !l.out.burn && !l.out.quiet).length;
+    }
 
     await sleep(T(450));
     for (const st of ev.steps) {
@@ -340,7 +368,7 @@ const Board = (() => {
           await fly(from, center$(), faceHtml(st.card), T(450), { s1: 2.2, sm: 1.8 });
           const big = document.createElement("div");
           big.className = "bact";
-          big.innerHTML = faceHtml(st.card, "big") + `<em>${st.card.fx === "destiny" ? "運命のカード" : "スピード・スペル"}</em>`;
+          big.innerHTML = faceHtml(st.card, "big") + `<em>${st.card.fx === "destiny" || st.card.fx === "miracle" ? "運命のカード" : "スピード・スペル"}</em>`;
           fx.appendChild(big);
           say(s, `${st.card.name}、発動!`, T(1100));
           if (typeof Cinema !== "undefined") Cinema.sfx("shine");
@@ -381,9 +409,16 @@ const Board = (() => {
             pop(center$(), `${st.links.length} CHAIN!!`, "chainx");
             await sleep(T(500));
           }
+          await chainStack(st);
           break;
         }
         case "resolve":
+          // チェーンの解決は、積み上げた札の上で見せたので、ここでは短く
+          if (chainShown > 0 && st.n) {
+            chainShown--;
+            await sleep(T(120));
+            break;
+          }
         case "effect":
         case "info":
           say(s, st.text, T(1000));

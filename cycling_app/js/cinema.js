@@ -173,7 +173,7 @@ const Cinema = (() => {
     const mine = ev.side === "you";
     const foe = ev.foe ? ev.foe.name : "ライバル";
     const cand = []; // [優先度, カット]
-    const push = (pri, cut) => cand.push([pri, cand.length, cut]);
+    const push = (pri, cut) => cand.push([pri, cand.length, Object.assign(cut, { pri })]); // pri: そのカットの大事さ(見せ方の派手さにも使う)
     const st = ev.steps;
     const DL = DuelLines;
     // セリフ(DuelLines の [文, 話す側, 演技])をカットにつける。side は画面の側、vside は声の側
@@ -184,7 +184,19 @@ const Cinema = (() => {
       push(6, ln(DL.duel(), { shot: "duel", side: "you" }));
     }
     const draw = st.find((x) => x.t === "draw" && !x.why);
-    if (tags.has("destiny")) {
+    // 逆転チャンス: 突入 → (走りの区間は画面の縁の演出) → 決着の「逆転できるか!?」→ カードがゆっくりめくれる運命のドロー
+    const chc = ev.chance;
+    if (chc && chc.stage === "start") push(9, ln(DL.chanceIn("you"), { shot: "chance", side: "you", mode: "start", tier: 0, m: chc.m, why: chc.why }));
+    const climax = chc && chc.stage === "climax";
+    if (climax) {
+      push(11, ln(DL.chanceTier(3), { shot: "chance", side: "you", mode: "climax", tier: chc.tier, hist: chc.hist, e: chc.e }));
+      const dc0 = draw && draw.card;
+      push(11, ln(chc.success ? (chc.tier >= 5 ? DL.miracle() : DL.chanceHit(chc.card.name)) : DL.chanceMiss(), { shot: "flip", side: "you", tier: chc.tier, ok: chc.success, card: chc.success ? chc.card : dc0, more: (chc.try || 1) < 2 }));
+    }
+    if (tags.has("destiny") && climax) {
+      const dc = st.find((x) => x.t === "spell" && (x.card.fx === "destiny" || x.card.fx === "miracle"));
+      if (dc) push(9, ln(DL.activate(dc.card.name), { shot: "hold", side: "you", card: dc.card }));
+    } else if (tags.has("destiny")) {
       push(9, ln(DL.notHere(), { shot: "pinch", side: "you", lp: ev.lp0.you }));
       push(10, ln(DL.destinyDraw(), { shot: "draw", side: "you", gold: true }));
       const dc = st.find((x) => x.t === "spell" && x.card.fx === "destiny");
@@ -192,7 +204,7 @@ const Cinema = (() => {
         push(5, ln(DL.thisCard(), { shot: "cardup", side: "you", card: dc.card }));
         push(9, ln(DL.activate(dc.card.name), { shot: "hold", side: "you", card: dc.card }));
       }
-    } else if (mine && draw && d.score >= 5) push(3, ln(DL.myDraw(), { shot: "draw", side: "you" }));
+    } else if (mine && draw && d.score >= 5 && !climax) push(3, ln(DL.myDraw(), { shot: "draw", side: "you" }));
     // 召喚(シンクロ・エース)
     let summons = 0;
     for (const s of st) {
@@ -213,21 +225,22 @@ const Cinema = (() => {
         push(6, ln(DL.summonCry(s.mon.name, who), { shot: "low", side: who, mon: s.mon }));
         summons++;
       } else if (s.how === "ace" || s.mon.atk >= 2500) {
-        if (s.how === "ace") push(9, ln(chant, { shot: "manga", side: who }));
+        if (s.how === "ace" && !climax) push(9, ln(chant, { shot: "manga", side: who }));
         push(s.how === "ace" ? 10 : s.how === "baton" ? 6 : 5, ln(s.how === "baton" ? DL.batonCall(s.mon.name, who) : DL.aceCall(s.mon.name, who), { shot: s.how === "ace" ? "low" : "two", side: who, mon: s.mon }));
         summons++;
       }
     }
-    // 長いチェーン
+    // チェーン: 1枚ずつ積み上げて、逆順に解決して見せる。3つ以上は見せ場、2つは(ほかに見せ場があるときだけ)軽く
     const ch = st.filter((x) => x.t === "chain").sort((a, b) => b.links.length - a.links.length)[0];
-    if (ch && ch.links.length >= 3) push(6, ln(DL.chain(ch.links.length, ev.side), { shot: "chain", side: ev.side, links: ch.links }));
+    if (ch && ch.links.length >= 3) push(6, ln(DL.chain(ch.links.length, ch.links[ch.links.length - 1].side), { shot: "chain", side: ev.side, links: ch.links }));
+    else if (ch && ch.links.length === 2) push(3, ln(DL.trap(ch.links[1].name, ch.links[1].side), { shot: "chain", side: ev.side, links: ch.links, lite: true }));
     // 攻撃: 決着の一撃か、いちばん大きいダメージ
     const atks = st.filter((x) => x.t === "attack" && x.dmg > 0 && (x.result === "direct" || x.result === "destroy" || x.result === "guard"));
     const big = atks.sort((a, b) => (b.mon.ace ? 1e5 : 0) + b.dmg - (a.mon.ace ? 1e5 : 0) - a.dmg)[0];
     // 決着の一撃の前に、目のアップで溜める
     if (big && big.side === "you" && tags.has("win")) push(8, ln(DL.glare(), { shot: "glare", side: "you" }));
     if (big && (tags.has("win") || tags.has("lose") || tags.has("reversal") || tags.has("reversed") || tags.has("pinch") || big.dmg >= 1200))
-      push(tags.has("win") || tags.has("lose") || tags.has("reversal") ? 9 : 6, ln(DL.attack(big.mon.name, big.side, big.result === "direct"), { shot: "attack", side: big.side, mon: big.mon, dmg: big.dmg, direct: big.result === "direct" }));
+      push(tags.has("win") || tags.has("lose") || tags.has("reversal") || (climax && chc.success) ? 9 : 6, ln(climax && chc.success && big.side === "you" && !tags.has("win") ? DL.turnaround() : DL.attack(big.mon.name, big.side, big.result === "direct"), { shot: "attack", side: big.side, mon: big.mon, dmg: big.dmg, direct: big.result === "direct" }));
     // ピンチ・逆転・決着
     if (tags.has("pinch") && !tags.has("destiny")) push(8, ln(d.hint ? DL.pinchShort() : DL.pinch(), { shot: "pinch", side: "you", lp: ev.you.lp }));
     if (tags.has("reversal")) push(9, ln(DL.reversal(), { shot: "reversal", side: "you", lp: [ev.you.lp, ev.opp.lp] }));
@@ -245,6 +258,8 @@ const Cinema = (() => {
     if (!tags.has("destiny")) last("pinch");
     last("reversal");
     last("finish");
+    // 逆転チャンスの突入は、相手の猛攻を見せたあと、最後に
+    if (chc && chc.stage === "start") last("chance");
     return cuts;
   }
 
@@ -1136,6 +1151,10 @@ const Cinema = (() => {
   const cardBox = (card, cls) => `<div class="cn-halo ${cls}"></div><div class="cn-card ${cls}"><div class="cn-cardb">${DuelFx.cardHtml(card)}<i class="cn-shine"></i></div></div>`;
   // 画面の色みを変えるショット(金=運命・勝利、赤=ピンチ・敗北)
   function toneOf(c) {
+    // 逆転チャンスは予告の色(白・青・緑・赤・金・虹)。外れたときは落ち着いた青
+    if (c.shot === "chance") return `tone-t${c.mode === "start" ? 0 : c.tier || 0}`;
+    if (c.shot === "flip") return c.ok ? `tone-t${Math.max(4, c.tier || 0)}` : "tone-miss";
+    if (c.card && c.card.fx === "miracle") return "tone-t5";
     if (c.gold || c.shot === "legend" || (c.card && c.card.fx === "destiny") || (c.shot === "finish" && c.win) || (c.shot === "reversal" && c.side === "you")) return "tone-gold";
     if (c.shot === "pinch" || (c.shot === "finish" && !c.win)) return "tone-red";
     return "";
@@ -1173,8 +1192,11 @@ const Cinema = (() => {
           <div class="cn-synt lg">${kt("LEGEND", "in syn lg")}<p>LEVEL <b>${n}</b> <u>${stars(n)}</u></p></div><div class="cn-flash lg"></div>`;
       }
       case "chain":
-        return `<div class="cn-split you side-you">${bg("deep")}${av("you", "split")}</div><div class="cn-split opp side-opp">${bg("deep")}${av("opp", "split")}</div><div class="cn-seam"><i></i></div>
-          <div class="cn-links">${c.links.map((l, i) => `<div class="cn-link side-${l.side === "opp" ? "opp" : "you"}" style="--i:${i}"><em>CHAIN ${l.n}</em><span>${l.icon} ${esc(l.name)}</span></div>`).join("")}</div>`;
+        return chainHtml(c, ev);
+      case "chance":
+        return chanceHtml(c);
+      case "flip":
+        return flipHtml(c);
       case "attack": {
         const blade = (i, tf) => `<path style="--i:${i}" transform="${tf}" d="M560 30 Q300 270 40 570 Q340 320 560 30Z"/>`;
         return `${bg("rush")}<div class="cn-rush ${s}">${monster(c.mon, "dash", s, 2)}<svg class="cn-slashes" viewBox="0 0 600 600" aria-hidden="true">${blade(0, "translate(-90 -60) scale(.82)")}${blade(1, "")}${blade(2, "translate(150 90) scale(.78)")}</svg></div><div class="cn-impact ${s}"></div>
@@ -1198,6 +1220,85 @@ const Cinema = (() => {
     }
     return "";
   }
+  // ---------- チェーン: 1枚ずつ積み上げ(発動した順)→ 逆順に解決 ----------
+  // 札1枚 = だれが(自分/相手の色)・カードの絵・名前・種類・何をする効果か・番号のバッジ。解決のときに結果のはんこを押して、上から順に飛ばす
+  // 時間: 積む B 秒ずつ、解決 R 秒ずつ(2つだけのチェーンは短く軽く)
+  function chainTimes(c) {
+    const n = (c.links || []).length, lite = c.lite || n <= 2;
+    const B = lite ? 0.42 : 0.6, R = lite ? 0.5 : 0.62, t0 = 0.3;
+    const tR = t0 + n * B + (lite ? 0.15 : 0.35);
+    return { n, lite, B, R, t0, tR, end: tR + 0.35 + n * R + 0.5 };
+  }
+  const KIND_JA = { trap: "罠", spell: "魔法", monster: "効果", attack: "攻撃" };
+  function chainArt(l) {
+    if (l.mon && hasArt(l.mon, l.side)) return MonsterArt.icon(l.mon, l.side, "cn-img");
+    return `<span>${esc(l.icon || "❔")}</span>`;
+  }
+  function chainHtml(c, ev) {
+    const T = chainTimes(c), foe = ev && ev.foe ? ev.foe.name : "RIVAL";
+    const cards = c.links
+      .map((l, i) => {
+        const sd = l.side === "opp" ? "opp" : "you", o = l.out || { ok: true, text: "" };
+        return `<div class="cn-ck side-${sd} k-${l.kind || "trap"} ${o.ok ? "ok" : "ng"}" data-i="${i}" style="--d:0">
+          <em class="cn-ckn"><small>CHAIN</small>${l.n}</em>
+          <div class="cn-cka">${chainArt(l)}</div>
+          <div class="cn-ckt"><small><b>${sd === "you" ? "YOU" : esc(foe)}</b> ${esc(l.type || KIND_JA[l.kind] || "")}</small><strong style="--n:${Math.max(6, [...(l.name || "")].length)}">${esc(l.name || "")}</strong><p>${esc(l.eff || "")}</p></div>
+          <div class="cn-cko"><span>${esc(o.text || "")}</span></div>
+        </div>`;
+      })
+      .join("");
+    return `<div class="cn-split you side-you dim">${bg("deep")}${av("you", "split")}</div><div class="cn-split opp side-opp dim">${bg("deep")}${av("opp", "split")}</div><div class="cn-seam"><i></i></div>
+      <div class="cn-chead ${T.lite ? "lite" : ""}"><b class="cn-ccount">${metal("CHAIN 1")}</b><span class="cn-cphase">チェーン発動!</span></div>
+      <div class="cn-cstack ${T.lite ? "lite" : ""}">${cards}</div>`;
+  }
+  // 時間に合わせて札を動かす(play から呼ぶ)
+  function chainRun(stage, c, later) {
+    const T = chainTimes(c), cards = [...stage.querySelectorAll(".cn-ck")];
+    const count = stage.querySelector(".cn-ccount"), phase = stage.querySelector(".cn-cphase");
+    const depth = (top) => cards.forEach((el, j) => el.style.setProperty("--d", Math.max(0, top - j)));
+    cards.forEach((el, i) =>
+      later(T.t0 + i * T.B, () => {
+        el.classList.add("in");
+        depth(i);
+        if (count) count.innerHTML = metal(`CHAIN ${i + 1}`);
+        if (count) count.classList.remove("bump"), void count.offsetWidth, count.classList.add("bump");
+      })
+    );
+    later(T.tR, () => {
+      if (phase) (phase.textContent = "逆順に解決!"), phase.classList.add("res");
+      stage.classList.add("resolving");
+    });
+    for (let k = cards.length - 1; k >= 0; k--) {
+      const at = T.tR + 0.35 + (cards.length - 1 - k) * T.R;
+      later(at, () => cards[k].classList.add("res"));
+      later(at + T.R * 0.78, () => (cards[k].classList.add("gone"), depth(k - 1)));
+    }
+  }
+
+  // ---------- 逆転チャンス ----------
+  const TIER = ["白", "青", "緑", "赤", "金", "虹"];
+  // 予告のランプ: 決着では、上げた色まで順に灯る。区間のガセ(一瞬だけ光った色)は、灯りかけて消える
+  const lamps = (c) => {
+    const top = c.mode === "start" ? 0 : c.tier || 0;
+    const fakes = new Set((c.hist || []).filter((h) => h.k === "fake" && h.fake > top).map((h) => h.fake));
+    return `<div class="cn-lamps">${TIER.map((t, k) => `<i class="lt${k} ${k <= top ? "on" : fakes.has(k) ? "fk" : ""}" style="--k:${k}"><b>${t}</b></i>`).join("")}</div>`;
+  };
+  // 突入(mode=start): 「逆転チャンス突入!!」と、次の区間を全力で、の指示。決着(mode=climax): 「逆転できるか!? できるか!?」と、走りで上げた予告のランプ
+  function chanceHtml(c) {
+    const gauge = Math.max(0, Math.min(1, ((c.e || 1) - 0.85) / 0.4));
+    if (c.mode === "start")
+      return `${bg("speed")}<div class="cn-chz start">${kt("逆転 チャンス!!", "ch1")}<p class="cn-chsub">次の<b>${c.m || 220}m</b>、全力で踏めば<b>運命のドロー</b></p>${lamps(c)}</div>${av("you", "chz", "thrust")}`;
+    return `${bg("speed")}<div class="cn-chz climax">${kt("逆転 できるか!?", "ch1")}${kt("できるか!?", "ch2")}${lamps(c)}
+      <div class="cn-chg"><i style="--g:${gauge.toFixed(2)}"></i><u></u><small>あなたの走り ${Math.round((c.e || 1) * 100)}%</small></div></div>`;
+  }
+  // 運命のドロー: 裏向きのカードがゆっくりめくれる → 時が止まる → 光が弾けて表へ。外れたときは静かに「まだだ…」
+  function flipHtml(c) {
+    const face = c.card ? `<div class="cn-flf">${DuelFx.cardHtml(c.card)}<i class="cn-shine"></i></div>` : `<div class="cn-flf blank"></div>`;
+    const word = c.ok ? (c.tier >= 5 ? "MIRACLE!!" : "DESTINY DRAW!!") : "まだだ…";
+    return `${bg("deep")}<div class="cn-flrays"></div><div class="cn-fl ${c.ok ? "ok" : "ng"}"><div class="cn-flb"></div>${face}</div><div class="cn-freeze"><i></i><i></i><i></i></div>
+      ${kt(word, `fl ${c.ok ? "ok" : "ng"}`)}${c.ok ? "" : `<p class="cn-flsub">${c.more ? "望みはつながった。もう一度、チャンスは来る" : "最後まで、踏み続けろ"}</p>`}`;
+  }
+
   // 対峙ショット: 斜めに裂いた画面の両側に相手と自分。光る裂け目の上に大見出し、手札を構える
   function duelHtml() {
     const fan = (n) => Array.from({ length: n }, (_, i) => `<i style="--k:${i - (n - 1) / 2}"></i>`).join("");
@@ -1589,20 +1690,73 @@ const Cinema = (() => {
           flare(W / 2, H * 0.46, p[0], 0.9);
         });
       },
+      // チェーン: 札が積まれるたびに、その側の色の稲妻。解決のたびに、札の位置で火花(無効は灰色)
       chain(t, c, p) {
-        const n = (c.links || []).length;
-        for (let k = 0; k < n; k++)
-          once("c" + k, 0.15 + k * 0.22, t, () => {
-            const y = H * (0.7 - (0.5 * k) / Math.max(1, n - 1));
-            bolt(0, y, W, y + (R() - 0.5) * H * 0.1, k % 2 ? PAL.opp[0] : PAL.you[0]);
-            spark(W / 2, y, 60, H * 0.9, k % 2 ? PAL.opp : PAL.you, { life: 0.8 });
-            flash(0.25);
-            st.shake = 8;
+        const T = chainTimes(c), L = c.links || [], cx = W / 2, cy = H * (land() ? 0.5 : 0.44);
+        L.forEach((l, k) => {
+          const col = l.side === "opp" ? PAL.opp : PAL.you;
+          once("c" + k, T.t0 + k * T.B, t, () => {
+            const y = cy + (R() - 0.5) * H * 0.1;
+            bolt(0, y, W, y + (R() - 0.5) * H * 0.12, col[0]);
+            spark(cx, cy, T.lite ? 40 : 70, H * 0.9, col, { life: 0.8 });
+            flash(0.22, col[2]);
+            st.shake = T.lite ? 5 : 9;
           });
-        lines(t, W / 2, H / 2, "#ffffff", 0.3, 0);
+          const at = T.tR + 0.35 + (L.length - 1 - k) * T.R;
+          once("r" + k, at, t, () => {
+            const okk = !l.out || l.out.ok;
+            spark(cx, cy, okk ? 90 : 30, H * (okk ? 1.1 : 0.5), okk ? [col[0], "#ffffff", "#ffd24a"] : ["#8a94a8", "#4a5060"], { life: 0.9, w: okk ? 2.6 : 1.6 });
+            if (okk) (ring(cx, cy, col[0], H * 1.3, 8), (st.shake = 6));
+          });
+        });
+        lines(t, cx, cy, "#ffffff", t > T.tR ? 0.45 : 0.25, 0);
+      },
+      // 逆転チャンス: 予告の色の光が脈打ち、ランプが灯るたびに弾ける。虹は色が回る
+      chance(t, c, p) {
+        const tier = c.mode === "start" ? 0 : c.tier || 0, cx = W / 2, cy = H * 0.42;
+        const col = (k) => (k >= 5 ? `hsl(${(t * 220 + k * 40) % 360},100%,62%)` : TIERC[k]);
+        glow(cx, cy, H * (0.6 + 0.06 * Math.sin(t * (6 + tier * 2))), col(tier), 0.22 + tier * 0.04);
+        lines(t * (1 + tier * 0.15), cx, cy, col(tier), 0.4 + tier * 0.1, 0);
+        if (tier >= 3) rays(t, cx, cy, col(tier), 12 + tier * 2, 0.06 + tier * 0.02);
+        if (c.mode !== "start")
+          for (let k = 0; k <= tier; k++)
+            once("l" + k, 0.9 + k * 0.24, t, () => {
+              const x = W * (0.5 + (k - 2.5) * (land() ? 0.075 : 0.13)), y = H * (land() ? 0.7 : 0.66);
+              spark(x, y, 18 + k * 10, H * (0.3 + k * 0.1), [col(k), "#ffffff"], { life: 0.7, grav: 200 });
+              flash(0.08 + k * 0.05, col(k));
+              if (k === tier && k >= 3) (ring(cx, cy, col(k), H * 1.8, 10), (st.shake = 8 + k * 3));
+            });
+        once("in", 0.05, t, () => (flash(0.5, col(tier)), (st.shake = c.mode === "start" ? 18 : 10)));
+        if (R() < 0.3 + tier * 0.1) spark(R() * W, H + 10, 1, H * 0.5, [col(tier), "#ffffff"], { dir: -Math.PI / 2, spread: 0.4, grav: -40, life: 1.6, w: 2 });
+      },
+      // 運命のドロー: めくれる間は静かに、時が止まったら粒も止め、表になる瞬間に光が弾ける
+      flip(t, c, p) {
+        const cx = W / 2, cy = H * (land() ? 0.46 : 0.42), FR = 1.35, BURST = 1.8;
+        if (t < FR) lines(t, cx, cy, "#ffffff", 0.2 + t * 0.3, 0);
+        if (t >= FR && t < BURST) {
+          // 時が止まる: 粒を止める
+          for (const q of st.P) (q.vx = 0), (q.vy = 0), (q.grav = 0);
+          return;
+        }
+        if (c.ok) {
+          const col = c.tier >= 5 ? `hsl(${(t * 260) % 360},100%,64%)` : "#ffd24a";
+          once("b", BURST, t, () => {
+            flash(1, "#ffffff");
+            st.shake = 34;
+            spark(cx, cy, 340, H * 1.9, c.tier >= 5 ? ["#ff5ad0", "#5ff5ff", "#ffe14a", "#7dff6a", "#ffffff"] : PAL.gold.concat("#ffffff"), { life: 1.4, w: 3.2 });
+            ring(cx, cy, "#ffffff", H * 2.6, 12);
+            ring(cx, cy, col, H * 1.6, 20);
+            flare(cx, cy, col, 1);
+          });
+          if (t > BURST) (rays(t, cx, cy, col, 16, 0.14), glow(cx, cy, H * 0.8, col, 0.3));
+        } else {
+          once("b", BURST, t, () => (flash(0.25, "#9fb4d8"), spark(cx, cy, 40, H * 0.4, ["#9fb4d8", "#ffffff"], { life: 0.9, grav: 120, w: 1.6 })));
+          if (t > BURST && R() < 0.4) spark(R() * W, -10, 1, 60, ["#6f86b0", "#b8c8e8"], { dir: Math.PI / 2, spread: 0.3, grav: 40, life: 2.4, w: 1.6, drag: 0.3 });
+        }
       },
     };
-    const MAP = { synchro: "synchro", legend: "synchro", attack: "attack", low: "summon", two: "summon", manga: "summon", draw: "draw", hold: "card", cardup: "card", pinch: "pinch", finish: "finish", reversal: "clash", duel: "clash", rival: "summon", glare: "glare", chain: "chain" };
+    const TIERC = ["#e8eef8", "#3d8bff", "#2fe07a", "#ff3048", "#ffcf3d", "#ff5ad0"];
+    const MAP = { chance: "chance", flip: "flip", synchro: "synchro", legend: "synchro", attack: "attack", low: "summon", two: "summon", manga: "summon", draw: "draw", hold: "card", cardup: "card", pinch: "pinch", finish: "finish", reversal: "clash", duel: "clash", rival: "summon", glare: "glare", chain: "chain" };
     function frame(now) {
       raf = requestAnimationFrame(frame);
       if (!st || !cv.isConnected) return stop();
@@ -1721,7 +1875,7 @@ const Cinema = (() => {
       const now = performance.now();
       const L = Array.from({ length: 110 }, () => ({ a: R() * TAU, sp: 0.6 + R() * 1.6, ph: R(), ph2: R(), len: R(), w: 0.6 + R() * 2.4, al: 0.15 + R() * 0.5 }));
       const D = Array.from({ length: 80 }, () => ({ x: R(), y: R(), z: R(), ph: R(), dx: R() < 0.5 ? -1 : 1, c: (R() * 3) | 0 }));
-      const pal = tone === "tone-gold" ? PAL.gold : tone === "tone-red" ? PAL.opp : PAL[c.side] || PAL.you;
+      const pal = tone === "tone-gold" || tone === "tone-t4" ? PAL.gold : tone === "tone-red" || tone === "tone-t3" ? PAL.opp : PAL[c.side] || PAL.you;
       st = { c, pal, t0: now, last: now, P: [], rings: [], bolts: [], flares: [], L, D, done: {}, flash: 0, flashCol: "#fff", shake: 0, dpr: 1, dt: 0.016 };
       if (!raf) raf = requestAnimationFrame(frame);
     }
@@ -1732,6 +1886,90 @@ const Cinema = (() => {
     }
     return { start, stop };
   })();
+
+  // ---------- 見せ方のバリエーション ----------
+  // 同じショットでも、カメラの動き(cam)・画面の組み方(lay)・色(pal)・文字の出方(tx)を毎回変える。
+  // [名前, 重み, この大事さから]。大事さ = カットの優先度(0〜11)。高いほど派手な型の重みが増える(大事さ − 下限 が3上がるごとに +1倍)
+  // 同じショットで、直前と同じ カメラ+組み方 は選ばない。続くカットで同じカメラの動きも続けない
+  //   cam: push 寄る / pull 引く / dutch 斜めに傾ける / panl・panr 横に流す / whip 一気に寄せて止める / orbit 回り込む / crash 叩きつけるように寄って揺れる
+  //   lay: plain そのまま / speed 集中線 / slash 画面を斜めに斬って開く / split 顔のアップを割り込ませる / eyes 上に目の帯 / sil 逆光のシルエットから色がつく
+  //   pal: base / duo 主の色と差し色を入れかえ / noir 背景を白黒に / neg 一瞬ネガ反転 / hot 熱い色をかぶせる
+  //   tx: drop 落ちてくる / slam 奥から叩きつける / type 1文字ずつ打つ / slide 横から滑り込む / shake 震える
+  const VAR = {
+    cam: [["push", 4], ["pull", 2], ["dutch", 2, 4], ["panl", 2], ["panr", 2], ["whip", 2, 6], ["orbit", 1, 7], ["crash", 1, 9]],
+    lay: [["plain", 5], ["speed", 3], ["slash", 2, 5], ["split", 2, 6], ["eyes", 1, 8], ["sil", 2, 6]],
+    pal: [["base", 6], ["duo", 2], ["noir", 1, 5], ["neg", 1, 7], ["hot", 1, 8]],
+    tx: [["drop", 4], ["slam", 2], ["type", 2], ["slide", 2], ["shake", 1, 6]],
+  };
+  // ショットごとに使える型(書いていない次元は全部使える)。割り画面に割り画面を重ねない・目のアップに目の帯を重ねない など
+  const VOK = {
+    chain: { lay: ["plain", "speed"], cam: ["push", "pull", "dutch"], pal: ["base", "duo"], tx: ["drop", "slam", "slide"] },
+    duel: { lay: ["plain", "speed"], cam: ["push", "whip", "crash", "pull"], pal: ["base", "neg"] },
+    glare: { lay: ["plain", "speed"], cam: ["push", "pull", "whip"], pal: ["base", "duo", "hot"] },
+    pinch: { lay: ["plain", "split", "sil"], pal: ["base", "noir"], cam: ["push", "pull", "dutch", "whip"] },
+    flip: { lay: ["plain"], cam: ["push"], pal: ["base"], tx: ["drop", "slam"] },
+    chance: { lay: ["plain", "speed", "slash"], pal: ["base"], tx: ["drop", "slam", "shake"] },
+    legend: { lay: ["plain", "speed"], cam: ["push", "pull", "orbit"], pal: ["base"] },
+    synchro: { lay: ["plain", "speed", "sil", "eyes"], pal: ["base", "duo", "neg"] },
+    manga: { lay: ["plain", "split"], cam: ["push", "dutch", "whip", "crash"], pal: ["base", "noir", "hot"] },
+    rival: { lay: ["plain", "speed", "slash", "sil", "eyes"] },
+    finish: { lay: ["plain", "speed", "sil", "slash"], pal: ["base", "hot", "duo"] },
+    reversal: { lay: ["plain", "slash", "speed"], pal: ["base", "neg", "hot"] },
+    attack: { lay: ["plain", "slash", "split", "speed"] },
+    draw: { lay: ["plain", "speed", "slash", "sil", "eyes"] },
+    hold: { lay: ["plain", "speed", "split", "sil"] },
+    cardup: { lay: ["plain", "speed", "slash"], cam: ["push", "pull", "orbit", "whip"] },
+    low: { lay: ["plain", "speed", "sil", "slash", "eyes"] },
+    two: { lay: ["plain", "speed", "split", "slash"] },
+  };
+  const vLast = {};
+  let vPrevCam = "";
+  function pickVar(c, tone) {
+    if (c.v) return Object.assign({ cam: "push", lay: "plain", pal: "base", tx: "drop" }, c.v); // 確認用に直接指定
+    const imp = c.pri == null ? 5 : c.pri, ok = VOK[c.shot] || {};
+    const one = (dim) => {
+      let list = VAR[dim].filter(([n, , min = 0]) => imp >= min && (!ok[dim] || ok[dim].includes(n)));
+      // 色みのあるショット(金・赤・予告の色)は、色を大きく変える型を使わない
+      if (dim === "pal" && tone) list = list.filter(([n]) => n === "base" || n === "neg");
+      const wt = ([, w, min = 0]) => w * (min ? 1 + (imp - min) / 3 : 1);
+      let r = Math.random() * list.reduce((a, x) => a + wt(x), 0);
+      for (const x of list) if ((r -= wt(x)) <= 0) return x[0];
+      return list[0][0];
+    };
+    let v = null;
+    for (let k = 0; k < 10; k++) {
+      v = { cam: one("cam"), lay: one("lay"), pal: one("pal"), tx: one("tx") };
+      if (v.cam + v.lay !== vLast[c.shot] && v.cam !== vPrevCam) break;
+    }
+    vLast[c.shot] = v.cam + v.lay;
+    vPrevCam = v.cam;
+    return v;
+  }
+  // 組み方の型の、絵の上にのせる部分(カメラの外: 寄っても大きくならない)
+  function layHtml(v, c) {
+    const s = c.side === "opp" ? "opp" : "you";
+    let h = "";
+    if (v.lay === "speed") h += `<div class="cn-vx speed"></div>`;
+    if (v.lay === "slash") h += `<div class="cn-vx slash"><i></i><i></i><b></b></div>`;
+    if (v.lay === "sil") h += `<div class="cn-vx sil"></div>`;
+    if (v.lay === "split") h += `<div class="cn-vsplit side-${s} ${s}"><div class="cn-vface">${avatarHtml(s, "pinch")}</div><i></i></div>`;
+    if (v.lay === "eyes") h += `<div class="cn-veyes side-${s}">${eyeSvg(s)}</div>`;
+    if (v.pal === "neg") h += `<div class="cn-vx neg"></div>`;
+    if (v.pal === "hot") h += `<div class="cn-vx hot"></div>`;
+    return h;
+  }
+  // すっきり表示(街のデュエル)のときは、文字を小さく・飾りを少なく
+  const cleanMode = () => !!document.querySelector(".ct-hud.clean");
+  const durOf = (c, line) => {
+    if (c.shot === "chain") return Math.max(c.lite ? 2.2 : 3, chainTimes(c).end);
+    if (c.shot === "chance") return c.mode === "start" ? 2.5 : 2.9;
+    if (c.shot === "flip") return c.ok ? 3.3 : 2.7;
+    return Math.max(DUR[c.shot] || 1.6, Math.min(3.2, line.length * 0.12));
+  };
+  // カットの中で時間をずらして動かすもの(チェーンの札など)
+  const RUN = { chain: chainRun };
+  let runT = [];
+  const clearRun = () => (runT.forEach(clearTimeout), (runT = []));
 
   // ---------- 再生 ----------
   let timer = null, pre = null;
@@ -1745,6 +1983,7 @@ const Cinema = (() => {
   function stop() {
     clearTimeout(timer);
     clearTimeout(pre);
+    clearRun();
     FX.stop();
     pending = null;
     window.removeEventListener("resize", fit);
@@ -1774,7 +2013,7 @@ const Cinema = (() => {
     });
   }
   // カットの切り替え方(入ってくるショットで決める): 白フラッシュ / 斜めの帯のワイプ / 上下から閉じる幕
-  const TR = { synchro: "flash", legend: "flash", finish: "flash", reversal: "flash", cardup: "flash", low: "flash", attack: "wipe", draw: "wipe", rival: "wipe", hold: "wipe", two: "wipe", duel: "shut", chain: "shut", manga: "shut", pinch: "shut", glare: "shut" };
+  const TR = { chance: "shut", flip: "flash", synchro: "flash", legend: "flash", finish: "flash", reversal: "flash", cardup: "flash", low: "flash", attack: "wipe", draw: "wipe", rival: "wipe", hold: "wipe", two: "wipe", duel: "shut", chain: "shut", manga: "shut", pinch: "shut", glare: "shut" };
   // onCut(cut): そのカットのセリフを話す(声の高さ・速さは cut.tone で変える)
   function play(ev, onCut, onEnd) {
     const cuts = ev.cuts || plan(ev); // ev.cuts: カットを直接指定(確認用)
@@ -1804,12 +2043,16 @@ const Cinema = (() => {
       if (i >= cuts.length || !document.body.contains(el)) return end();
       const c = cuts[i++];
       const line = c.line || "", tone = toneOf(c);
-      const dur = Math.max(DUR[c.shot] || 1.6, Math.min(3.2, line.length * 0.12));
-      stage.className = `cn-stage shot-${c.shot} side-${c.side} ${tone}`;
+      const dur = durOf(c, line), v = pickVar(c, tone);
+      const vc = `v-cam-${v.cam} v-lay-${v.lay} v-pal-${v.pal} v-tx-${v.tx}`;
+      clearRun();
+      el.classList.toggle("clean", cleanMode());
+      stage.className = `cn-stage shot-${c.shot} side-${c.side} ${tone} ${vc} ${c.lite ? "lite" : ""}`;
       stage.style.setProperty("--dur", dur + "s");
-      stage.innerHTML = `<div class="cn-cam">${shotHtml(c, ev)}</div>`;
-      sub.innerHTML = line ? `<span>${esc(line)}</span>` : "";
-      sub.className = `cn-sub side-${c.side} ${tone}`;
+      stage.innerHTML = `<div class="cn-cam">${shotHtml(c, ev)}</div>${layHtml(v, c)}`;
+      sub.innerHTML = line ? `<span style="--n:${[...line].length}">${esc(line)}</span>` : "";
+      sub.className = `cn-sub side-${c.side} ${tone} tx-${v.tx}`;
+      if (RUN[c.shot]) RUN[c.shot](stage, c, (sec, fn) => runT.push(setTimeout(() => document.body.contains(stage) && fn(), sec * 1000)));
       tr.className = "cn-tr";
       void stage.offsetWidth;
       tr.className = trCls(c, "in");
@@ -1835,7 +2078,18 @@ const Cinema = (() => {
       two: () => (sfx("stab", 0.05, c.side === "opp"), sfx("whoosh", 0, dir)),
       synchro: () => (sfx("riser"), sfx("hit", 1.45), sfx("boom", 1.45), sfx("shine", 1.5), sfx("stab", 1.6)),
       legend: () => ((c.seals || []).slice(0, 4).forEach((_, k) => sfx("clink", 0.35 + k * 0.22)), sfx("riser", 0.3), sfx("hit", 1.75), sfx("boom", 1.75), sfx("boom", 1.95), sfx("shine", 1.8), sfx("stab", 1.95), sfx("shine", 2.5)),
-      chain: () => c.links.forEach((_, k) => sfx("clink", 0.15 + k * 0.22)),
+      chain: () => {
+        const T = chainTimes(c);
+        c.links.forEach((l, k) => {
+          sfx("clink", T.t0 + k * T.B);
+          const at = T.tR + 0.35 + (c.links.length - 1 - k) * T.R;
+          if (!l.out || l.out.ok) sfx("slash", at, k % 2 ? -1 : 1);
+          else sfx("sweep", at);
+        });
+        if (!T.lite) sfx("stab", T.tR, c.side === "opp");
+      },
+      chance: () => (sfx("heart"), c.mode === "start" ? (sfx("riser", 0.1), sfx("stab", 0.4)) : (sfx("riser", 0.6), Array.from({ length: (c.tier || 0) + 1 }, (_, k) => sfx("clink", 0.9 + k * 0.24)))),
+      flip: () => (sfx("heart"), sfx("heart", 0.8), c.ok ? (sfx("hit", 1.8), sfx("boom", 1.8), sfx("shine", 1.85), sfx("stab", 1.95)) : sfx("stab", 1.85, true)),
       attack: () => (sfx("whoosh", 0, dir), sfx("slash", 0.66, dir), sfx("hit", 0.72), sfx("boom", 0.74)),
       pinch: () => sfx("heart"),
       reversal: () => (sfx("slash", 0.6), sfx("hit", 0.68), sfx("stab", 0.75, c.side === "opp"), sfx("boom", 0.7)),
@@ -1848,7 +2102,112 @@ const Cinema = (() => {
     if (m[c.shot]) m[c.shot]();
   }
 
-  return { plan, play, stop, busy, unlock, sfx };
+  // ---------- 逆転チャンスの区間(走っているあいだ、画面の縁と小さな札で見せる。走りは止めない) ----------
+  // status: Battle.chanceTick の返り値(null なら区間が終わった)。
+  // o: { fast: 早送り(×5以上。文字だけ流す) / clean: すっきり表示(縁の光と細いゲージだけ) / sound: 効果音 / say(line): セリフ / ticker(text, side): 文字の行 }
+  // 予告が上がる・ガセ・遅れているときに、ひとこと話す(同じ区間で同じ文は1回まで)
+  const CHZ = { el: null, id: null, tier: 0, key: "", hb: 0, said: {}, o: {} };
+  const TIER_MSG = ["予告", "予告", "予告", "熱い予告!", "超・熱い予告!!", "虹の予告!!!"];
+  function chanceEnd() {
+    clearTimeout(CHZ.hb);
+    CHZ.hb = 0;
+    CHZ.id = null;
+    const el = document.getElementById("cn-chz");
+    if (el) (el.classList.add("out"), setTimeout(() => el.remove(), 400));
+    CHZ.el = null;
+  }
+  function chanceEl() {
+    let el = document.getElementById("cn-chz");
+    if (el) return el;
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div class="cchz tier-0" id="cn-chz" aria-live="polite"><div class="cc-edge"></div><div class="cc-top"><b>逆転チャンス</b><span class="cc-tier">予告 <em>白</em></span><span class="cc-left"></span><p class="cc-ask"></p></div>
+        <div class="cc-gauge"><div class="cc-bar"><i class="cc-fill"></i><u class="cc-ghost"></u></div><span class="cc-msg"></span></div>
+        <div class="cc-lamps">${TIER.map((t, k) => `<i class="lt${k}"><b>${t}</b></i>`).join("")}</div><div class="cc-pop"></div></div>`
+    );
+    return document.getElementById("cn-chz");
+  }
+  function chanceSay(key, line) {
+    if (CHZ.said[key] || !CHZ.o.say || !line) return;
+    CHZ.said[key] = 1;
+    try {
+      CHZ.o.say(line);
+    } catch (e) {}
+  }
+  function chancePop(el, html, cls, ms) {
+    const pop = el && el.querySelector(".cc-pop");
+    if (!pop) return;
+    pop.className = `cc-pop ${cls}`;
+    pop.innerHTML = html;
+    void pop.offsetWidth;
+    pop.classList.add("on");
+    clearTimeout(pop._t);
+    pop._t = setTimeout(() => pop.classList.remove("on"), ms || 1500);
+  }
+  function chanceEvent(ev, status, o) {
+    const DL = typeof DuelLines !== "undefined" ? DuelLines : null;
+    const el = o.fast ? null : CHZ.el;
+    const snd = o.sound && !o.fast;
+    if (ev.k === "up") {
+      const k = ev.to;
+      if (o.ticker) o.ticker(`🔥予告が「${TIER[ev.from]}」→「${TIER[k]}」に上がった!${k >= 3 ? " 逆転できるか!?" : ""}`, "you");
+      chancePop(el, `<small>${TIER_MSG[k]}</small><b>${TIER[k]}</b>${k >= 3 ? "<em>逆転できるか!?</em>" : ""}`, `t${k} up`, k >= 3 ? 1900 : 1400);
+      if (snd) (sfx("stab", 0, false), k >= 3 && sfx("riser"), k >= 4 && sfx("shine", 0.3));
+      if (DL) chanceSay("t" + k, DL.chanceTier(k));
+    } else if (ev.k === "fake") {
+      if (o.ticker) o.ticker(`…!? 予告が「${TIER[ev.fake]}」に光った…? ……ちがった。まだだ!`, "you");
+      // ガセ: 上の色が一瞬だけ光って、ひびが入って元の色に戻る
+      chancePop(el, `<small>予告</small><b>${TIER[ev.fake]}</b><em>…!?</em>`, `t${ev.fake} fake`, 1300);
+      if (snd) (sfx("clink"), sfx("sweep", 0.55));
+      if (DL) chanceSay("fake", DL.chanceFake());
+    } else if (ev.e < 0.97) {
+      if (o.ticker) o.ticker("ゴーストより遅れている…! もっと踏め!", "you");
+      if (DL) chanceSay("push", DL.chancePush());
+    }
+  }
+  // 鼓動(予告の色が上がるほど速く)
+  function chanceBeat() {
+    clearTimeout(CHZ.hb);
+    if (!CHZ.id) return;
+    if (CHZ.o.sound && !CHZ.o.fast) sfx("heart");
+    CHZ.hb = setTimeout(chanceBeat, [2400, 2100, 1800, 1550, 1350, 1200][CHZ.tier] || 2000);
+  }
+  function chance(status, o = {}) {
+    if (!status || !status.active) return void (CHZ.id != null && chanceEnd());
+    CHZ.o = o;
+    if (CHZ.id !== status.id) {
+      chanceEnd();
+      CHZ.id = status.id;
+      CHZ.tier = 0;
+      CHZ.key = "";
+      CHZ.said = {};
+      CHZ.hb = setTimeout(chanceBeat, 400);
+    }
+    if (o.fast) {
+      const old = document.getElementById("cn-chz");
+      if (old) old.remove();
+      CHZ.el = null;
+    } else CHZ.el = chanceEl();
+    for (const ev of status.evs || []) chanceEvent(ev, status, o);
+    CHZ.tier = status.tier;
+    const el = CHZ.el;
+    if (!el) return;
+    // 変わったところだけ書きかえる(毎フレーム呼ばれる)
+    const g = Math.round(status.gauge * 50) / 50, left = Math.ceil(status.left / 10) * 10;
+    const key = [status.tier, g, left, !!o.clean].join("|");
+    if (key === CHZ.key) return;
+    CHZ.key = key;
+    el.className = `cchz tier-${status.tier} ${o.clean ? "clean" : ""}`;
+    el.querySelector(".cc-tier em").textContent = TIER[status.tier];
+    el.querySelector(".cc-left").textContent = `あと ${left}m`;
+    el.querySelector(".cc-ask").textContent = status.tier >= 3 ? "逆転できるか!? できるか!?" : status.tier >= 1 ? "まだだ…まだ上がる…!" : "次の区間、全力で踏め!";
+    el.querySelector(".cc-fill").style.width = (g * 100).toFixed(0) + "%";
+    el.querySelector(".cc-ghost").style.left = ((0.15 / 0.4) * 100).toFixed(1) + "%";
+    el.querySelector(".cc-msg").textContent = status.e < 0.97 ? "ゴーストより遅い! もっと踏め!" : status.e < 1.12 ? "その調子! 予告が上がるかも" : "全開!! 予告アップの大チャンス";
+    el.querySelectorAll(".cc-lamps i").forEach((x, k) => x.classList.toggle("on", k <= status.tier));
+  }
+
+  return { plan, play, stop, busy, unlock, sfx, chance };
 })();
 
 if (typeof module !== "undefined") module.exports = Cinema;
