@@ -116,7 +116,7 @@ const Overtake = (() => {
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
     const bands = [];
     // 左右の肩の高さ・足もとの左右・背中の上の5本
-    for (const [off, h, w] of [[-0.5, 1.1, 0.12], [0.5, 1.1, 0.12], [-0.35, 0.4, 0.09], [0.35, 0.4, 0.09], [0, 1.45, 0.08]]) {
+    for (const [off, h, w] of [[-0.5, 1.1, 0.2], [0.5, 1.1, 0.2], [-0.35, 0.4, 0.16], [0.35, 0.4, 0.16], [0, 1.45, 0.14]]) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TRAIL_N * 2 * 3), 3));
       geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TRAIL_N * 2 * 4), 4));
@@ -142,7 +142,7 @@ const Overtake = (() => {
     trail.grp.visible = on;
     if (!on) return;
     const n = Math.min(hist.length, TRAIL_N);
-    const col = [0.3, 0.82, 1.0]; // 明るい道の上でも見える、濃いめの水色
+    const col = [0.45, 0.9, 1.0]; // 明るい道の上でも見える、白みがかった水色(昼でも見えるよう帯を太く・濃くした)
     for (const b of trail.bands) {
       const pos = b.m.geometry.attributes.position.array, c = b.m.geometry.attributes.color.array;
       for (let i = 0; i < TRAIL_N; i++) {
@@ -163,7 +163,7 @@ const Overtake = (() => {
         pos[o + 3] = q.x + ox + ex;
         pos[o + 4] = y + wy;
         pos[o + 5] = q.z + oz + ez;
-        const al = (i >= n ? 0 : (1 - u * 0.7) * Math.min(1, u * 25)) * k * 0.9, oc = i * 8;
+        const al = (i >= n ? 0 : (1 - u * 0.55) * Math.min(1, u * 25)) * k, oc = i * 8;
         for (let j = 0; j < 2; j++) (c[oc + j * 4] = col[0]), (c[oc + j * 4 + 1] = col[1]), (c[oc + j * 4 + 2] = col[2]), (c[oc + j * 4 + 3] = al);
       }
       b.m.geometry.attributes.position.needsUpdate = true;
