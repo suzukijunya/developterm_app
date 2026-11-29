@@ -13360,13 +13360,22 @@ const City = (() => {
         const ox = Math.cos(ph * 0.5 + 0.5) * 0.45 + dive * 0.5;
         // 道の幅の中だけを飛ぶ(翼が建物にめり込まないように)。自転車は道の左端から約0.9m。左が正
         const rr = Roads.ride(L.side === "you" ? sim.along : sim.rAlong), RW = rr ? rr.W : 6;
-        const bikeL = 0.9 + (L.side === "you" ? sim.dodge || 0 : 1.1), span = size(L.m) * 0.85;
+        const bikeL = 0.9 + (L.side === "you" ? sim.dodge || 0 : 1.1), span0 = size(L.m) * 0.85;
+        // 大きなモンスター(伝説は約3m・翼の半分で約2.6m)は、住宅街の細い道(幅3mほど)では翼が両側の家にめり込む。
+        // 道の幅に翼が収まるまで一回り小さくして飛ぶ(6割まで。広い道に出ると元の大きさに戻る)
+        const fitT = Math.max(0.6, Math.min(1, (RW / 2 - 0.15) / span0));
+        L.fit = L.fit == null ? fitT : L.fit + (fitT - L.fit) * Math.min(1, dt * 1.5);
+        const span = span0 * L.fit;
         let lo = -(RW - bikeL) + span, hi = bikeL - span, narrow = 0;
         if (lo > hi) (lo = hi = (lo + hi) / 2), (narrow = 1); // 翼より狭い道: 道のまん中を、縦に並んで高めに飛ぶ
         L.nar = (L.nar || 0) + (narrow - (L.nar || 0)) * Math.min(1, dt * 2);
         const latT = Math.max(lo, Math.min(hi, lat + oz));
         const backT = back - ox + L.nar * L.slot * 1.6;
-        const tx = bike.position.x - dx * backT + dz * latT, tz = bike.position.z - dz * backT - dx * latT, ty = bike.position.y + (L.slot === 2 ? 3.6 : 2.6) + oy + L.nar * (1.2 + L.slot * 0.9);
+        // 細い道で左右に逃げられず、乗り手の真うしろ(カメラと乗り手の間)に来るときは、急降下をやめて高めに飛ぶ(乗り手を隠さない)。
+        // 翼より狭い道(縦に並ぶ時)も、急降下だけはやめる
+        const bh = Math.max(0, 1 - Math.abs(latT) / 1.4) * (1 - L.nar);
+        L.bh = (L.bh || 0) + (bh - (L.bh || 0)) * Math.min(1, dt * 2);
+        const tx = bike.position.x - dx * backT + dz * latT, tz = bike.position.z - dz * backT - dx * latT, ty = bike.position.y + (L.slot === 2 ? 3.6 : 2.6) + oy + L.nar * (1.2 + L.slot * 0.9 + dive * 0.8) + L.bh * (1.3 + dive * 0.8);
         const k = 1 - Math.exp(-dt * 5);
         const o = L.obj;
         if (o.scale.x < 0.05) o.position.set(tx, ty, tz);
@@ -13399,7 +13408,7 @@ const City = (() => {
         // 出てくるときは光って大きくなり、やられたら小さくなって消える
         const life = L.gone == null ? Math.min(1, (t - L.born) / 0.6) : Math.max(0, 1 - (t - L.gone) / 0.5);
         const sc = Math.max(0.01, life < 1 && L.gone == null ? 1 - Math.pow(1 - life, 3) * 1 + Math.sin(life * Math.PI) * 0.25 : life);
-        o.scale.setScalar(sc);
+        o.scale.setScalar(sc * L.fit);
         if (L.gone != null && life <= 0) {
           scene.remove(o);
           live.delete(key);
@@ -14475,7 +14484,10 @@ const City = (() => {
       else if (st.t === "win") out.push([st.side === "you" ? `${st.foe} を撃破!` : "ライフがゼロに…", st.side]);
       else if ((st.t === "effect" || st.t === "info") && st.text) out.push([st.text, sd]);
     }
-    return out.slice(0, 5);
+    // 5行まで。多い時も、伝説の封印・伝説の召喚の行は落とさない(順番はそのまま)
+    if (out.length <= 5) return out;
+    const big = (l) => /伝説|🔓/.test(l[0]), imp = out.filter(big), rest = out.filter((l) => !big(l)).slice(0, Math.max(0, 5 - imp.length));
+    return out.filter((l) => imp.includes(l) || rest.includes(l)).slice(0, 5);
   }
   function ticker(text, side) {
     const el = $("ct-ticker");
@@ -15227,7 +15239,9 @@ const City = (() => {
     Perf.lap("映り込み");
     // 影は数コマに1回だけ作り直す(上の shadowNow と同じコマ)
     if (renderer.shadowMap.enabled) (renderer.shadowMap.autoUpdate = false), (renderer.shadowMap.needsUpdate = shadowNow);
-    if (!PV.render(p, s, real)) renderer.render(scene, camera);
+    // 見せ場(Cinema)が全画面をおおっている間は、下に隠れた3Dの街を描かない(その分、演出がなめらかに動く)
+    const cineOn = typeof Cinema !== "undefined" && Cinema.busy();
+    if (!cineOn && !PV.render(p, s, real)) renderer.render(scene, camera);
     Perf.lap("描く");
     autoRes(real);
     if ((s.hudT = (s.hudT || 0) + real) > 0.12) (s.hudT = 0), hud();

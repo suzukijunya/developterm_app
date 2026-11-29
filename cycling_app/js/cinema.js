@@ -1760,7 +1760,9 @@ const Cinema = (() => {
     function frame(now) {
       raf = requestAnimationFrame(frame);
       if (!st || !cv.isConnected) return stop();
-      const t = (now - st.t0) / 1000, dt = Math.min(0.05, (now - st.last) / 1000);
+      // rAFの時刻は、そのコマが始まった時刻。街の重いコマの途中で始めると開始より前になり、t が負になる
+      // (光の半径が負になって createRadialGradient が例外を出し、演出の絵が止まる)。0 より前にはしない
+      const t = Math.max(0, (now - st.t0) / 1000), dt = Math.max(0, Math.min(0.05, (now - st.last) / 1000));
       st.last = now;
       st.dt = dt;
       // 大きな画面では描く解像度を抑える(横1920まで)
