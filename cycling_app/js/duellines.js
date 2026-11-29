@@ -19,7 +19,7 @@ const DuelLines = (() => {
     rivalEnter: (f) => [`${f.name}、参上! デッキは${f.deckName}!`, "opp", "shout"],
     ko: (foeName) => [`これで終わりだ! ${foeName}、撃破!`, "you", "shout"],
     lifeZero: () => ["ライフが…ゼロに…。だが、まだ走れる!", "you", "low"],
-    chain: (n, side) => [`チェーン${n}! 最後に重ねたカードから解決だ!`, side, "shout"],
+    chain: (n, side) => (side === "you" ? [`チェーン${n}! 重ねた想いごと、全部ぶつける!`, "you", "shout"] : [`チェーン${n}…この連鎖、止められるか?`, "opp", "low"]),
     trap: (name, side) => [`罠発動! ${name}!`, side, "shout"],
     synchroCall: (mon, side) => (side === "you" ? [`チューニング! シンクロ召喚! 来い、${mon}!`, "you", "shout"] : [`シンクロ召喚! 現れろ、${mon}!`, "opp", "shout"]),
     combo: (n, side) => (side === "you" ? [`${n}連続コンボ! まだまだ行くぜ!`, "you", "shout"] : [`${n}連続コンボ…ついて来られるか?`, "opp", "low"]),
