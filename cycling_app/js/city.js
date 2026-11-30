@@ -3536,11 +3536,30 @@ const City = (() => {
         // 掘り下げた道(掘割)の上を渡る短い歩道の橋は、地面の高さのまま(歩道橋のように高く上げない)
         const footFlat = A.grp === "foot" && A.len < 80 && cross.every(([, al]) => dip(al, 0) > 4.6);
         if (footFlat) flat = true;
+        // 鉄道の高架の端に地上の線路がつながっているなら、その端は地面から上っていく(3.5% の坂)。
+        // (いきなり 7.5m の高さから始まると、地上を走ってきた電車が橋台の壁にぶつかる)
+        let rg0 = false, rg1 = false;
+        if (A.grp === "rail" && !flat && (!A.cut0 || !A.cut1)) {
+          const p0 = A.st[0], p1 = A.st[n - 1];
+          for (const e of data.r) {
+            if (e[1] !== "rail" || e[3] || e[4] > 0) continue;
+            const ll = e[2];
+            for (const k of [0, ll.length - 2]) {
+              const q = project(ll[k], ll[k + 1]);
+              if (!A.cut0 && Math.abs(q[0] - p0[0]) < 1.5 && Math.abs(q[1] - p0[1]) < 1.5) rg0 = true;
+              if (!A.cut1 && Math.abs(q[0] - p1[0]) < 1.5 && Math.abs(q[1] - p1[1]) < 1.5) rg1 = true;
+            }
+          }
+        }
         for (let i = 0; i < n; i++) {
           if (footFlat) top[i] = g[i] + 0.4;
           else if (flat) top[i] = Math.max(e0 + ((e1 - e0) * i) / (n - 1), g[i]) + 0.4;
-          else if (A.grp === "rail") top[i] = gs(i) + (A.lv >= 3 ? 12 : 7.5); // 鉄道の高架は、段の数によらずほぼ同じ高さ
-          else if (A.grp === "foot") top[i] = gs(i) + 5.6;
+          else if (A.grp === "rail") {
+            // 鉄道の高架は、段の数によらずほぼ同じ高さ
+            const dEnd = Math.min(rg0 ? i * ST : 1e9, rg1 ? (n - 1 - i) * ST : 1e9);
+            const gb = dEnd < 60 ? g[i] + (gs(i) - g[i]) * (dEnd / 60) : gs(i); // 坂の下は、その場の地面に合わせる
+            top[i] = gb + Math.min(A.lv >= 3 ? 12 : 7.5, 0.3 + 0.035 * dEnd);
+          } else if (A.grp === "foot") top[i] = gs(i) + 5.6;
           else {
             // 道の高架: 端は地面から上っていく
             const dEnd = Math.min(A.cut0 ? 1e9 : i * ST, A.cut1 ? 1e9 : (n - 1 - i) * ST);
@@ -7709,10 +7728,12 @@ const City = (() => {
         const nk = timeMode === "night" ? 1 : timeMode === "dusk" ? 0.3 : 0;
         if (nk !== nightK) {
           nightK = nk;
-          for (const n of ["lawn", "dirt", "path", "asph", "line", "ballast", "deck"]) {
-            const f = nk * (n === "line" ? 0.12 : n === "ballast" ? 0.45 : 1); // 白線は絵が無いので弱く。砂利は明るい絵なので弱く
+          for (const n of ["lawn", "dirt", "path", "asph", "line", "ballast", "grav", "deck"]) {
+            const f = nk * (n === "line" ? 0.12 : n === "ballast" || n === "grav" ? 0.45 : 1); // 白線は絵が無いので弱く。砂利は明るい絵なので弱く
             M[n].emissive.setRGB(0.3 * f, 0.33 * f, 0.45 * f);
           }
+          // 遮断かんの黄と黒の帯: 反射材のように、黄色の所が少し光って見える
+          M.xarm.emissive.setRGB(0.55 * nk, 0.5 * nk, 0.42 * nk);
         }
       }
     }
@@ -7970,6 +7991,41 @@ const City = (() => {
         }
       });
       const L = (o) => new THREE.MeshLambertMaterial(o);
+      // 遮断かん: 夜は黄色の帯が車や街灯の光を返して光って見える(反射材)。emissive は時間帯で update() が決める。
+      // かんの上の小さな赤い灯(aLamp = 1 の所): かんが下りている間だけ点滅する。下りているかは、置き場所の向き(かんの上向きが横に倒れたか)で見る
+      const armMat = (m) => {
+        m.emissiveMap = m.map;
+        m.onBeforeCompile = (sh) => {
+          sh.uniforms.uClip = clipU.uClip;
+          sh.uniforms.uT = popU.uPopT;
+          sh.vertexShader =
+            "attribute float aLamp;\nvarying float vLamp;\nvarying float vLampOn;\nuniform float uT;\n" +
+            sh.vertexShader.replace(
+              "#include <begin_vertex>",
+              `#include <begin_vertex>
+              vLamp = aLamp;
+              float armLow = 0.0;
+              #ifdef USE_INSTANCING
+                armLow = 1.0 - (instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).y;
+              #endif
+              vLampOn = smoothstep(0.82, 0.92, armLow) * step(0.45, fract(uT * 0.8333));`
+            );
+          sh.fragmentShader =
+            "uniform float uClip;\nvarying float vLamp;\nvarying float vLampOn;\n" +
+            sh.fragmentShader
+              .replace("#include <clipping_planes_fragment>", "if (length(vViewPosition) > uClip) discard;\n#include <clipping_planes_fragment>")
+              .replace(
+                "#include <emissivemap_fragment>",
+                `#include <emissivemap_fragment>
+                if (vLamp > 0.5) {
+                  diffuseColor.rgb = vec3(0.3, 0.03, 0.02);
+                  totalEmissiveRadiance = vec3(0.05, 0.004, 0.002) + vec3(3.2, 0.12, 0.05) * vLampOn;
+                }`
+              );
+        };
+        m.customProgramCacheKey = () => "xarm";
+        return m;
+      };
       // 水面: 少し濁った緑灰色。空とまわりが映る(つるつる)。ゆっくり動くさざ波で、面の向きを揺らす
       const water = new THREE.MeshStandardMaterial({ color: 0x121a12, roughness: 0.08, metalness: 0.05, envMapIntensity: 0.7 });
       water.onBeforeCompile = (sh) => {
@@ -8011,6 +8067,7 @@ const City = (() => {
         chain: L({ map: chain, alphaTest: 0.5, side: THREE.DoubleSide, color: 0x3c3e3c }),
         hedge: L({ map: rep(hedge, 1), color: 0x787878 }),
         ballast: L({ map: ballast, vertexColors: true, color: 0x5d5d5d }),
+        grav: L({ map: ballast, vertexColors: true, color: 0x58574f }), // 線路わきの砂利(バラストより少し暗い)
         sleeper: L({ color: 0x383836 }),
         rail: new THREE.MeshStandardMaterial({ color: 0x8b847c, metalness: 0.75, roughness: 0.4 }),
         mast: L({ color: 0x3a3b3a, side: THREE.DoubleSide }),
@@ -8037,12 +8094,12 @@ const City = (() => {
         // 警報機の柱(下が黄と黒のしま)・×の板・遮断かん・黒い箱・赤い灯
         xpole: L({ map: xpole, color: 0x707070 }),
         xboard: L({ map: xboard, color: 0x6a6a6a, side: THREE.DoubleSide }),
-        xarm: L({ map: xarm, color: 0x707070 }),
+        xarm: armMat(L({ map: xarm, color: 0x707070 })),
         xdark: L({ color: 0x0f0f10, side: THREE.DoubleSide }),
         xlens: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), // 色は置き場所ごと(消えている = 暗い赤、点いている = 明るい赤。昼でも光って見える)
       };
       // 夜の明るさを足すための光(色は update() が時間帯で決める)は、模様の絵に掛ける
-      for (const k of ["lawn", "dirt", "path", "asph", "ballast", "deck"]) M[k].emissiveMap = M[k].map;
+      for (const k of ["lawn", "dirt", "path", "asph", "ballast", "grav", "deck"]) M[k].emissiveMap = M[k].map;
       // 細い物・小さい物(柵・レール・架線・柱・標識・踏切の警報機)には、写真の街の写真を貼らない
       for (const k of ["fence", "brown", "white", "chain", "rail", "mast", "wire", "stop", "sign", "xpole", "xboard", "xarm", "xdark", "xlens"]) M[k].userData.noPv = true;
       for (const k in M) clipMat(M[k]);
@@ -8758,13 +8815,15 @@ const City = (() => {
           const d = gnd.dist(x, z);
           return d < 2.5 && (d < 0 || isCarK(Roads.kindAt(x, z)) || routeNear(x, z, 3.2));
         };
-        const bal = mk(), rl = mk(), wire = mk(), fen = mk(), deckB = mk(), sleepers = [], masts = [], arms = [], fposts2 = [], xs = [];
+        const bal = mk(), grav = mk(), rl = mk(), wire = mk(), fen = mk(), deckB = mk(), sleepers = [], masts = [], arms = [], fposts2 = [], xs = [];
         // 列車が走る線(区画の中の分)と踏切(警報機・遮断機を動かすため)。Trains が区画をまたいでつなぐ
         const rail = { runs: [], xgs: [] };
         group.userData.rail = rail;
         const okAt = (x, z) => inTile(x, z) && near(x, z) && Xing.zone(x, z) !== 1 && !routeNear(x, z, 6) && roads.dist(x, z, car) > 0.4 && !waters.hit(x, z) && !(Roads.kindAt(x, z) >= 0) && !Curb.onCar(x, z, 0.2);
         // 踏切に近づく所: 道や走る道のそばでも描く(道の上は除く)
         const okNear = (x, z) => inTile(x, z) && near(x, z) && Xing.zone(x, z) !== 1 && !waters.hit(x, z) && !onRoad(x, z);
+        // 線路わきの砂利を敷いてよい所(道・建物・走る道・水の上には敷かない)
+        const apronOK = (x, z) => inTile(x, z) && near(x, z) && Xing.zone(x, z) !== 1 && !routeNear(x, z, 5.5) && roads.dist(x, z) > 0.8 && !inBld(x, z, 0.3) && !waters.hit(x, z) && !(Roads.kindAt(x, z) >= 0) && !Curb.onCar(x, z, 0.4) && !onRoad(x, z);
         const cumOf = (s) => {
           const c = [0];
           for (let i = 1; i < s.length; i++) c.push(c[i - 1] + Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]));
@@ -8918,6 +8977,19 @@ const City = (() => {
                   dd = cum[i] + d;
                 sleepers.push([x, ya + (yb - ya) * f + Math.min(topAt(dd) - 0.06, railAt(dd) - 0.26), z, Math.atan2(-ta4[1], ta4[0]), 1, 1, 1]);
               }
+              // 線路わきの砂利(盛り土のすそから外へ 1.6m)。地面の航空写真(建物の影などが焼き込まれていて、
+              // 低い角度から見ると暗い青みのしみに見える)を、線路のすぐわきでは見せない。上の uv は場所で決める(重なっても同じ模様)
+              for (const sd of [-1, 1]) {
+                const px = mx - ((ta4[1] + tb4[1]) / 2) * sd * 2.5,
+                  pz = mz + ((ta4[0] + tb4[0]) / 2) * sd * 2.5;
+                if (!apronOK(px, pz)) continue;
+                const o1 = sd > 0 ? 1.65 : -3.3,
+                  o2 = sd > 0 ? 3.3 : -1.65,
+                  P = [off(a, ta4, o1, ya + 0.012), off(a, ta4, o2, ya + 0.012), off(b, tb4, o2, yb + 0.012), off(b, tb4, o1, yb + 0.012)],
+                  uv = (q) => [q[0] / 1.3, q[2] / 1.3],
+                  ci = sd > 0 ? [0.9, 0.78] : [0.78, 0.9];
+                quad(grav, P[0], P[1], P[2], P[3], uv(P[0]), uv(P[1]), uv(P[2]), uv(P[3]), ci[0], ci[1], ci[1], ci[0]);
+              }
             }
             if (T0.pres) continue;
             // 架線(トロリー線 5.1m・ちょう架線 6.1m)。踏切の上も渡す
@@ -8972,8 +9044,28 @@ const City = (() => {
             }
           }
         }
+        // 高架・橋の上の線路(Xing が桁とレールを描く)も、電車の通り道にする。レールの頭 = 桁の上の面 +0.16m
+        // (地上の線路が高架へ上がる所で、電車が消えたり、線の途中で止まったりしないように)
+        if (xp)
+          for (const A of xp.list) {
+            if (A.grp !== "rail" || !A.tracks || !A.top) continue;
+            if (A.src.some((ri) => !data.r[ri] || /tram|monorail|funicular|subway|preserved/.test(data.r[ri][6] || ""))) continue;
+            for (const tr of A.tracks) {
+              let run = null;
+              for (let k = 0; k + 1 < tr.length; k++) {
+                const a = tr[k], b = tr[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+                if (L < 0.5 || L > 10 || A.skip[a[2]] || A.skip[b[2]] || !inTile((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) {
+                  run = null;
+                  continue;
+                }
+                if (!run) rail.runs.push((run = [[a[0], A.top[a[2]] + 0.16, a[1]]]));
+                run.push([b[0], A.top[b[2]] + 0.16, b[1]]);
+              }
+            }
+          }
         for (const [b, mat, sh] of [
           [bal, m.ballast, false],
+          [grav, m.grav, false],
           [rl, m.rail, true],
           [wire, m.wire, false],
           [fen, m.chain, false],
@@ -9143,7 +9235,14 @@ const City = (() => {
             lens.frustumCulled = false;
           }
           // 遮断かん(4.4m・上げた形)と、根元の軸・おもり
-          const arm = inst(group, join([[Bx(0.075, 4.4, 0.075), M4(0, 0.84 + 2.2, 0)]]), m.xarm, gates);
+          // かんの上の赤い灯(3つ。両面に見えるよう、かんを貫く短い円柱)。aLamp で見分ける
+          const armGeo = join([[Bx(0.075, 4.4, 0.075), M4(0, 0.84 + 2.2, 0)], ...[1.35, 2.75, 4.05].map((y) => [Cy(0.042, 0.15, 10), M4(0, 0.84 + y, 0, H2)])]);
+          {
+            const n = armGeo.attributes.position.count, la = new Float32Array(n);
+            for (let i = 36; i < n; i++) la[i] = 1; // はじめの 36 頂点が、かん(箱)
+            armGeo.setAttribute("aLamp", new THREE.BufferAttribute(la, 1));
+          }
+          const arm = inst(group, armGeo, m.xarm, gates);
           if (arm) arm.frustumCulled = false;
           for (const xg of rail.xgs) (xg.lens = lens), (xg.arm = arm);
           inst(
@@ -9175,19 +9274,31 @@ const City = (() => {
     const ALARM = 14, DROP = 2.5, MOVE = 4, UP = 4; // 鳴りはじめは電車が着く14秒前・鳴って2.5秒で下りはじめ・4秒で下りる/上がる
     const ZONE = 12; // 踏切のまん中から、走る道にそって前後 12m を「踏切の上」とみなす
     const MAXT = 8;
+    // 線のはしの先: 線路の地図が途切れる所(読んだ範囲のはし・地下へ入る所など)でも、電車は線の向きのまま先へ走りつづける。
+    // 電車を出す・消すのは、カメラに写らない所(画面の外か、かすみの向こう)だけ。1両ずつ現れたり消えたりしない
+    const EXT = 1600;
     let lines = [], xgs = [], sigKey = "", scanT = 9, trains = [], M = null, lastTod = "", seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const STAT0 = { lines: 0, xgs: 0, routeX: 0, spawned: 0, delayed: 0, skipped: 0, held: 0, forced: 0, passes: 0, minGap: Infinity, minRival: Infinity, underAlarm: 0, trafficIn: 0 };
+    const STAT0 = { lines: 0, xgs: 0, routeX: 0, spawned: 0, delayed: 0, skipped: 0, held: 0, forced: 0, passes: 0, minGap: Infinity, minRival: Infinity, underAlarm: 0, trafficIn: 0, farSpawn: 0, despawn: 0, lost: 0 };
     const stat = Object.assign({}, STAT0);
     let lastRoute = null;
     const P3 = () => [0, 0, 0];
     // 線の上の d m の所(x, y, z)
     function at(L, d, o) {
       const c = L.cum, p = L.p;
-      if (d <= 0) return (o[0] = p[0][0]), (o[1] = p[0][1]), (o[2] = p[0][2]), o;
-      if (d >= L.len) {
-        const q = p[p.length - 1];
-        return (o[0] = q[0]), (o[1] = q[1]), (o[2] = q[2]), o;
+      if (d <= 0 || d >= L.len) {
+        // 線のはしの先(まっすぐ延ばした所。高さは、はしの高さに、地面の起伏の分を足す)
+        const E = d <= 0 ? L.e0 : L.e1;
+        let u = Math.min(EXT + 200, d <= 0 ? -d : d - L.len);
+        if (!E) {
+          const q = d <= 0 ? p[0] : p[p.length - 1];
+          return (o[0] = q[0]), (o[1] = q[1]), (o[2] = q[2]), o;
+        }
+        const f = u / 25, i = Math.min(E.dy.length - 2, Math.floor(f)), r = Math.min(1, f - i);
+        o[0] = E.x + E.tx * u;
+        o[1] = E.y + E.dy[i] + (E.dy[i + 1] - E.dy[i]) * r;
+        o[2] = E.z + E.tz * u;
+        return o;
       }
       let lo = 0, hi = c.length - 1;
       while (hi - lo > 1) {
@@ -9217,6 +9328,64 @@ const City = (() => {
       const a = at(L, d - 3, P3()), b = at(L, d + 3, P3()), l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
       return [(b[0] - a[0]) / l, (b[2] - a[2]) / l];
     };
+    // 線のはしの先の形: はしの点・外向き(はしから 25m の向き)・25m ごとの地面の起伏(地上のはしだけ。高架はそのままの高さ)。
+    // 地面の高さを調べるのは少し重いので、同じはしは覚えておく
+    const extCache = new Map();
+    function endExt(p, last) {
+      const n = p.length, q = last ? p[n - 1] : p[0];
+      let k = last ? n - 1 : 0, len = 0;
+      while (len < 25 && (last ? k > 0 : k < n - 1)) {
+        const k2 = last ? k - 1 : k + 1;
+        len += Math.hypot(p[k2][0] - p[k][0], p[k2][2] - p[k][2]);
+        k = k2;
+      }
+      const tx0 = q[0] - p[k][0], tz0 = q[2] - p[k][2], tl = Math.hypot(tx0, tz0);
+      if (tl < 1) return null;
+      const tx = tx0 / tl, tz = tz0 / tl, key = Math.round(q[0] * 2) + ":" + Math.round(q[2] * 2) + ":" + Math.round(tx * 50) + ":" + Math.round(tz * 50);
+      let E = extCache.get(key);
+      if (E) return E;
+      const dy = [], g0 = Terrain.h0(q[0], q[2]), ground = q[1] - g0 < 1.5;
+      for (let u = 0; u <= EXT + 250; u += 25) {
+        const h = ground ? Terrain.h0(q[0] + tx * u, q[2] + tz * u) - g0 : 0;
+        dy.push(isFinite(h) ? Math.max(-25, Math.min(25, h)) : dy.length ? dy[dy.length - 1] : 0);
+      }
+      // 起伏はなだらかに(電車が上下に揺れないように)
+      for (let r = 0; r < 2; r++) for (let i = 1; i + 1 < dy.length; i++) dy[i] = (dy[i - 1] + dy[i] * 2 + dy[i + 1]) / 4;
+      dy[0] = 0;
+      E = { x: q[0], y: q[1], z: q[2], tx, tz, dy };
+      if (extCache.size > 400) extCache.clear();
+      extCache.set(key, E);
+      return E;
+    }
+    // 点(x, z)にいちばん近い位置 [d, 距離]。線のはしの先(まっすぐ延ばした所)も見る
+    function projX(L, x, z) {
+      const r = proj(L, x, z);
+      for (const [E, s] of [[L.e0, -1], [L.e1, 1]]) {
+        if (!E) continue;
+        const u = Math.max(0, Math.min(EXT + 200, (x - E.x) * E.tx + (z - E.z) * E.tz)), dd = Math.hypot(x - E.x - E.tx * u, z - E.z - E.tz * u);
+        if (dd < r[1]) (r[0] = s < 0 ? -u : L.len + u), (r[1] = dd);
+      }
+      return r;
+    }
+    // 線の上の dA〜dB(電車1本ぶん)が、カメラに写るか(画面の中で、かすみの手前)。建物のかげは見ない(写るほうに倒す)
+    let frus = null, pmx = null, sph = null, cpos = null;
+    function seen(L, dA, dB) {
+      if (!camera) return true;
+      const THREE = T();
+      if (!frus) (frus = new THREE.Frustum()), (pmx = new THREE.Matrix4()), (sph = new THREE.Sphere()), (cpos = new THREE.Vector3());
+      pmx.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frus.setFromProjectionMatrix(pmx);
+      cpos.setFromMatrixPosition(camera.matrixWorld);
+      const far = scene.fog ? scene.fog.far * 0.98 : 1e9, lo = Math.min(dA, dB), hi = Math.max(dA, dB), q = P3();
+      for (let d = lo; d < hi + 9.9; d += 10) {
+        at(L, Math.min(d, hi), q);
+        if (Math.hypot(q[0] - cpos.x, q[1] - cpos.y, q[2] - cpos.z) > far) continue;
+        sph.center.set(q[0], q[1] + 2, q[2]);
+        sph.radius = 7;
+        if (frus.intersectsSphere(sph)) return true;
+      }
+      return false;
+    }
     // 踏切が走る道のどこにあるか(ルートの線から 9m 以内を通る所。何度も通るなら全部)
     function routeAlongs(xg) {
       const out = [], cx = Math.floor(xg.x / 50), cz = Math.floor(xg.z / 50), seen = new Set();
@@ -9268,7 +9437,7 @@ const City = (() => {
             for (let k = 0; k < 4 && !merged; k++) {
               const a = k & 1 ? ch[i].slice().reverse() : ch[i], b = k & 2 ? ch[j].slice().reverse() : ch[j];
               const e = a[a.length - 1], s = b[0];
-              if (Math.hypot(e[0] - s[0], e[2] - s[2]) > 2.8) continue;
+              if (Math.hypot(e[0] - s[0], e[2] - s[2]) > 2.8 || Math.abs(e[1] - s[1]) > 1.2) continue;
               const ta = endT(a, true), tb = endT(b, false);
               if (ta[0] * -tb[0] + ta[1] * -tb[1] < 0.8) continue;
               ch[i] = a.concat(Math.hypot(e[0] - s[0], e[2] - s[2]) < 0.4 ? b.slice(1) : b);
@@ -9284,7 +9453,10 @@ const City = (() => {
         for (let i = 1; i < p.length; i++) cum.push(cum[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][2] - p[i - 1][2]));
         const len = cum[cum.length - 1];
         if (len < 200) continue;
-        lines.push({ p, cum, len, xs: [], trains: [], pref: 0, next: 0, lastDir: rnd() < 0.5 ? 1 : -1 });
+        const L = { p, cum, len, xs: [], trains: [], pref: 0, next: 0, lastDir: rnd() < 0.5 ? 1 : -1 };
+        L.e0 = endExt(p, false);
+        L.e1 = endExt(p, true);
+        lines.push(L);
       }
       // 複線: となりの線が進む向きの右にあれば、この線は「前へ」(日本の鉄道は左側を走る)
       for (const L of lines) {
@@ -9313,7 +9485,7 @@ const City = (() => {
         // 線を通る踏切
         for (const xg of xgs) {
           const [d, dd] = proj(L, xg.x, xg.z);
-          if (dd < 6 && d > 5 && d < L.len - 5) L.xs.push({ xg, d, hl: xg.hl + 0.8 });
+          if (dd < 6 && d > 5 && d < L.len - 5 && Math.abs(at(L, d, P3())[1] - Terrain.h0(xg.x, xg.z)) < 2.5) L.xs.push({ xg, d, hl: xg.hl + 0.8 });
         }
         L.xs.sort((a, b) => a.d - b.d);
       }
@@ -9323,8 +9495,8 @@ const City = (() => {
         const h = at(tr.L, tr.d, P3()), t0 = tanOf(tr.L, tr.d);
         let moved = false;
         for (const L of lines) {
-          const [d, dd] = proj(L, h[0], h[2]);
-          if (dd > 1.5) continue;
+          const [d, dd] = projX(L, h[0], h[2]);
+          if (dd > 1.5 || Math.abs(at(L, d, P3())[1] - h[1]) > 1.5) continue;
           const t = tanOf(L, d);
           tr.dir = t[0] * t0[0] + t[1] * t0[1] > 0 ? tr.dir : -tr.dir;
           tr.L = L;
@@ -9333,7 +9505,9 @@ const City = (() => {
           moved = true;
           break;
         }
-        if (moved) keep.push(tr);
+        // 乗りかえる線がない(区画が消えた): 消えた線の形のまま走らせ、見えない所で消す(急に消さない)
+        if (!moved && !tr.lost) (tr.lost = true), stat.lost++;
+        keep.push(tr);
       }
       trains = keep;
       stat.lines = lines.length;
@@ -9473,7 +9647,13 @@ const City = (() => {
       }
       const vc = (60 + rnd() * 30) / 3.6;
       // 線のはしより14秒ぶん手前から走らせる(線のはしのすぐ先に踏切があっても、遮断かんが下りきってから着く)
-      const d0 = dir > 0 ? -ALARM * vc : L.len + ALARM * vc;
+      let d0 = dir > 0 ? -ALARM * vc : L.len + ALARM * vc;
+      // 出す所がカメラに写るなら、線のはしの先のもっと遠くから出す(それでも写るなら、あとで出す)
+      for (let k = 0; seen(L, d0, d0 - dir * NC * PITCH); k++) {
+        if (k >= 24) return false;
+        d0 -= dir * 50;
+        if (!k) stat.farSpawn++;
+      }
       // 走る道を横切る踏切を、二人が通る時間と重ならないか(重なるなら、少し待ってから出す)
       for (const x of L.xs) {
         if (!x.xg.al.length) continue;
@@ -9583,9 +9763,14 @@ const City = (() => {
           if (tr.v < vt) tr.v = Math.min(vt, tr.v + 0.7 * dt);
           else tr.v = Math.max(vt, tr.v - 1.5 * dt);
           tr.d += tr.dir * tr.v * dt;
-          if (tr.dir > 0 ? tr.d - tr.len > L.len : tr.d + tr.len < 0) {
+          // 消す: 線のはしを過ぎきって、カメラに写らなくなったら(線のはしの先の終わりまで来たら、必ず)。
+          // 乗りかえる線がなくなった電車は、写らなくなったらすぐ
+          const tail = tr.d - tr.dir * tr.len, past = tr.dir > 0 ? tail - L.len : -tail;
+          if (past > EXT - 5 || ((past > 0 || tr.lost) && !seen(L, tail, tr.d))) {
+            stat.despawn++;
             trains.splice(i, 1);
-            L.trains.splice(L.trains.indexOf(tr), 1);
+            const li = L.trains.indexOf(tr);
+            if (li >= 0) L.trains.splice(li, 1);
           }
         }
       }
@@ -9641,7 +9826,6 @@ const City = (() => {
         const L = tr.L;
         for (let k = 0; k < NC; k++) {
           const dc = tr.d - tr.dir * (k * PITCH + CL / 2);
-          if (dc < BOG + 0.5 || dc > L.len - BOG - 0.5) continue;
           // 後ろの車両は、運転台が後ろを向くように逆向きに置く
           const fw = k === NC - 1 ? -tr.dir : tr.dir;
           at(L, dc + fw * BOG, pa);
@@ -11009,6 +11193,17 @@ const City = (() => {
       sh.uniforms.uDetailRep = { value: rep };
       sh.fragmentShader = "uniform sampler2D uDetail;\nuniform float uDetailRep;\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
         #ifdef USE_MAP
+          // 写真に焼き込まれた影(建物の影の空き地など)は、空の光だけで照らされて青みがかった暗い灰色になっていて、
+          // 低い角度から見ると、青黒いしみ(水面や反射のよう)に見える(この画面では影を自分で落とすので、二重にもなる)。
+          // 青みがかった暗めの所(=影)だけ、青みを抜いて明るくする(木の緑・屋根の赤などの色は残す)
+          {
+            vec3 sc = sampledDiffuseColor.rgb;
+            float tl = dot(sc, vec3(0.2126, 0.7152, 0.0722));
+            float shd = smoothstep(0.012, 0.05, sc.b - sc.r) * smoothstep(0.012, 0.04, sc.b - sc.g * 0.85) * (1.0 - smoothstep(0.14, 0.26, tl));
+            shd = max(shd, 1.0 - smoothstep(0.02, 0.06, tl)); // とても暗い所(真っ黒な影)も
+            vec3 lift = mix(vec3(tl) * vec3(1.04, 1.0, 0.92), sc, 0.25) * clamp(0.2 / max(tl, 0.01), 1.0, 2.4);
+            diffuseColor.rgb = diffuse * mix(sc, lift, shd * 0.8);
+          }
           float dA = texture2D(uDetail, vUv * uDetailRep).r, dB = texture2D(uDetail, vUv * uDetailRep * 0.23 + 0.37).r;
           diffuseColor.rgb *= 0.8 + 0.28 * dA + 0.14 * dB;
         #endif`);
