@@ -9681,7 +9681,7 @@ const City = (() => {
       }
       return Math.min(1.2, Math.max(0, d));
     }
-    return { update, dodge, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj) };
+    return { update, dodge, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
   })();
 
   // ---------- 信号と交差点 ----------
@@ -14842,8 +14842,11 @@ const City = (() => {
       heat(v) {
         hot = v;
       },
+      ctx: () => ac, // 走る音(js/rideaudio.js)も同じ AudioContext で鳴らす
     };
   })();
+  // 走る音(風・タイヤ・フリーホイールなど)も「BGM・効果音」に合わせて出す・止める
+  const rideSound = (on) => typeof RideAudio !== "undefined" && (on ? RideAudio.start(Bgm.ctx()) : RideAudio.stop());
   function hudDuel() {
     const b = Battle.state(sim.ride);
     const foe = Battle.foeOf(b);
@@ -15654,6 +15657,7 @@ const City = (() => {
     camera.updateProjectionMatrix();
     // ライバルを抜き去ったときの演出(js/overtake.js)。カメラを決めたあと・描く前に
     if (typeof Overtake !== "undefined") Overtake.frame(real, p, otCtx);
+    rideAudio(real, p, myPed, mySp);
     updateGround(p);
     Land.update(p);
     popU.uPopT.value = performance.now() / 1000;
@@ -15750,6 +15754,28 @@ const City = (() => {
     if ((Perf.resetT = (Perf.resetT || 0) + 1) >= 10) (Perf.resetT = 0), (Perf.max = {}), (Perf.sum = {}), (Perf.n = 0);
   }
 
+  // 走る音(js/rideaudio.js)へ、今の走りを1秒に約20回だけ渡す。近くの車は、近い順に3台まで
+  let raT = 0;
+  const raCars = [];
+  function rideAudio(real, p, ped, sp) {
+    if (typeof RideAudio === "undefined" || !RideAudio.on() || (raT += real) < 0.05) return;
+    raT = 0;
+    const s = sim;
+    raCars.length = 0;
+    const tl = Math.hypot(p.tx, p.tz) || 1, fx = p.tx / tl, fz = p.tz / tl;
+    for (const e of Traffic.list()) {
+      if (e.kind !== "car" || !e.obj) continue;
+      const rx = e.obj.position.x - p.x, rz = e.obj.position.z - p.z, d = Math.hypot(rx, rz);
+      if (d > 80) continue;
+      raCars.push({ id: e, d, pan: (rz * fx - rx * fz) / (d + 3) }); // 右が+(進む向きの右)
+    }
+    raCars.sort((a, b) => a.d - b.d);
+    if (raCars.length > 3) raCars.length = 3;
+    // 脚を止めている: こいでいない・ブレーキ中・速い下りで脚を止めた(乗り手の脚の回り方を見る)
+    const legs = ped && !(me && me.dyn && me.dyn.cad < 1);
+    RideAudio.update({ v: s.v, ped: legs, sprint: sp, paused: s.paused || s.done, tod: timeMode, fast: s.speedX > 2, cars: raCars });
+  }
+
   function finish() {
     const s = sim;
     s.done = true;
@@ -15767,6 +15793,7 @@ const City = (() => {
       <button class="btn start" id="ct-again">もう一度</button> <a class="btn sub" href="index.html">アプリに戻る</a></div>`;
     $("ct-again").onclick = () => location.reload();
     Bgm.stop();
+    rideSound(false);
     say(v.winner === "you" ? "俺の勝ちだ。いいライディングだったぜ" : "次は必ず追い抜く");
   }
 
@@ -15827,7 +15854,7 @@ const City = (() => {
       if (typeof Cinema !== "undefined") Cinema.unlock();
       if (typeof AIVoice !== "undefined") AIVoice.unlock();
     } catch (e) {}
-    if ($("ct-bgm").checked) Bgm.start();
+    if ($("ct-bgm").checked) Bgm.start(), rideSound(true);
     $("ct-setup").hidden = true;
     $("ct-hud").hidden = false;
     init3D();
@@ -15908,7 +15935,7 @@ const City = (() => {
     $("ct-sprint").addEventListener("pointerup", () => sim && (sim.pedal = false));
     $("ct-auto").onchange = (e) => sim && (sim.auto = e.target.checked);
     $("ct-x").onchange = (e) => sim && (sim.speedX = +e.target.value);
-    $("ct-bgm").onchange = (e) => (e.target.checked ? Bgm.start() : Bgm.stop());
+    $("ct-bgm").onchange = (e) => (e.target.checked ? Bgm.start() : Bgm.stop(), rideSound(e.target.checked));
     miniPointers();
     $("ct-mz-in").onclick = () => miniZoom(0.6);
     $("ct-mz-out").onclick = () => miniZoom(-0.6);
@@ -16107,5 +16134,5 @@ const City = (() => {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
+  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
 })();
