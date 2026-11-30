@@ -15941,10 +15941,10 @@ const City = (() => {
     if (d) off = Math.max(d.lo + 3.2, Math.min(off, d.hi - 2.4));
     return { off, r };
   }
-  // 角を曲がるときの、横向きの加速度の上限(m/s²): 路面の摩擦(約0.7g)に、乗り手が怖くない余裕をみて約半分。
+  // 角を曲がるときの、横向きの加速度の上限(m/s²): 路面の摩擦(約0.7g)の7割強(約0.53g)。レースのように速めに曲がる。
   // A_BRK: 角の手前で、ゆっくり速さを落とすときの減速(m/s²)
-  // W_MAX: 向きを変える速さの上限(rad/s。約37度/秒)。Uターンに近い、小さく続けて曲がる所で、その場でくるっと回るように見えないように
-  const A_LAT = 3.4, A_BRK = 2.2, W_MAX = 0.65;
+  // W_MAX: 向きを変える速さの上限(rad/s。約57度/秒)。Uターンに近い、小さく続けて曲がる所で、その場でくるっと回るように見えないように
+  const A_LAT = 5.2, A_BRK = 3.0, W_MAX = 1.0;
   // side: 走る位置(車道の左端から約0.9m)から、さらに右へ何m
   // 位置は、角を丸めた線(atS)から横へずらした線の上。向きはその線の向き(前後0.5mの位置の差)、kr はその線の曲がり具合
   function riderPos(along, side) {
@@ -16009,8 +16009,8 @@ const City = (() => {
     // 向き: 走る線の向きに、ばねでなめらかに合わせる(線の向きはもうなめらかなので、遅れは0.1秒ほど)
     const yaw = angSpring(d.yaw || (d.yaw = {}), Math.atan2(p.tz, p.tx), 16, dt);
     const gr = Terrain.grade(along) / 100;
-    // コーナーの傾き: tan(傾き) = v² × 曲がり具合 / g(右が正)。25度まで。止まっているときは左足をつく
-    const cl = v < 0.4 ? -0.06 : Math.max(-0.44, Math.min(0.44, Math.atan((v * v * p.kr) / 9.8)));
+    // コーナーの傾き: tan(傾き) = v² × 曲がり具合 / g(右が正)。30度まで。止まっているときは左足をつく
+    const cl = v < 0.4 ? -0.06 : Math.max(-0.52, Math.min(0.52, Math.atan((v * v * p.kr) / 9.8)));
     angSpring(d.cl || (d.cl = {}), cl, 7, dt);
     const coast = gr < -0.035 && v > 9.5;
     const cadW = !pedaling || coast ? 0 : Math.max(5.5, Math.min(10.8, 3.2 + v * 0.62 - Math.max(0, gr) * 28)) * (b.sp ? 1.18 : 1);
