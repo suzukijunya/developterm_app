@@ -257,10 +257,35 @@ const City = (() => {
       K0[k] = Math.atan2(ax * bz - az * bx, ax * bx + az * bz) / ds;
     }
     const K = Float32Array.from(K0);
+    // 6) 角の内側へ寄せる量(innerOff)を決めるための曲がり具合: 前後6.5mでいちばんきつい所(2.5mまではそのまま、その先は離れるほど軽く)。
+    //    その場の曲がり具合で決めると、角の入口・出口で寄せる量が少しずつ変わる。半径の小さい角の内側では、ずらした線は
+    //    along 1m に0.3mほどしか進まないので、寄せる量が数cm変わるだけでも、動く向きが10度ほど折れる(尖る)。
+    //    きつい所の前後2.5mは寄せる量を変えず、変えるのは角を出て線がふつうの速さで進むようになってからにする
+    //    KN = 左へ曲がる強さ(左へずれて走るときの内側)、KP = 右へ曲がる強さ
+    const KN = new Float32Array(n), KP = new Float32Array(n), WN = 13, WF = 5;
+    for (let k = 0; k < n; k++) {
+      let a = 0, b = 0;
+      for (let d = -WN; d <= WN; d++) {
+        const i = k + d;
+        if (i < 0 || i >= n) continue;
+        const q = K0[i] * Math.min(1, (WN + 1 - Math.abs(d)) / (WN + 1 - WF));
+        if (-q > a) a = -q;
+        if (q > b) b = q;
+      }
+      (KN[k] = a), (KP[k] = b);
+    }
+    // 点と点の間は、向きもそろえた3次の曲線(エルミート)で補い、向きはその曲線の向きそのものにする。
+    // 位置を直線で・向きを別に補うと、両方が少しずれて、内側へ大きくずらした線(半径の小さい角の内側)では
+    // 0.5mごとに向きがカクカク折れる(ずらした線の動く向きが、点の所で10度以上とぶ)
     function at(along) {
       const u = Math.max(0, Math.min(n - 1.0001, along / SD)), i = Math.floor(u), f = u - i;
-      const tx = TX[i] + (TX[i + 1] - TX[i]) * f, tz = TZ[i] + (TZ[i + 1] - TZ[i]) * f, L = Math.hypot(tx, tz) || 1;
-      return { x: XX[i] + (XX[i + 1] - XX[i]) * f, z: ZZ[i] + (ZZ[i + 1] - ZZ[i]) * f, tx: tx / L, tz: tz / L, k: K[i] + (K[i + 1] - K[i]) * f };
+      const x0 = XX[i], z0 = ZZ[i], x1 = XX[i + 1], z1 = ZZ[i + 1], L = Math.hypot(x1 - x0, z1 - z0);
+      const mx0 = TX[i] * L, mz0 = TZ[i] * L, mx1 = TX[i + 1] * L, mz1 = TZ[i + 1] * L;
+      const f2 = f * f, f3 = f2 * f, h00 = 2 * f3 - 3 * f2 + 1, h10 = f3 - 2 * f2 + f, h01 = 3 * f2 - 2 * f3, h11 = f3 - f2;
+      const d00 = 6 * f2 - 6 * f, d10 = 3 * f2 - 4 * f + 1, d11 = 3 * f2 - 2 * f;
+      let tx = d00 * (x0 - x1) + d10 * mx0 + d11 * mx1, tz = d00 * (z0 - z1) + d10 * mz0 + d11 * mz1, T = Math.hypot(tx, tz);
+      if (T < 1e-6) (tx = TX[i] + (TX[i + 1] - TX[i]) * f), (tz = TZ[i] + (TZ[i + 1] - TZ[i]) * f), (T = Math.hypot(tx, tz) || 1);
+      return { x: h00 * x0 + h10 * mx0 + h01 * x1 + h11 * mx1, z: h00 * z0 + h10 * mz0 + h01 * z1 + h11 * mz1, tx: tx / T, tz: tz / T, k: K[i] + (K[i + 1] - K[i]) * f, kn: KN[i] + (KN[i + 1] - KN[i]) * f, kp: KP[i] + (KP[i + 1] - KP[i]) * f };
     }
     return { at, K, SD, n };
   }
@@ -271,7 +296,7 @@ const City = (() => {
   function atS(along, off = 0) {
     if (!route.sm) {
       const p = at(along);
-      p.k = 0;
+      p.k = p.kn = p.kp = 0;
       return p;
     }
     const rc = Math.max(SM_R[0], Math.min(SM_R[SM_R.length - 1], Math.abs(off) + 5));
@@ -281,7 +306,7 @@ const City = (() => {
     if (w <= 0) return a;
     const b = route.sm[i + 1].at(along), mix = (p, q) => p + (q - p) * w;
     const tx = mix(a.tx, b.tx), tz = mix(a.tz, b.tz), L = Math.hypot(tx, tz) || 1;
-    return { x: mix(a.x, b.x), z: mix(a.z, b.z), tx: tx / L, tz: tz / L, k: mix(a.k, b.k) };
+    return { x: mix(a.x, b.x), z: mix(a.z, b.z), tx: tx / L, tz: tz / L, k: mix(a.k, b.k), kn: mix(a.kn, b.kn), kp: mix(a.kp, b.kp) };
   }
   // 中心から左へ off m の所を走るときの、ずらす量。角の内側では、曲がる半径が小さくなりすぎないように(中心の半径の約30%まで)、
   // 少し外へ寄せる(近い角が続いて小さくしか丸められない所で、その場で回るような動きにしない)。
@@ -292,9 +317,30 @@ const City = (() => {
     return off / Math.pow(1 + (x / 0.7) ** 6, 1 / 6);
   }
   // 中心から左へ off m の線の上の位置・向き・曲がり具合(kr: 1/m、右が正)
+  // 内側へ寄せる量は、前後でいちばんきつい曲がり具合で決める(kn・kp。寄せる量がゆっくり変わり、線が尖らない)
   function lane(along, off) {
-    const c = atS(along, off), o = innerOff(off, c.k);
+    const c = atS(along, off), o = innerOff(off, off > 0 ? -c.kn : c.kp);
     return { x: c.x + c.tz * o, z: c.z - c.tx * o, tx: c.tx, tz: c.tz, k: c.k, kr: c.k / (1 + o * c.k), o };
+  }
+  // 実際に走る線(lane)の曲がり方を、前後の点から測る(左右どちらでも正):
+  //   ka = along 1m 進むあいだに向きを何ラジアン変えるか(向きを変える速さ = 速さ × ka)
+  //   kr = 線そのものの曲がり具合(1/半径)。lane の kr は寄せる量が一定のときの式なので、寄せる量が変わる所では
+  //        本当の半径とずれる。測った値と式の値の、きつい方を使う(Uターンに近い角などの、本当の小さな半径)
+  // ride = true のときは、前後の点も、その点での走る位置のずれ(rideAt)で置く(off は along の所の値から side を引いたもの)
+  const turnOut = { ka: 0, kr: 0 };
+  function laneTurn(along, off, ride) {
+    let o0 = off, o1 = off;
+    if (ride && typeof rideAt === "function") {
+      const r = rideAt(along), r0 = rideAt(along - 0.75), r1 = rideAt(along + 0.75), base = r ? r.off : 0;
+      (o0 = off + (r0 ? r0.off : 0) - base), (o1 = off + (r1 ? r1.off : 0) - base);
+    }
+    const a = lane(along - 0.75, o0), b = lane(along, off), c = lane(along + 0.75, o1);
+    const ax = b.x - a.x, az = b.z - a.z, bx = c.x - b.x, bz = c.z - b.z;
+    const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+    const th = la > 1e-4 && lb > 1e-4 ? Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz)) : 0;
+    turnOut.ka = th / 0.75;
+    turnOut.kr = Math.max(Math.abs(b.kr), la + lb > 0.05 ? (2 * th) / (la + lb) : Math.abs(b.kr));
+    return turnOut;
   }
 
   // ---------- 端末への保存(IndexedDB) ----------
@@ -1925,7 +1971,7 @@ const City = (() => {
       geo.setAttribute("color", new THREE.BufferAttribute(cat("col"), 3, true));
       geo.setAttribute("anc", new THREE.BufferAttribute(cat("anc"), 4));
       geo.computeBoundingSphere();
-      const m = new THREE.Mesh(geo, mats.fac[gs[0].style] || mats.bld);
+      const m = CamHit.mark(new THREE.Mesh(geo, mats.fac[gs[0].style] || mats.bld));
       m.castShadow = m.receiveShadow = true;
       out.push(m);
     }
@@ -2080,7 +2126,7 @@ const City = (() => {
         geo.setAttribute("normal", new THREE.Float32BufferAttribute(ch.nor, 3));
         geo.setAttribute("uv", new THREE.Float32BufferAttribute(ch.uv, 2));
         geo.setAttribute("color", new THREE.Float32BufferAttribute(ch.col, 3));
-        const m = new THREE.Mesh(geo, mats.bld);
+        const m = CamHit.mark(new THREE.Mesh(geo, mats.bld));
         m.castShadow = true;
         cg.add(m);
         cg.visible = !G3.on() && !(plateauOn && Plateau.hasAt(ch.cx, ch.cz));
@@ -2800,7 +2846,7 @@ const City = (() => {
               geo.setAttribute("color", new THREE.BufferAttribute(g.col, 3, true));
               if (g.anc) popAttr(geo, g.anc);
               geo.computeBoundingSphere();
-              const fm = new THREE.Mesh(geo, mats.fac[g.style] || mats.bld);
+              const fm = CamHit.mark(new THREE.Mesh(geo, mats.fac[g.style] || mats.bld));
               fm.castShadow = fm.receiveShadow = true;
               t.mesh.add(fm);
               continue;
@@ -2818,7 +2864,7 @@ const City = (() => {
               // 写真は光の当たり方まで写っているので、ライトの影響を受けない材質でそのまま見せる
               mat = tx ? popMat(new THREE.MeshBasicMaterial({ map: tx, color: photoTint }), true) : mats.pcol;
             } else if (g.kind === "c") mat = mats.pcol;
-            const mesh = new THREE.Mesh(geo, mat);
+            const mesh = CamHit.mark(new THREE.Mesh(geo, mat));
             mesh.castShadow = true;
             if (g.kind === "t") mesh.userData.photo = true;
             t.mesh.add(mesh);
@@ -3792,7 +3838,7 @@ const City = (() => {
         }
         prev = S;
       }
-      const m = withShade(B.mesh(), SH.mesh()), lm = LT.mesh();
+      const m = CamHit.mark(withShade(B.mesh(), SH.mesh())), lm = LT.mesh(); // 擁壁(カメラが壁の中に入らないように)
       if (m && lm) {
         lm.material = new (T().MeshBasicMaterial)({ vertexColors: true });
         lm.castShadow = lm.receiveShadow = false;
@@ -10075,8 +10121,9 @@ const City = (() => {
           groundH += (g - want) * 0.85;
           place(s.along, true);
         }
-        const r = at(s.rAlong);
-        const gr = Math.hypot(r.x - p.x, r.z - p.z) < 600 ? groundAt(r.x - r.tz * 1.3, r.z + r.tx * 1.3) : null;
+        // ライバルも、実際に走っている所(角を丸めた線の上)の真下で測る
+        const r = riderPos(s.rAlong, 1.1);
+        const gr = Math.hypot(r.x - p.x, r.z - p.z) < 600 ? groundAt(r.x, r.z) : null;
         ray.rival = gr != null && Math.abs(gr - H(r.x, r.z)) < 40 ? gr : H(r.x, r.z);
       }
       flatUpdate(at(s.along));
@@ -14991,6 +15038,8 @@ const City = (() => {
       route.mbox = { x0, x1, y0, y1 };
     }
     const p = at(sim.along);
+    // 自分とライバルの印・進む向きの扇は、実際に走っている線(角を丸めた線)の上に置く(折れ線のままだと、角で数mとぶ)
+    const pm = riderPos(sim.along, sim.dodge || 0);
     let cx, cy, z;
     if (miniFit) {
       const b = route.mbox;
@@ -14999,7 +15048,7 @@ const City = (() => {
       cx = (b.x0 + b.x1) / 2;
       cy = (b.y0 + b.y1) / 2;
     } else {
-      [cx, cy] = ll(p.x, p.z);
+      [cx, cy] = ll(pm.x, pm.z);
       z = miniZ;
     }
     cx += miniPan[0];
@@ -15032,7 +15081,7 @@ const City = (() => {
       c.stroke();
     };
     c.lineCap = c.lineJoin = "round";
-    const me = toPx(p.x, p.z), last = route.mxy.length - 1;
+    const me = toPx(pm.x, pm.z), last = route.mxy.length - 1;
     line(0, last, 7.5, "#ffffff");
     line(0, last, 5, "#4285f4");
     line(0, done, 5, "#9aa7b8", me);
@@ -15052,7 +15101,7 @@ const City = (() => {
     c.arc(gx, gy - 11 * dpr, 2.3 * dpr, 0, Math.PI * 2);
     c.fill();
     // ライバル(赤い丸)
-    const r = at(sim.rAlong), [rx, ry] = toPx(r.x, r.z);
+    const r = riderPos(sim.rAlong, 1.1), [rx, ry] = toPx(r.x, r.z);
     c.fillStyle = "#ff4455";
     c.lineWidth = 2 * dpr;
     c.beginPath();
@@ -15060,7 +15109,7 @@ const City = (() => {
     c.fill();
     c.stroke();
     // 自分: 青い丸と、進む向きの扇
-    const ang = Math.atan2(p.tz, p.tx);
+    const ang = Math.atan2(pm.tz, pm.tx);
     const gr = c.createRadialGradient(me[0], me[1], 0, me[0], me[1], 34 * dpr);
     gr.addColorStop(0, "rgba(66,133,244,0.55)");
     gr.addColorStop(1, "rgba(66,133,244,0)");
@@ -15096,6 +15145,154 @@ const City = (() => {
     c.fillText("地理院地図", W - 47 * dpr, H - 3.5 * dpr);
   }
 
+  // ---------- カメラが壁にめりこまないように ----------
+  // 乗り手の頭から、カメラを置きたい所へ線をのばし、建物(PLATEAU・OSMの建物)やアンダーパスの擁壁に当たったら、
+  // その手前へカメラを寄せる(狭い道の「すぐ後ろ」で、カメラが建物の壁の中に入って、画面が壁の裏側になるのを防ぐ)。
+  // 毎コマ使うので軽くする:
+  //  ・当てる形は、作るときに印をつけた物(mark)だけ。怪物・木・粒・乗り手・人や車・写真の重ね描きは入れない
+  //  ・0.5秒ごと(か20m進んだら)に、近くの形だけを選んでおく
+  //  ・形ごとに三角形を、その形の座標の8mのマス目(上から見て)に分けておく(初めて近づいたときに1回。1コマに約2万個ずつ)
+  //  ・線が通るマスの三角形だけを調べる。毎コマ、新しい物は作らない
+  const CamHit = (() => {
+    const CELL = 8, NEAR_R = 70, all = new Set(), idx = new WeakMap(), near = [];
+    let nearN = 0, refT = 9, rx = 1e9, rz = 1e9, stamp = 1;
+    // 形に印をつける(重ね描きの部品 InstancedMesh は入れない)
+    function mark(m) {
+      if (m && m.isMesh && !m.isInstancedMesh) all.add(m);
+      return m;
+    }
+    // 0 = 場面に入っていない、1 = 入っているが隠れている、2 = 見えている
+    function stateOf(o) {
+      let vis = true;
+      for (; o; o = o.parent) {
+        if (o === scene) return vis ? 2 : 1;
+        if (!o.visible) vis = false;
+      }
+      return 0;
+    }
+    // 三角形のマス目を、少しずつ作る(lim 個まで)。できたら true
+    function build(g, lim) {
+      let e = idx.get(g);
+      const pos = g.attributes.position;
+      if (!pos || pos.isInterleavedBufferAttribute || pos.itemSize !== 3 || pos.normalized) return null;
+      const ix = g.index ? g.index.array : null, n = Math.floor((ix ? ix.length : pos.count) / 3);
+      if (!e) idx.set(g, (e = { cells: new Map(), i: 0, n, seen: null, done: false }));
+      if (e.done) return e;
+      const P = pos.array, end = Math.min(n, e.i + lim);
+      for (let t = e.i; t < end; t++) {
+        const a = (ix ? ix[t * 3] : t * 3) * 3, b = (ix ? ix[t * 3 + 1] : t * 3 + 1) * 3, c = (ix ? ix[t * 3 + 2] : t * 3 + 2) * 3;
+        const x0 = Math.floor(Math.min(P[a], P[b], P[c]) / CELL), x1 = Math.floor(Math.max(P[a], P[b], P[c]) / CELL);
+        const z0 = Math.floor(Math.min(P[a + 2], P[b + 2], P[c + 2]) / CELL), z1 = Math.floor(Math.max(P[a + 2], P[b + 2], P[c + 2]) / CELL);
+        if (x1 - x0 > 40 || z1 - z0 > 40) continue; // とても大きい面(地面のような物)は入れない
+        for (let x = x0; x <= x1; x++)
+          for (let z = z0; z <= z1; z++) {
+            const k = (x + 32768) * 65536 + (z + 32768);
+            let l = e.cells.get(k);
+            if (!l) e.cells.set(k, (l = []));
+            l.push(t);
+          }
+      }
+      e.i = end;
+      if (end >= n) (e.done = true), (e.seen = new Uint32Array(n));
+      return e;
+    }
+    // 近くの形を選び直す。形ごとの「世界の座標 → 形の座標」の行列も、ここで出しておく(建物は動かないので)
+    function refresh(px, pz) {
+      const THREE = T();
+      nearN = 0;
+      for (const m of all) {
+        const st = stateOf(m);
+        if (st === 0) {
+          if (m.userData.camSeen) all.delete(m); // 一度場面に入って、はずされた物(捨てた区画など)
+          continue;
+        }
+        m.userData.camSeen = true;
+        if (st !== 2 || !m.geometry) continue;
+        const g = m.geometry;
+        if (!g.boundingSphere) g.computeBoundingSphere();
+        const bs = g.boundingSphere, me = m.matrixWorld.elements;
+        // 立ち上がる途中(高さを縮めてある)の形は入れない(形の座標が引きのばされて、調べるマスがとても多くなる)
+        const sx = Math.hypot(me[0], me[1], me[2]), sy = Math.hypot(me[4], me[5], me[6]), sz = Math.hypot(me[8], me[9], me[10]);
+        if (Math.min(sx, sy, sz) < 0.95 || Math.max(sx, sy, sz) > 1.05) continue;
+        const cx = me[0] * bs.center.x + me[4] * bs.center.y + me[8] * bs.center.z + me[12];
+        const cz = me[2] * bs.center.x + me[6] * bs.center.y + me[10] * bs.center.z + me[14];
+        if (Math.hypot(cx - px, cz - pz) > bs.radius + NEAR_R) continue;
+        let r = near[nearN];
+        if (!r) near.push((r = { m: null, g: null, inv: new THREE.Matrix4() }));
+        (r.m = m), (r.g = g), r.inv.copy(m.matrixWorld).invert();
+        nearN++;
+      }
+      (rx = px), (rz = pz), (refT = 0);
+    }
+    // 毎コマ: 選び直し(ときどき)と、マス目作り(少しずつ)
+    function update(px, pz, dt) {
+      if ((refT += dt) > 0.5 || Math.hypot(px - rx, pz - rz) > 20) refresh(px, pz);
+      let lim = 20000;
+      for (let i = 0; i < nearN && lim > 0; i++) {
+        const e = idx.get(near[i].g);
+        if (e && e.done) continue;
+        const before = e ? e.i : 0, e2 = build(near[i].g, lim);
+        if (e2) lim -= e2.i - before;
+      }
+    }
+    // 世界の座標の a → b の線が、印のついた形に最初に当たる所(0〜1)。当たらなければ 1
+    function cast(ax, ay, az, bx, by, bz) {
+      let best = 1;
+      for (let i = 0; i < nearN; i++) {
+        const r = near[i], e = idx.get(r.g);
+        if (!e || !e.done) continue;
+        const M = r.inv.elements;
+        const ox = M[0] * ax + M[4] * ay + M[8] * az + M[12], oy = M[1] * ax + M[5] * ay + M[9] * az + M[13], oz = M[2] * ax + M[6] * ay + M[10] * az + M[14];
+        const ex = M[0] * bx + M[4] * by + M[8] * bz + M[12], ey = M[1] * bx + M[5] * by + M[9] * bz + M[13], ez = M[2] * bx + M[6] * by + M[10] * bz + M[14];
+        const dx = ex - ox, dy = ey - oy, dz = ez - oz;
+        // 形を囲む球に、線が届かなければ飛ばす
+        const bs = r.g.boundingSphere, L2 = dx * dx + dy * dy + dz * dz || 1e-9;
+        const u = Math.max(0, Math.min(1, ((bs.center.x - ox) * dx + (bs.center.y - oy) * dy + (bs.center.z - oz) * dz) / L2));
+        const qx = ox + dx * u - bs.center.x, qy = oy + dy * u - bs.center.y, qz = oz + dz * u - bs.center.z;
+        if (qx * qx + qy * qy + qz * qz > bs.radius * bs.radius) continue;
+        const P = r.g.attributes.position.array, ix = r.g.index ? r.g.index.array : null, seen = e.seen, sn = ++stamp;
+        const gx0 = Math.floor(Math.min(ox, ex) / CELL), gx1 = Math.floor(Math.max(ox, ex) / CELL);
+        const gz0 = Math.floor(Math.min(oz, ez) / CELL), gz1 = Math.floor(Math.max(oz, ez) / CELL);
+        if (!((gx1 - gx0 + 1) * (gz1 - gz0 + 1) <= 400)) continue; // 念のため(線がとても長いとき・行列がおかしいとき)
+        for (let gx = gx0; gx <= gx1; gx++)
+          for (let gz = gz0; gz <= gz1; gz++) {
+            const l = e.cells.get((gx + 32768) * 65536 + (gz + 32768));
+            if (!l) continue;
+            for (let j = 0; j < l.length; j++) {
+              const t = l[j];
+              if (seen[t] === sn) continue;
+              seen[t] = sn;
+              const a = (ix ? ix[t * 3] : t * 3) * 3, b = (ix ? ix[t * 3 + 1] : t * 3 + 1) * 3, c = (ix ? ix[t * 3 + 2] : t * 3 + 2) * 3;
+              // 線と三角形の交わり(Möller–Trumbore。裏表どちらからでも当たる)
+              const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2];
+              const e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2];
+              const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+              const det = e1x * px + e1y * py + e1z * pz;
+              if (det > -1e-9 && det < 1e-9) continue;
+              const iv = 1 / det, tx = ox - P[a], ty = oy - P[a + 1], tz = oz - P[a + 2];
+              const uu = (tx * px + ty * py + tz * pz) * iv;
+              if (uu < 0 || uu > 1) continue;
+              const qx2 = ty * e1z - tz * e1y, qy2 = tz * e1x - tx * e1z, qz2 = tx * e1y - ty * e1x;
+              const vv = (dx * qx2 + dy * qy2 + dz * qz2) * iv;
+              if (vv < 0 || uu + vv > 1) continue;
+              const tt = (e2x * qx2 + e2y * qy2 + e2z * qz2) * iv;
+              if (tt > 0 && tt < best) best = tt;
+            }
+          }
+      }
+      return best;
+    }
+    // 頭(h)からカメラ(c)への線を、少し太くして(左右に sw m ずらした線も)調べる。
+    // 当たったら、当たる所の margin m 手前までの割合(0〜1)。当たらなければ 1
+    function clip(hx, hy, hz, cx, cy, cz, sx, sz, sw, margin) {
+      let f = cast(hx, hy, hz, cx, cy, cz);
+      f = Math.min(f, cast(hx, hy, hz, cx + sx * sw, cy, cz + sz * sw), cast(hx, hy, hz, cx - sx * sw, cy, cz - sz * sw));
+      if (f >= 1) return 1;
+      const L = Math.hypot(cx - hx, cy - hy, cz - hz) || 1;
+      return Math.max(0, f - margin / L);
+    }
+    return { mark, update, clip, info: () => nearN + "/" + all.size };
+  })();
   // 走る位置(道の中心から左へ何m)。道幅の値は4mごと(Roads の STEP)なので、前後16mを三角形の重みでならす
   // (4mごとに段がついて横にピクッと動いたり、道幅が変わる所で急に横へ寄ったりしないように。3m寄るのに25mほどかける)
   function rideAt(along) {
@@ -15117,7 +15314,8 @@ const City = (() => {
   }
   // 角を曲がるときの、横向きの加速度の上限(m/s²): 路面の摩擦(約0.7g)に、乗り手が怖くない余裕をみて約半分。
   // A_BRK: 角の手前で、ゆっくり速さを落とすときの減速(m/s²)
-  const A_LAT = 3.4, A_BRK = 2.2;
+  // W_MAX: 向きを変える速さの上限(rad/s。約37度/秒)。Uターンに近い、小さく続けて曲がる所で、その場でくるっと回るように見えないように
+  const A_LAT = 3.4, A_BRK = 2.2, W_MAX = 0.65;
   // side: 走る位置(車道の左端から約0.9m)から、さらに右へ何m
   // 位置は、角を丸めた線(atS)から横へずらした線の上。向きはその線の向き(前後0.5mの位置の差)、kr はその線の曲がり具合
   function riderPos(along, side) {
@@ -15134,12 +15332,29 @@ const City = (() => {
   }
   // この先で、角を曲がれる速さまで落とすための上限の速さ(m/s)。
   // 角の手前 x m の所では、そこからゆっくりブレーキ(A_BRK)をかけて、角で v = √(A_LAT × 半径) になる速さ
+  // 曲がり具合は、実際に走る線(riderPos と同じ: 走る位置のずれも、ならした rideAt の値)から測る(laneTurn):
+  // 半径から決めた速さ √(A_LAT × 半径) と、向きを変える速さが W_MAX をこえない速さ(W_MAX ÷ ka)の、遅い方。
+  // 調べる点は along 2mごとのます目にそろえて、その点で出せる速さを覚えておく(rideAt は少し重いので、毎回は測らない)。
+  // 道の形(走る位置のずれ)はあとから届くので、覚えた値は2秒ごとに捨てる
+  const cvMemo = new Map();
+  let cvMemoT = 0;
+  function cornerVAt(g, side) {
+    const key = g * 128 + Math.max(-60, Math.min(60, Math.round(side * 10)));
+    let vc = cvMemo.get(key);
+    if (vc !== undefined) return vc;
+    const ro = rideAt(g), t = laneTurn(g, (ro ? ro.off : 0) - side, true);
+    vc = t.kr < 0.004 && t.ka < 0.004 ? 99 : Math.min(Math.sqrt(A_LAT / Math.max(1e-3, t.kr)), W_MAX / Math.max(1e-3, t.ka));
+    if (cvMemo.size > 6000) cvMemo.clear();
+    cvMemo.set(key, vc);
+    return vc;
+  }
   function cornerV(along, side) {
+    const now = performance.now();
+    if (now - cvMemoT > 2000) (cvMemoT = now), cvMemo.clear();
     let vm = 99;
-    for (let x = 0; x <= 48; x += 2) {
-      const ro = Roads.ride(along + x), kr = Math.abs(lane(along + x, (ro ? ro.off : 0) - side).kr);
-      if (kr < 0.004) continue;
-      vm = Math.min(vm, Math.sqrt(A_LAT / kr + 2 * A_BRK * x));
+    for (let g = Math.ceil(along / 2); g * 2 <= along + 48; g++) {
+      const vc = cornerVAt(g * 2, side);
+      if (vc < 99) vm = Math.min(vm, Math.sqrt(vc * vc + 2 * A_BRK * (g * 2 - along)));
     }
     return vm;
   }
@@ -15408,11 +15623,30 @@ const City = (() => {
     const bx = -(cyx * cs - cyz * sn), bz = -(cyx * sn + cyz * cs); // 後ろ向きを、回した分だけ回す
     const back = s.vw[0], up = Math.max(0.5, s.vw[1] + back * Math.tan(orbit.pit)), side = s.vw[3] * Math.max(0, 1 - Math.abs(oy) * 2);
     const want = (camWant || (camWant = new THREE.Vector3())).set(p.x + bx * back + cyz * side, p.y + up, p.z + bz * back - cyx * side);
+    // 壁: 後ろから追う視点(すぐ後ろ・近く)では、置きたい所が建物や擁壁の向こうなら、乗り手の頭から見て
+    // 当たる所の少し手前へ寄せ、寄せた分だけ少し上げる(上から肩ごしに見る)。寄せた所へも、ふだんのばねで動く
+    const hx = p.x, hy = p.y + 1.45, hz = p.z, chase = vm === "close" || vm === "near";
+    let pullIn = false;
+    if (chase) {
+      CamHit.update(p.x, p.z, real);
+      const f = CamHit.clip(hx, hy, hz, want.x, want.y, want.z, cyz, -cyx, 0.3, 0.35);
+      if (f < 1) {
+        const g = Math.max(0.12, f);
+        want.set(hx + (want.x - hx) * g, hy + (want.y - hy) * g + (1 - g) * 0.8, hz + (want.z - hz) * g);
+        pullIn = true;
+      }
+    }
     if (!s.camPos) s.camPos = want.clone();
-    // 早送りでもカメラが遅れないように、追いつく速さも倍速に合わせる
-    s.camPos.lerp(want, 1 - Math.exp(-real * (orbit.down ? 14 : vm === "close" ? 5 : 3.2) * Math.max(1, s.speedX)));
+    // 早送りでもカメラが遅れないように、追いつく速さも倍速に合わせる。壁の手前へ寄るときは、速めに寄る
+    const inward = pullIn && (s.camPos.x - hx) ** 2 + (s.camPos.z - hz) ** 2 > (want.x - hx) ** 2 + (want.z - hz) ** 2;
+    s.camPos.lerp(want, 1 - Math.exp(-real * (orbit.down ? 14 : inward ? 12 : vm === "close" ? 5 : 3.2) * Math.max(1, s.speedX)));
     if (s.camPos.distanceTo(want) > 30) s.camPos.copy(want);
     camera.position.copy(s.camPos);
+    // ばねが追いつく前に、まだ壁の向こうにいるときは、そのコマだけ壁の手前に置く(s.camPos はそのまま。ばねの動きは変えない)
+    if (chase) {
+      const c = camera.position, f = CamHit.clip(hx, hy, hz, c.x, c.y, c.z, cyz, -cyx, 0.3, 0.3);
+      if (f < 1) c.set(hx + (c.x - hx) * f, hy + (c.y - hy) * f, hz + (c.z - hz) * f);
+    }
     // 回して見ているときは乗り手を、ふだんは少し先を見る
     const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5);
     camera.lookAt(p.x + cyx * la, p.y + 1.2, p.z + cyz * la);
@@ -15873,5 +16107,5 @@ const City = (() => {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
+  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
 })();
