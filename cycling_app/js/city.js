@@ -10389,7 +10389,9 @@ const City = (() => {
         if (e.kind === "car" && e.dir > 0) {
           const rel0 = e.along - s.along, half = (e.obj.userData.size ? e.obj.userData.size[1] / 1.5 : 1.75) / 2;
           const myOff0 = (r ? r.off : 0) - (s.dodge || 0), need = half + 0.3 + 1.0; // 車の半分 + 自分の半分 + あける幅
-          if (rel0 > -14 && rel0 < 7) {
+          // レース・モードでは、後ろで待つ車は12mあける(カメラに車がかぶらないように。スタートの列の後ろでも)
+          const gapB = raceOn() ? 12 : 7;
+          if (rel0 > -gapB - 7 && rel0 < 7) {
             const W = r ? r.W : 4, Lf = r ? r.off + (W >= 4.5 ? 0.9 : Math.max(0.6, W * 0.22)) : 2;
             const minOff = Lf - W + half + 0.15; // 道の右端いっぱい
             const want = Math.min(off, myOff0 - need);
@@ -10397,7 +10399,7 @@ const City = (() => {
             else {
               // よけきれない: 追い越さない
               e.shift = (e.shift || 0) + (Math.max(minOff, want) - off - (e.shift || 0)) * Math.min(1, dt * 3);
-              if (rel0 < 0) v = Math.min(v, rel0 > -7 ? Math.max(0, s.v - 0.5) : s.v + 2);
+              if (rel0 < 0) v = Math.min(v, rel0 > -gapB ? Math.max(0, s.v - 0.5) : s.v + 2);
               else v = Math.max(v, s.v + 2);
             }
           } else e.shift = (e.shift || 0) * Math.max(0, 1 - dt * 1.5);
@@ -16220,6 +16222,8 @@ void main() {
     rival.g.add(nameTag(foe.name, "#ff4455"));
     GB = garageBikers(me, rival);
     for (const b of [me, rival]) b.g.traverse((o) => o.isMesh && (o.castShadow = true));
+    // レース・モード(js/race.js): ハンドル操作・ほかの選手・アイテム・ブーストレーン。オフなら何もしない
+    if (typeof Race !== "undefined") Race.start(raceCtx, !!opts.race);
     if (typeof MonsterArt !== "undefined") MonsterArt.load();
     Battle.deal(sim.ride);
     buildRouteStrip();
@@ -16246,8 +16250,11 @@ void main() {
         clearInterval(iv);
         wait.hidden = true;
         sim.paused = false;
-        ticker(`ライディング・デュエル、アクセラレーション! 相手は${foe.name}`, "you");
-        if (typeof DuelLines !== "undefined") sayLine(DuelLines.accel());
+        if (raceOn()) say("レース、スタートの列についた。信号を見ろ");
+        else {
+          ticker(`ライディング・デュエル、アクセラレーション! 相手は${foe.name}`, "you");
+          if (typeof DuelLines !== "undefined") sayLine(DuelLines.accel());
+        }
         if (!ok) ticker("街を読めていません。道の線だけで走ります", "opp");
       }
     }, 300);
@@ -16267,6 +16274,7 @@ void main() {
     s.grade = Terrain.grade(s.along);
     let F = P / v - 0.5 * 1.2 * 0.32 * s.v * s.v - 0.005 * s.mass * 9.81 * (s.v > 0.05 ? 1 : 0) - s.mass * 9.81 * (s.grade / 100);
     if (s.brake) F -= s.mass * 4;
+    if (raceOn()) F += Race.accel(s, dt) * s.mass; // レース: ダッシュ・スリップストリーム・ふらつき
     // 曲がり角では、曲がれる速さまで自動で落とす(角の半径から決めた速さに、手前からゆっくりブレーキ。角を出たら、こいで加速)
     const turn = cornerV(s.along, s.dodge || 0);
     // 信号: 主人公とライバルは信号待ちをしない(赤でもそのまま進む。信号は街の車と人だけが守る)
@@ -16651,6 +16659,15 @@ void main() {
     c.beginPath();
     c.arc(gx, gy - 11 * dpr, 2.3 * dpr, 0, Math.PI * 2);
     c.fill();
+    // レース・モードのほかの選手(ジャージの色の小さな丸)
+    if (raceOn())
+      Race.dots((x, z, col) => {
+        const [ax, ay] = toPx(x, z);
+        c.fillStyle = col;
+        c.beginPath();
+        c.arc(ax, ay, 3.6 * dpr, 0, Math.PI * 2);
+        c.fill();
+      });
     // ライバル(赤い丸)
     const r = riderPos(sim.rAlong, 1.1), [rx, ry] = toPx(r.x, r.z);
     c.fillStyle = "#ff4455";
@@ -17104,6 +17121,32 @@ void main() {
     sfx: (n, d, a) => sfx(n, d, a),
     $: (id) => $(id),
   };
+  // レース・モード(js/race.js)に渡すもの(ゲッター)
+  const raceOn = () => typeof Race !== "undefined" && Race.on();
+  const raceCtx = {
+    get sim() { return sim; },
+    get scene() { return scene; },
+    get camera() { return camera; },
+    get me() { return me; },
+    get rival() { return rival; },
+    get THREE() { return T(); },
+    get Roads() { return Roads; },
+    get Traffic() { return Traffic; },
+    get Trains() { return Trains; },
+    get Terrain() { return Terrain; },
+    otCtx,
+    routeLen: () => route.length,
+    foeName: () => Battle.foeOf(Battle.state(sim.ride)).name,
+    riderPos: (a, sd) => riderPos(a, sd),
+    placeBiker: (b, a, sd, dt, v, ped) => placeBiker(b, a, sd, dt, v, ped),
+    makeBiker: (c1, c2) => makeBiker(c1, c2),
+    nameTag: (t, c) => nameTag(t, c),
+    cornerV: (a, sd) => cornerV(a, sd),
+    banner: (t, sec) => banner(t, sec),
+    ticker: (t, sd) => ticker(t, sd),
+    audio: () => Bgm.ctx(),
+    $: (id) => $(id),
+  };
   function loop() {
     if (!running) return;
     raf = requestAnimationFrame(loop);
@@ -17115,7 +17158,9 @@ void main() {
       const n = s.speedX;
       for (let i = 0; i < n; i++) {
         physics(real);
-        stepDuel();
+        // レース・モードでは、カードのデュエルは止める(画面をすっきりさせて、レースに集中する)
+        if (raceOn()) Race.step(real);
+        else stepDuel();
         if (s.paused) break;
       }
       if (s.along >= route.length - 0.5) finish();
@@ -17127,9 +17172,11 @@ void main() {
     if (photoMore && !G3.on() && (s.phT = (s.phT || 0) + real) > 0.15) (s.phT = 0), wantPhotos(s.along);
     Perf.lap("街の予約");
     // 道の端の人をよける(なめらかに右へ寄って、また左へ戻る)
-    s.dodge = (s.dodge || 0) + (Traffic.dodge(s.along) - (s.dodge || 0)) * Math.min(1, real * s.speedX * 3);
+    // レース・モードでは、横の位置は自分のハンドル操作(js/race.js)
+    if (raceOn()) s.dodge = Race.side();
+    else s.dodge = (s.dodge || 0) + (Traffic.dodge(s.along) - (s.dodge || 0)) * Math.min(1, real * s.speedX * 3);
     const p = placeBiker(me, s.along, s.dodge, real * s.speedX, s.v, (s.auto || s.pedal) && !s.brake && !s.paused);
-    placeBiker(rival, s.rAlong, 1.1, real * s.speedX, s.rV, !s.paused);
+    placeBiker(rival, s.rAlong, raceOn() ? Race.rivalSide() : 1.1, real * s.speedX, s.rV, !s.paused);
     if (G3.on()) rival.g.position.y = G3.rivalY();
     const myPed = (s.auto || s.pedal) && !s.brake && !s.paused && !s.done;
     const mySp = myPed && s.sprint && s.stamina > 0.02;
@@ -17204,6 +17251,8 @@ void main() {
     camera.lookAt(p.x + cyx * la, p.y + 1.2, p.z + cyz * la);
     camera.fov = s.vw[4] + Math.min(16, s.v * 1.1);
     camera.updateProjectionMatrix();
+    // レース・モード: ほかの選手・カプセル・ブーストレーン・アイテムの見た目と表示(ダッシュ中は視野を広げる)
+    if (raceOn()) Race.frame(real, p);
     // ライバルを抜き去ったときの演出(js/overtake.js)。カメラを決めたあと・描く前に
     if (typeof Overtake !== "undefined") Overtake.frame(real, p, otCtx);
     rideAudio(real, p, myPed, mySp);
@@ -17338,20 +17387,21 @@ void main() {
     s.done = true;
     const v = Battle.verdict(Battle.state(s.ride));
     const first = s.along >= s.rAlong;
+    const rc = raceOn() ? Race.result() : null; // レースの順位表
     const m = Math.floor(s.t / 60), sec = Math.floor(s.t % 60);
     banner(`ゴール ${m}分${sec}秒`, 4);
     $("ct-result").hidden = false;
     $("ct-result").innerHTML = `<div class="ct-res-box">
       <small>GOAL</small>
-      <h2>${v.winner === "you" ? "デュエルに勝利" : v.winner === "opp" ? "デュエルに敗北" : "デュエルは引き分け"}</h2>
+      <h2>${rc ? rc.title : v.winner === "you" ? "デュエルに勝利" : v.winner === "opp" ? "デュエルに敗北" : "デュエルは引き分け"}</h2>${rc ? rc.html : ""}
       <p>${first ? "ライバルより先にゴール" : "ライバルが先にゴール"} ・ ${m}分${sec}秒 ・ ${(route.length / 1000).toFixed(1)}km ・ 平均 ${((route.length / Math.max(1, s.t)) * KMH).toFixed(1)}km/h</p>
-      <p>LP ${v.you} − ${v.opp}(${v.wins}勝 ${v.losses}敗 / ${v.turns}ターン)</p>
+      ${rc ? "" : `<p>LP ${v.you} − ${v.opp}(${v.wins}勝 ${v.losses}敗 / ${v.turns}ターン)</p>`}
       <p>ライドの得点 ${Traffic.score().toLocaleString()} ・ 抜いた人 ${Traffic.passed()}</p>
       <button class="btn start" id="ct-again">もう一度</button> <a class="btn sub" href="index.html">アプリに戻る</a></div>`;
     $("ct-again").onclick = () => location.reload();
     Bgm.stop();
     rideSound(false);
-    say(v.winner === "you" ? "俺の勝ちだ。いいライディングだったぜ" : "次は必ず追い抜く");
+    say(rc ? (rc.rank === 1 ? "優勝だ。最高のレースだったぜ" : `${rc.rank}位でゴール。次はもっと上を狙う`) : v.winner === "you" ? "俺の勝ちだ。いいライディングだったぜ" : "次は必ず追い抜く");
   }
 
   // ---------- はじめの画面 ----------
@@ -17416,7 +17466,7 @@ void main() {
     $("ct-hud").hidden = false;
     init3D();
     G3.setKey($("ct-gkey").value);
-    start({ rivalKmh: +$("ct-rival").value, auto: $("ct-auto0").checked });
+    start({ rivalKmh: +$("ct-rival").value, auto: $("ct-auto0").checked, race: !!($("ct-race0") && $("ct-race0").checked) });
     $("ct-google").checked = $("ct-google0").checked;
     // ストリートビューで走るときは、Googleの3Dは読まない(画面に出ないのに、回数だけ使ってしまう)
     const sv0 = $("ct-sv0") && $("ct-sv0").checked && !!G3.getKey();
@@ -17697,8 +17747,10 @@ void main() {
         show();
       };
     }
-    const keys = { " ": "pedal", ArrowUp: "pedal", ArrowDown: "brake", Shift: "sprint" };
+    // キー: こぐ = Space・↑・W、ブレーキ = ↓・S、スプリント = Shift(レースの左右とアイテムは js/race.js、操作の説明は js/keyguide.js)
+    const keys = { " ": "pedal", ArrowUp: "pedal", w: "pedal", W: "pedal", ArrowDown: "brake", s: "brake", S: "brake", Shift: "sprint" };
     window.addEventListener("keydown", (e) => {
+      if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== "checkbox") return;
       if (sim && keys[e.key]) (sim[keys[e.key]] = true), e.key === "Shift" && (sim.pedal = true), e.preventDefault();
     });
     window.addEventListener("keyup", (e) => {

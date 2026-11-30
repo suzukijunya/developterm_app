@@ -73,7 +73,7 @@ const Overtake = (() => {
     // 見出し: 斜めに滑り込む「OVERTAKE!」と「抜き去った!」、今のリード
     const ta = Math.min(1, st.t / 0.22), ease = 1 - Math.pow(1 - ta, 3);
     const out = a > 0.8 ? (a - 0.8) / 0.2 : 0;
-    const fs = Math.min(W * (you ? 0.13 : 0.09), H * 0.11);
+    const fs = Math.min(W * (you ? 0.13 : 0.09), H * 0.11) * (st.small ? 0.7 : 1);
     const slide = (1 - ease) * W * 0.6 * (you ? 1 : -1) - out * W * 0.4 * (you ? -1 : 1);
     g.save();
     g.globalAlpha = Math.max(0, 1 - out);
@@ -99,7 +99,7 @@ const Overtake = (() => {
     g.fillStyle = tg;
     g.fillText(t1, 0, 0);
     const gap = ctx.sim ? ctx.sim.along - ctx.sim.rAlong : 0;
-    const sub = (you ? "抜き去った!  " : "抜き返された…  ") + (Math.round(gap) >= 0 ? `リード +${Math.max(0, Math.round(gap))} m` : `ビハインド ${Math.round(gap)} m`);
+    const sub = st.sub || (you ? "抜き去った!  " : "抜き返された…  ") + (Math.round(gap) >= 0 ? `リード +${Math.max(0, Math.round(gap))} m` : `ビハインド ${Math.round(gap)} m`);
     g.font = `800 ${(fs * 0.36).toFixed(0)}px system-ui, "Hiragino Sans", sans-serif`;
     g.lineWidth = fs * 0.05;
     g.strokeText(sub, 0, fs * 0.85);
@@ -272,11 +272,23 @@ const Overtake = (() => {
       if (cv) cv.dataset.on = st ? "1" : "";
     }
   }
+  // ほかの選手(レース・モードの js/race.js)を抜いたとき: 少し小さめの見出しと、風の帯・ズーム(モンスターはひるまない)
+  // sub: 見出しの下の文。obj: 抜いた相手の3Dの物(カメラを傾ける向き)
+  function pass(sub, obj, ctx) {
+    const s = ctx.sim;
+    if (!s || st) return;
+    if (s.speedX >= 5 || reduce()) return ctx.banner && ctx.banner(sub, 1.4);
+    const R = Math.random;
+    st = { side: "you", t: 0, lite: false, small: true, sub, clean: chk(ctx, "ct-clean", false), roll: 0, mons: [], lines: Array.from({ length: 90 }, () => ({ a: R() * Math.PI * 2, r: R(), w: 1 + R() * 3, al: 0.35 + R() * 0.45, c: R() < 0.4, ph: R() * 6 })) };
+    const p = hist[0];
+    if (p && obj) st.roll = (obj.position.x - p.x) * -p.tz + (obj.position.z - p.z) * p.tx >= 0 ? 0.6 : -0.6;
+    if (ctx.sfx) ctx.sfx("whoosh", 0, st.roll > 0 ? -1 : 1), ctx.sfx("sweep", 0.12);
+  }
   // 試しに鳴らす(開発用): Overtake.test("you")
   function test(side, ctx) {
     fire(side || "you", ctx);
   }
-  return { frame, test, active: () => !!st, slow: (k) => (slow = k), seek: (t) => st && (st.t = t), dbg: () => ({ behind: arm.behind, ahead: arm.ahead, prevGap: arm.prevGap, h: hist.length, n: nFrame }) };
+  return { frame, test, pass, active: () => !!st, slow: (k) => (slow = k), seek: (t) => st && (st.t = t), dbg: () => ({ behind: arm.behind, ahead: arm.ahead, prevGap: arm.prevGap, h: hist.length, n: nFrame }) };
 })();
 
 if (typeof module !== "undefined") module.exports = Overtake;
