@@ -15535,13 +15535,15 @@ void main() {
           c0: U(new THREE.Vector4()), c1: U(new THREE.Vector4()), c2: U(new THREE.Vector4()),
           q0: U(new THREE.Vector4()), q1: U(new THREE.Vector4()), q2: U(new THREE.Vector4()),
           uO: U(new THREE.Vector3()), uEye: U(new THREE.Vector3()), uFade: U(0), uTex: U(256), uScrH: U(720), uShops: popU.uShops,
+          uPost: U(0), // きれいな絵づくり(js/post.js)の中で描くときは、仕上げの色の処理を通っても写真の色のままになるよう、逆の計算をして渡す
         },
         vertexShader: VS,
         // その点が、写真を撮った場所から見てどの向きにあるかで、写真のどこを貼るかを決める(北=-z・東=+x)
         // c: 撮った場所(カメラからの差)と向き。q: x=いまの重み、y=控えとして使える度合い(読み込み・入れかわりで、なめらかに増減)、z=写真の幅(画素)、w=使うか
         fragmentShader: `uniform sampler2D t0; uniform sampler2D t1; uniform sampler2D t2; uniform samplerCube d0; uniform samplerCube d1; uniform samplerCube d2;
           uniform vec4 c0; uniform vec4 c1; uniform vec4 c2; uniform vec4 q0; uniform vec4 q1; uniform vec4 q2;
-          uniform vec3 uEye; uniform float uFade; uniform float uTex; uniform float uScrH;
+          uniform vec3 uEye; uniform float uFade; uniform float uTex; uniform float uScrH; uniform float uPost;
+          ${typeof Post !== "undefined" && Post.INV_GLSL ? Post.INV_GLSL : "vec3 postInv(vec3 c, float e){ return c; }"}
           varying vec3 vR;
           vec3 nn;
           // 距離の絵の1点: 撮った場所から、この向きでいちばん手前にある面までの距離とくらべる(0〜1でなめらかに)
@@ -15622,7 +15624,8 @@ void main() {
             float sw = p0.a + p1.a + p2.a;
             float al = max(a0, max(a1, a2)) * uFade;
             if (sw < 1e-5 || al < 0.004) discard;
-            gl_FragColor = vec4((p0.rgb * p0.a + p1.rgb * p1.a + p2.rgb * p2.a) / sw, al);
+            vec3 oc = (p0.rgb * p0.a + p1.rgb * p1.a + p2.rgb * p2.a) / sw;
+            gl_FragColor = vec4(uPost > 0.0 ? postInv(oc, uPost) : oc, al);
           }`,
       });
       // 距離を測るための材質(写真を撮った場所から、まわりの面までの距離を6方向ぶん撮る)
@@ -15807,6 +15810,7 @@ void main() {
       u.uO.value.copy(cp);
       u.uEye.value.copy(eye).sub(cp);
       u.uFade.value = Math.min(1, fadeAll);
+      u.uPost.value = typeof Post !== "undefined" && Post.drawing() ? Post.exposure() : 0;
       u.uTex.value = (use[0] && use[0].res) || RES();
       // 画面の高さ(点)。写真がどれくらい引きのばされているかを、画面に対する大きさで決める(画面の細かさによらず同じ見え方に)
       u.uScrH.value = renderer.getDrawingBufferSize(tmpV2 || (tmpV2 = new (T().Vector2)())).y || 720;
@@ -15849,6 +15853,52 @@ void main() {
       _wm: () => wmark,
     };
   })();
+  // ---------- きれいな絵づくり(js/post.js): 陰・明かりのにじみ・色の仕上げ。PCは最初から入、スマホは切 ----------
+  // 設定の「きれいな絵づくり」で入/切。使えない端末(WebGL2なし等)では、入れても今までどおりに描く
+  const Pretty = (() => {
+    const has = () => typeof Post !== "undefined";
+    const LIGHT = { day: [1.55, 0.68], dusk: [1.5, 0.78], night: [1.2, 0.85] }; // [太陽, 空からの光] の倍率
+    let on = false;
+    try {
+      const phone = innerWidth < 900 || (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches);
+      on = !phone;
+      const v = localStorage.getItem("city_pretty");
+      if (v === "1" || v === "0") on = v === "1";
+    } catch (e) {}
+    function init() {
+      if (!has() || !renderer) return;
+      Post.init(renderer, T());
+      Post.onFail = () => {
+        if ($("ct-pretty")) ($("ct-pretty").checked = false), ($("ct-pretty").disabled = true);
+        apply();
+      };
+      Post.set(on);
+    }
+    // 街の側の合わせ: 明かり(街灯の灯具)は、にじみが出るように「まぶしい明るさ」にする
+    function apply() {
+      if (!has()) return;
+      Post.setTime(timeMode, lights.sun && lights.sun.userData.dir);
+      if (LAMP) lampTime(timeMode);
+      // 日なたと日かげの差をはっきりさせる(太陽を強く、空からの回りこみを弱く)。切のときは元の明るさ
+      const c = TIMES[timeMode] || TIMES.day, k = Pretty.on() ? LIGHT[timeMode] || [1, 1] : [1, 1];
+      if (lights.sun) lights.sun.intensity = c.sun[1] * k[0];
+      if (lights.hemi) lights.hemi.intensity = c.hemi[2] * k[1];
+    }
+    return {
+      init,
+      time: apply,
+      on: () => on && has() && !Post.failed(),
+      set(v) {
+        if (!has()) return;
+        on = !!v;
+        try {
+          localStorage.setItem("city_pretty", on ? "1" : "0");
+        } catch (e) {}
+        Post.set(on);
+        apply();
+      },
+    };
+  })();
   const TIMES = {
     day: { sky: [[0, "#3f7fd0"], [0.5, "#8fbbe8"], [0.7, "#d6e4f0"], [1, "#e4ebf0"]], fog: 0xc9d6e2, near: 220, far: 1100, hemi: [0xe6efff, 0x8a8478, 1.05], sun: [0xfff4e2, 1.1, [-0.35, 0.8, 0.45]], glow: 0, win: 0, ground: 0x3b3d40, photo: 0xffffff },
     dusk: { sky: [[0, "#0b1230"], [0.45, "#27306a"], [0.62, "#b0567a"], [0.72, "#f0a060"], [1, "#f0a060"]], fog: 0x6a4a66, near: 120, far: 620, hemi: [0xaab4ff, 0x3a3038, 0.85], sun: [0xffb070, 0.9, [-0.6, 0.35, 0.5]], glow: 0.85, win: 0.75, ground: 0x23272b, photo: 0xb8aab4 },
@@ -15881,6 +15931,7 @@ void main() {
   function lampTime(m) {
     const L = lampMats(), on = m === "night" ? 1 : m === "dusk" ? 0.55 : 0;
     L.head.color.setHex(on ? 0xfff4dc : 0x55575b);
+    if (on && Pretty.on()) L.head.color.multiplyScalar(m === "night" ? 3.2 : 2.2); // きれいな絵づくり: 灯具をまぶしく(光がにじむ)
     L.pool.opacity = on * 0.6;
     L.halo.opacity = on * 0.85;
     L.pool.visible = L.halo.visible = on > 0;
@@ -15981,6 +16032,7 @@ void main() {
     lights.sun.position.set(...c.sun[2]);
     const sd = new THREE.Vector3(...c.sun[2]).normalize();
     lights.sun.userData.dir = [sd.x, sd.y, sd.z];
+    Pretty.time();
     if (mats) {
       mats.bld.emissiveIntensity = c.glow;
       for (const f of mats.fac) f.emissiveIntensity = c.win;
@@ -16027,6 +16079,7 @@ void main() {
     renderer.toneMappingExposure = 1.25;
     orbitInit(renderer.domElement);
     el.appendChild(renderer.domElement);
+    Pretty.init();
     scene = new THREE.Scene();
     scene.fog = new THREE.Fog(0x6a4a66, 120, 620);
     lights.hemi = new THREE.HemisphereLight(0xaab4ff, 0x3a3038, 0.85);
@@ -17205,7 +17258,13 @@ void main() {
     if (renderer.shadowMap.enabled) (renderer.shadowMap.autoUpdate = false), (renderer.shadowMap.needsUpdate = shadowNow);
     // 見せ場(Cinema)が全画面をおおっている間は、下に隠れた3Dの街を描かない(その分、演出がなめらかに動く)
     const cineOn = typeof Cinema !== "undefined" && Cinema.busy();
-    if (!cineOn && !PV.render(p, s, real)) renderer.render(scene, camera);
+    // きれいな絵づくり(js/post.js)が入っているときは、街をいったん別の絵に描いて、陰・にじみ・色の仕上げをかけてから画面に出す
+    const post = !cineOn && typeof Post !== "undefined" && Post.begin();
+    try {
+      if (!cineOn && !PV.render(p, s, real)) renderer.render(scene, camera);
+    } finally {
+      if (post) Post.end(camera);
+    }
     Perf.lap("描く");
     autoRes(real);
     if ((s.hudT = (s.hudT || 0) + real) > 0.12) (s.hudT = 0), hud();
@@ -17566,6 +17625,10 @@ void main() {
     if ($("ct-refl")) {
       $("ct-refl").checked = Refl.on();
       $("ct-refl").onchange = (e) => Refl.set(e.target.checked);
+    }
+    if ($("ct-pretty")) {
+      $("ct-pretty").checked = Pretty.on();
+      $("ct-pretty").onchange = (e) => Pretty.set(e.target.checked);
     }
     // すっきり表示: カードや記録の表示を隠して、景色を広く見る
     if ($("ct-clean")) {
