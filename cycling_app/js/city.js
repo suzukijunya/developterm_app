@@ -11816,9 +11816,11 @@ const City = (() => {
     const SP_SKIN = { voltRhino: "plate" };
     // 形と模様は種類ごとに1回だけ作って、同じ種類のモンスターで使い回す
     const GEO = new Map(), TEXC = new Map();
+    // STATIC: 使い回す形(動かない形)。BAKE / BGEO: 動かない部品を1つにまとめた結果(同じカードなら使い回す)
+    const STATIC = new WeakSet(), BAKE = new Map(), BGEO = new Map();
     const G = (key, f) => {
       let g = GEO.get(key);
-      if (!g) GEO.set(key, (g = f()));
+      if (!g) (GEO.set(key, (g = f())), STATIC.add(g));
       return g;
     };
     // 模様の画像(白黒。色は材質の色を掛ける)
@@ -11927,22 +11929,50 @@ const City = (() => {
         vein(128, 150, 0, 2, 0);
       },
       plate(c, r) {
-        c.fillStyle = "#c6c6c6";
+        c.fillStyle = "#d4d4d4";
         c.fillRect(0, 0, 256, 256);
-        for (let i = 0; i < 500; i++) {
+        // ヘアライン(みがいた金属の細いすじ)
+        for (let i = 0; i < 900; i++) {
           const v = r() < 0.5 ? 0 : 255;
-          c.fillStyle = `rgba(${v},${v},${v},0.07)`;
-          c.fillRect(r() * 256, r() * 256, 20 + r() * 80, 1);
+          c.fillStyle = `rgba(${v},${v},${v},0.05)`;
+          c.fillRect(r() * 256, r() * 256, 30 + r() * 120, 1);
         }
-        const P = [[6, 6, 116, 116], [134, 6, 116, 76], [134, 94, 116, 156], [6, 134, 116, 116]];
-        for (const [x, y, w, h] of P) {
-          c.strokeStyle = "#1c1c1c";
-          c.lineWidth = 4;
-          c.strokeRect(x, y, w, h);
-          c.strokeStyle = "rgba(255,255,255,0.8)";
-          c.lineWidth = 1.2;
-          c.strokeRect(x + 3.5, y + 3.5, w - 7, h - 7);
-          for (const [rx, ry] of [[x + 12, y + 12], [x + w - 12, y + 12], [x + 12, y + h - 12], [x + w - 12, y + h - 12]]) ((c.fillStyle = "#222"), c.beginPath(), c.arc(rx, ry, 4, 0, 7), c.fill(), (c.fillStyle = "#eee"), c.beginPath(), c.arc(rx - 1, ry - 1, 1.6, 0, 7), c.fill());
+        // 板の合わせ目: 幅のあるやわらかい溝(法線の画像にすると面取りに見える)と、ふちの細い光
+        const groove = (x0, y0, x1, y1) => {
+          for (const [w, al] of [[11, 0.14], [6, 0.3], [2.2, 0.95]]) ((c.strokeStyle = `rgba(16,16,16,${al})`), (c.lineWidth = w), c.beginPath(), c.moveTo(x0, y0), c.lineTo(x1, y1), c.stroke());
+          const nx = y1 === y0 ? 0 : 4.5, ny = y1 === y0 ? 4.5 : 0;
+          ((c.strokeStyle = "rgba(255,255,255,0.55)"), (c.lineWidth = 1.1), c.beginPath(), c.moveTo(x0 + nx, y0 + ny), c.lineTo(x1 + nx, y1 + ny), c.stroke());
+        };
+        for (const e of [0, 256]) (groove(e, 0, e, 256), groove(0, e, 256, e));
+        groove(0, 152, 256, 152);
+        groove(128, 0, 128, 152);
+        // 鋲は合わせ目の角にだけ
+        for (const [rx, ry] of [[16, 16], [112, 16], [144, 16], [240, 16], [16, 168], [240, 168]]) {
+          const g = c.createRadialGradient(rx - 1.2, ry - 1.2, 0.5, rx, ry, 5);
+          g.addColorStop(0, "#fff");
+          g.addColorStop(0.5, "#aaa");
+          g.addColorStop(1, "#333");
+          c.fillStyle = g;
+          c.beginPath();
+          c.arc(rx, ry, 4.2, 0, 7);
+          c.fill();
+        }
+      },
+      // 角・爪・歯: 根元から先へ(下→上)。成長の輪と、たてのすじ。先は少し色が濃い
+      horn(c, r) {
+        const g = c.createLinearGradient(0, 256, 0, 0);
+        g.addColorStop(0, "#b9b9b9");
+        g.addColorStop(0.18, "#f4f4f4");
+        g.addColorStop(0.7, "#ffffff");
+        g.addColorStop(1, "#a8a8a8");
+        c.fillStyle = g;
+        c.fillRect(0, 0, 256, 256);
+        for (let y = 250; y > 60; y -= 7 + r() * 9) ((c.strokeStyle = `rgba(30,30,30,${0.1 + r() * 0.22})`), (c.lineWidth = 1 + r() * 2), c.beginPath(), c.moveTo(0, y), c.bezierCurveTo(80, y + 4, 170, y - 4, 256, y), c.stroke());
+        for (let i = 0; i < 70; i++) {
+          const x = r() * 256;
+          c.strokeStyle = `rgba(${r() < 0.5 ? "0,0,0" : "255,255,255"},0.1)`;
+          c.lineWidth = 1 + r() * 2;
+          for (const dx of [0, -256]) (c.beginPath(), c.moveTo(x + dx, 256), c.lineTo(x + dx + (r() - 0.5) * 14, 0), c.stroke());
         }
       },
       // 鎧・機械の光る線
@@ -12090,21 +12120,169 @@ const City = (() => {
       let base = TEXC.get(kind);
       if (!base) {
         const cv = document.createElement("canvas");
-        cv.width = cv.height = 256;
+        // 4Kで近くに寄ってもぼやけないよう、2倍の細かさで描く(描く側の座標は256のまま)
+        cv.width = cv.height = 512;
         let sd = 11;
         const r = () => (sd = (Math.imul(sd, 1103515245) + 12345) >>> 0) / 4294967296;
-        PAINT[kind](cv.getContext("2d"), r);
+        const c2 = cv.getContext("2d", { willReadFrequently: true });
+        c2.scale(2, 2);
+        PAINT[kind](c2, r);
         base = new THREE.CanvasTexture(cv);
         base.wrapS = base.wrapT = THREE.RepeatWrapping;
         base.encoding = THREE.sRGBEncoding;
-        base.anisotropy = 4;
+        base.anisotropy = 8;
+        base.userData = { kind, rx: 1, ry: 1 };
         TEXC.set(kind, base);
+      }
+      const t = base.clone();
+      t.repeat.set(rx, ry);
+      t.userData = { kind, rx, ry };
+      t.needsUpdate = true;
+      TEXC.set(key, t);
+      return t;
+    }
+    // 模様の明るさを高さとみなして作る画像。what = "n": でこぼこの向き(法線。光の当たり方が細かく変わる) / "r": つやのむら(くぼみはつやが消える)
+    function dtex(kind, rx, ry, what) {
+      const key = what + ":" + kind + "|" + rx + "|" + ry;
+      if (TEXC.has(key)) return TEXC.get(key);
+      const THREE = T();
+      let base = TEXC.get(what + ":" + kind);
+      if (!base) {
+        tex(kind);
+        const src = TEXC.get(kind).image, W = src.width, d = src.getContext("2d").getImageData(0, 0, W, W).data;
+        const cv = document.createElement("canvas");
+        cv.width = cv.height = W;
+        const c = cv.getContext("2d"), im = c.createImageData(W, W), o = im.data;
+        const h = (x, y) => d[(((y + W) % W) * W + ((x + W) % W)) * 4] / 255;
+        for (let y = 0; y < W; y++)
+          for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            if (what === "n") {
+              const ks = (1.5 * W) / 256, dx = (h(x + 1, y) - h(x - 1, y) + (h(x + 2, y) - h(x - 2, y)) * 0.5) * ks, dy = (h(x, y + 1) - h(x, y - 1) + (h(x, y + 2) - h(x, y - 2)) * 0.5) * ks, l = 1 / Math.hypot(dx, dy, 1);
+              o[i] = (-dx * l * 0.5 + 0.5) * 255;
+              o[i + 1] = (dy * l * 0.5 + 0.5) * 255;
+              o[i + 2] = (l * 0.5 + 0.5) * 255;
+            } else o[i] = o[i + 1] = o[i + 2] = (1 - 0.42 * h(x, y)) * 255;
+            o[i + 3] = 255;
+          }
+        c.putImageData(im, 0, 0);
+        base = new THREE.CanvasTexture(cv);
+        base.wrapS = base.wrapT = THREE.RepeatWrapping;
+        base.anisotropy = 8;
+        TEXC.set(what + ":" + kind, base);
       }
       const t = base.clone();
       t.repeat.set(rx, ry);
       t.needsUpdate = true;
       TEXC.set(key, t);
       return t;
+    }
+    // 目の画像: 球の上の極(+y)がひとみの中心。虹彩のすじ・ふちの暗い輪・ひとみ(たて長 or 丸)・光の点
+    function eyeTex(slit) {
+      const key = "eye:" + (slit ? 1 : 0);
+      if (TEXC.has(key)) return TEXC.get(key);
+      const W = 256, H = 128, cv = document.createElement("canvas");
+      cv.width = W;
+      cv.height = H;
+      const c = cv.getContext("2d"), im = c.createImageData(W, H), o = im.data;
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const th = ((y + 0.5) / H) * Math.PI, ph = ((x + 0.5) / W) * 6.2832, rr = th < Math.PI / 2 ? Math.sin(th) : 2, px = -Math.cos(ph) * rr, pz = Math.sin(ph) * rr;
+          let v = 0.07;
+          if (rr < 0.74) {
+            const st = 0.5 + 0.5 * Math.sin(ph * 23 + Math.sin(ph * 7) * 2), q = rr / 0.74;
+            v = (0.5 + 0.5 * Math.sin(q * 3.0)) * (0.72 + 0.28 * st) * (q > 0.86 ? 1 - (q - 0.86) * 5.5 : 1);
+            const pu = slit ? Math.hypot(px / 0.11, pz / 0.56) : rr / 0.3;
+            if (pu < 1) v = 0.0;
+            else if (pu < 1.25) v *= (pu - 1) * 4;
+          }
+          const g1 = Math.hypot(px - 0.2, pz + 0.26), g2 = Math.hypot(px + 0.16, pz - 0.2);
+          if (g1 < 0.13) v = Math.max(v, 1.6 * (1 - g1 / 0.13));
+          if (g2 < 0.06) v = Math.max(v, 1 - g2 / 0.06);
+          const i = (y * W + x) * 4;
+          o[i] = o[i + 1] = o[i + 2] = Math.min(255, v * 255);
+          o[i + 3] = 255;
+        }
+      c.putImageData(im, 0, 0);
+      const t = new (T().CanvasTexture)(cv);
+      t.encoding = T().sRGBEncoding;
+      t.anisotropy = 4;
+      TEXC.set(key, t);
+      return t;
+    }
+    // ---- 材質に足す見た目(どの材質にも同じ書き足しをする) ----
+    // ふちの光(建物や夜空にとけこまない)・背の濃い色・光る線の明滅・翼を透ける日の光・現れる/消えるときの欠け方・打たれたときの光
+    const FX_PARS = `
+varying vec3 vMonW;
+varying vec3 vMonL;
+uniform float uVis, uMix, uMonY, uMonH, uPulse, uFlash, uRimK, uFill;
+uniform vec3 uRimC, uFlashC, uTone;
+float monE = 0.0;
+float monN(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float n = dot(i, vec3(1.0, 57.0, 113.0));
+  vec4 a = fract(sin(vec4(n, n + 1.0, n + 57.0, n + 58.0)) * 43758.5453), b = fract(sin(vec4(n + 113.0, n + 114.0, n + 170.0, n + 171.0)) * 43758.5453);
+  vec4 c = mix(a, b, f.z);
+  vec2 d = mix(c.xy, c.zw, f.y);
+  return mix(d.x, d.y, f.x);
+}`;
+    const FX_CUT = `
+if (uVis < 1.19) {
+  float mh = clamp((vMonW.y - uMonY) / uMonH, 0.0, 1.0), mn = monN(vMonL * 15.0) * 0.6 + monN(vMonL * 41.0) * 0.4;
+  float me = mix(mh, mn, uMix) * 0.82 + mn * 0.18;
+  if (me > uVis) discard;
+  monE = smoothstep(0.09, 0.0, uVis - me);
+}`;
+    const FX_TONE = `
+#ifdef MON_TONE
+diffuseColor.rgb *= mix(vec3(1.0), uTone, smoothstep(-0.15, 0.8, inverseTransformDirection(normal, viewMatrix).y));
+#endif`;
+    const FX_LIT = `
+{
+  float mfr = pow(1.0 - saturate(abs(dot(normalize(vViewPosition), normal))), 3.0);
+  #ifdef MON_SSS
+  mfr *= 0.25;
+  #endif
+  outgoingLight += uRimC * mfr * uRimK;
+  #if defined(MON_SSS) && NUM_DIR_LIGHTS > 0
+  outgoingLight += diffuseColor.rgb * directionalLights[0].color * saturate(dot(-normal, directionalLights[0].direction)) * 0.5;
+  #endif
+  outgoingLight += diffuseColor.rgb * uFill;
+  outgoingLight = mix(outgoingLight, uFlashC, uFlash);
+  outgoingLight += uRimC * monE * 7.0;
+}`;
+    const FX_FLAT = `
+outgoingLight = mix(outgoingLight, uFlashC, uFlash * 0.6);
+outgoingLight += uRimC * monE * 7.0;`;
+    function fx(mat, U) {
+      if (mat.userData.fxOn) return;
+      mat.userData.fxOn = true;
+      if (mat.isSpriteMaterial) {
+        mat.onBeforeCompile = (sh) => {
+          sh.uniforms.uFade = U.uFade;
+          sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uFade;").replace("#include <output_fragment>", "diffuseColor.a *= uFade;\n#include <output_fragment>");
+        };
+        mat.customProgramCacheKey = () => "monfx:s";
+        return;
+      }
+      const lit = !!(mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial), f = mat.userData.fxf || {};
+      if (!lit && !mat.isMeshBasicMaterial) return;
+      const def = (mat.defines = mat.defines || {});
+      if (lit && f.tone) def.MON_TONE = 1;
+      if (lit && f.sss) def.MON_SSS = 1;
+      if (lit && mat.emissiveMap) def.MON_PULSE = 1;
+      const tone = { value: f.tone || new (T().Color)(1, 1, 1) };
+      mat.onBeforeCompile = (sh) => {
+        for (const k of ["uVis", "uMix", "uMonY", "uMonH", "uPulse", "uFlash", "uFlashC", "uRimC", "uRimK", "uFill"]) sh.uniforms[k] = U[k];
+        sh.uniforms.uTone = tone;
+        sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vMonW;\nvarying vec3 vMonL;").replace("#include <project_vertex>", "#include <project_vertex>\nvMonL = position;\nvMonW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        let fs = sh.fragmentShader.replace("#include <common>", "#include <common>" + FX_PARS).replace("#include <clipping_planes_fragment>", "#include <clipping_planes_fragment>" + FX_CUT);
+        if (lit) fs = fs.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>" + FX_TONE).replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n#ifdef MON_PULSE\ntotalEmissiveRadiance *= uPulse;\n#endif").replace("#include <output_fragment>", FX_LIT + "\n#include <output_fragment>");
+        else fs = fs.replace("#include <output_fragment>", FX_FLAT + "\n#include <output_fragment>");
+        sh.fragmentShader = fs;
+      };
+      mat.customProgramCacheKey = () => "monfx:" + (lit ? 1 : 0);
     }
     // ぼんやりした光の玉(目・核のまわり)
     function glowTex() {
@@ -12162,12 +12340,14 @@ const City = (() => {
         }
       return geoOf(pos, nor, uv, idx);
     }
-    // いくつもの形を1つにまとめる(歯・とげ・羽などの細かい部品を1回で描くため)
+    // いくつもの形を1つにまとめる(歯・とげ・羽などの細かい部品を1回で描くため)。
+    // parts = [形, 行列, 骨の番号, 裏返すか]。骨の番号があれば、頂点ごとに「どの骨について動くか」も書きこむ
     function merge(parts) {
-      const THREE = T(), pos = [], nor = [], uv = [], idx = [], v = new THREE.Vector3(), nm = new THREE.Matrix3();
+      const THREE = T(), pos = [], nor = [], uv = [], idx = [], bone = [], v = new THREE.Vector3(), nm = new THREE.Matrix3();
+      const skin = parts.length && parts[0][2] != null;
       let base = 0;
-      for (const [g, m] of parts) {
-        const p = g.attributes.position, n = g.attributes.normal, t = g.attributes.uv, flip = m.determinant() < 0;
+      for (const [g, m, bi, fl] of parts) {
+        const p = g.attributes.position, n = g.attributes.normal, t = g.attributes.uv, flip = m.determinant() < 0 !== !!fl;
         nm.getNormalMatrix(m);
         for (let i = 0; i < p.count; i++) {
           v.fromBufferAttribute(p, i).applyMatrix4(m);
@@ -12175,6 +12355,7 @@ const City = (() => {
           v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize();
           nor.push(v.x, v.y, v.z);
           uv.push(t ? t.getX(i) : 0, t ? t.getY(i) : 0);
+          if (skin) bone.push(bi, 0, 0, 0);
         }
         const ix = g.index ? g.index.array : null, cnt = ix ? ix.length : p.count;
         for (let k = 0; k < cnt; k += 3) {
@@ -12183,7 +12364,14 @@ const City = (() => {
         }
         base += p.count;
       }
-      return geoOf(pos, nor, uv, idx);
+      const out = geoOf(pos, nor, uv, idx);
+      if (skin) {
+        out.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(bone, 4));
+        const w = new Float32Array(bone.length);
+        for (let i = 0; i < w.length; i += 4) w[i] = 1;
+        out.setAttribute("skinWeight", new THREE.BufferAttribute(w, 4));
+      }
+      return out;
     }
     // 膜: 付け根 W から、となり合う骨の先どうしの間に張る。ふちは内へえぐれ、中ほどはふくらむ
     function membrane(W, tips, sag, billow) {
@@ -12252,31 +12440,67 @@ const City = (() => {
       const glow = new THREE.Color(pal[1]).offsetHSL(0, 0.2, -0.12).convertSRGBToLinear();
       const gold = m.ace || m.synchro || m.legend, dark = mattr === "闇" || (!ATTR_COL[mattr] && side === "opp");
       const metal = kind === "knight" || kind === "machine";
+      // 格: 0=Lv3まで 1=Lv4〜6 2=Lv7〜9 3=Lv10以上(シンクロ・エースは1つ上) 4=伝説。高いほど金具が豪華になり、輪やかけらをまとう
+      const lv = m.lv || 4;
+      const tier = m.legend ? 4 : Math.min(3, (lv >= 10 ? 3 : lv >= 7 ? 2 : lv >= 4 ? 1 : 0) + (m.ace || m.synchro ? 1 : 0));
+      // このモンスターの材質が共有する値(現れ方・明滅・打たれた光など。走行中に update が動かす)
+      const U = { uVis: { value: 1.2 }, uMix: { value: 0 }, uMonY: { value: 0 }, uMonH: { value: 1 }, uPulse: { value: 1 }, uFlash: { value: 0 }, uFlashC: { value: new THREE.Color(1, 1, 1) }, uRimC: { value: glow.clone().lerp(new THREE.Color(1, 1, 1), 0.08) }, uRimK: { value: 0.3 }, uFill: { value: 0 }, uFade: { value: 1 } };
       // ---- 材質 ----
-      const PM = (o) => new THREE.MeshPhysicalMaterial(Object.assign({ envMapIntensity: 0.9 }, o));
+      // でこぼこは法線の画像で付ける(bumpMap で書いてあるものも、ここで法線とつやのむらに直す)
+      const PM = (o) => {
+        if (o.bumpMap && o.bumpMap.userData && o.bumpMap.userData.kind) {
+          const d = o.bumpMap.userData, k = Math.min(1.8, 0.45 + (o.bumpScale || 0.004) * 75);
+          o.normalMap = dtex(d.kind, d.rx, d.ry, "n");
+          o.normalScale = new THREE.Vector2(k, k);
+          if (!o.roughnessMap) o.roughnessMap = dtex(d.kind, d.rx, d.ry, "r");
+          delete o.bumpMap;
+          delete o.bumpScale;
+        }
+        const fxf = o.fxf;
+        delete o.fxf;
+        const mt = new THREE.MeshPhysicalMaterial(Object.assign({ envMapIntensity: 0.9 }, o));
+        if (fxf) mt.userData.fxf = fxf;
+        return mt;
+      };
       const skinKind = SP_SKIN[sp] || { dragon: "scale", serpent: "scale", bird: "fur", beast: "fur", insect: "chitin", knight: "plate", machine: "plate", golem: "rock", mage: "cloth", spirit: "cloth", crystal: "plate" }[kind];
-      const sk = tex(skinKind, kind === "dragon" || kind === "serpent" ? 6 : 3, kind === "dragon" || kind === "serpent" ? 5 : 3);
+      const scaly = skinKind === "scale" || skinKind === "chitin", furry = skinKind === "fur"; // 毛・羽毛の体は、つやを消してやわらかく光らせる
+      const sk = tex(skinKind, kind === "dragon" || kind === "serpent" ? 4 : 3, kind === "dragon" || kind === "serpent" ? 3 : 3);
       const bright = base.clone().multiplyScalar(1.5);
-      const M1 = PM({ color: bright, map: sk, bumpMap: sk, bumpScale: metal ? 0.004 : 0.008, metalness: metal ? 0.9 : 0.3, roughness: metal ? 0.3 : 0.45, clearcoat: 0.7, clearcoatRoughness: 0.25 }); // 体
+      // 背(上を向いた面)は濃く・少し色相をずらす。腹の明るい色との差で、形がはっきりする
+      const toneC = new THREE.Color().setHSL(0, 0, 1);
+      {
+        const hs = {};
+        base.getHSL(hs);
+        toneC.setHSL((hs.h + (dark ? 0.06 : -0.045) + 1) % 1, 0.75, metal ? 0.42 : 0.3).lerp(new THREE.Color(1, 1, 1), metal ? 0.55 : 0.12);
+      }
+      const M1 = PM({ color: kind === "knight" && !sp ? base.clone().lerp(lin(dark ? 0x565a78 : 0xd4d8e2), 0.62).multiplyScalar(1.35) : bright, map: sk, bumpMap: sk, bumpScale: metal ? 0.004 : furry ? 0.006 : 0.011, metalness: metal ? 0.9 : furry ? 0.05 : 0.3, roughness: metal ? 0.3 : furry ? 0.66 : 0.45, clearcoat: furry ? 0.08 : 0.7, clearcoatRoughness: 0.25, sheen: furry ? 0.45 : 0, sheenRoughness: 0.5, sheenColor: furry ? bright.clone().lerp(lin(0xffffff), 0.2) : lin(0x000000), iridescence: scaly ? 0.14 + 0.08 * tier : 0, iridescenceIOR: 1.6, iridescenceThicknessRange: [180, 520], fxf: { tone: toneC } }); // 体
       const pt = tex("plate", 2, 2);
-      const M2 = PM({ color: gold ? lin(0xe0a938) : base.clone().multiplyScalar(0.3).addScalar(0.02), map: pt, bumpMap: pt, bumpScale: 0.004, metalness: 0.95, roughness: gold ? 0.24 : 0.34, clearcoat: 0.5, clearcoatRoughness: 0.2 }); // 鎧・金具
-      const M3 = PM({ color: lin(dark ? 0x3a3340 : 0xefe4cc), metalness: 0.05, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.15 }); // 角・爪・歯
+      // 金具: 格が上がるほど、鉄 → 鋼 → 白銀 → 金
+      const trim = gold || tier >= 3 ? lin(0xe0a938) : kind === "knight" && !sp && !dark ? base.clone().multiplyScalar(0.3).lerp(lin(0xc79a3e), 0.4 + 0.2 * tier) : tier === 2 ? base.clone().multiplyScalar(0.3).lerp(lin(0xc4c8d6), 0.62) : tier === 1 ? base.clone().multiplyScalar(0.3).lerp(lin(0x6a7080), 0.3) : base.clone().multiplyScalar(0.3).addScalar(0.02);
+      const M2 = PM({ color: trim, map: pt, bumpMap: pt, bumpScale: 0.004, metalness: 0.95, roughness: gold || tier >= 2 ? 0.24 : 0.34, clearcoat: 0.5, clearcoatRoughness: 0.2 }); // 鎧・金具
+      const hn = tex("horn", 1, 1);
+      const M3 = PM({ color: lin(dark ? 0x4a4152 : 0xf6ead0), map: hn, bumpMap: hn, bumpScale: 0.006, metalness: 0.05, roughness: 0.34, clearcoat: 0.9, clearcoatRoughness: 0.15 }); // 角・爪・歯
       const sk2 = tex(skinKind, 2, 8);
-      const M4 = PM({ color: base.clone().lerp(lin(0xf4e8c8), 0.55), map: sk2, bumpMap: sk2, bumpScale: 0.006, metalness: 0.15, roughness: 0.5, clearcoat: 0.4 }); // 腹
+      const M4 = PM({ color: base.clone().lerp(lin(0xf4e8c8), 0.55), map: sk2, bumpMap: sk2, bumpScale: furry ? 0.004 : 0.006, metalness: furry ? 0.03 : 0.15, roughness: furry ? 0.7 : 0.5, clearcoat: furry ? 0.05 : 0.4 }); // 腹
       const GL = new THREE.MeshBasicMaterial({ color: glow.clone().multiplyScalar(1.7) }); // 光る部品
       const BK = new THREE.MeshStandardMaterial({ color: 0x06060a, roughness: 0.6, metalness: 0.2 });
       const GE = PM({ color: base.clone().multiplyScalar(0.35), map: pt, emissive: glow, emissiveIntensity: 2.2, emissiveMap: tex("plateE", 2, 2), metalness: 0.85, roughness: 0.32, clearcoat: 0.5 }); // 光る線の入った鎧
       const mt = tex("membrane");
-      const WG = PM({ color: base.clone().multiplyScalar(1.1).lerp(glow, 0.25), map: mt, bumpMap: mt, bumpScale: 0.006, side: THREE.DoubleSide, metalness: 0.1, roughness: 0.5, clearcoat: 0.3, emissive: glow, emissiveIntensity: 0.22, emissiveMap: mt }); // 膜
+      const WG = PM({ color: base.clone().multiplyScalar(1.1).lerp(glow, 0.25), map: mt, bumpMap: mt, bumpScale: 0.006, side: THREE.DoubleSide, metalness: 0.1, roughness: 0.5, clearcoat: 0.3, emissive: glow, emissiveIntensity: 0.22, emissiveMap: mt, fxf: { sss: 1 } }); // 膜(日の光が透ける)
       const ft = tex("feather");
-      const FT0 = PM({ color: base.clone().lerp(lin(0xffffff), 0.45), map: ft, bumpMap: ft, bumpScale: 0.004, side: THREE.DoubleSide, metalness: 0.1, roughness: 0.5, sheen: 0.6 }); // 風切り羽
-      const FT20 = PM({ color: base.clone().multiplyScalar(0.9).lerp(glow, 0.2), map: ft, bumpMap: ft, bumpScale: 0.004, side: THREE.DoubleSide, metalness: 0.15, roughness: 0.5, emissive: glow, emissiveIntensity: 0.12 }); // 雨おおい羽
+      const FT0 = PM({ color: base.clone().lerp(lin(0xffffff), 0.45), map: ft, bumpMap: ft, bumpScale: 0.004, side: THREE.DoubleSide, metalness: 0.1, roughness: 0.5, sheen: 0.6, fxf: { sss: 1 } }); // 風切り羽
+      const FT20 = PM({ color: base.clone().multiplyScalar(0.9).lerp(glow, 0.2), map: ft, bumpMap: ft, bumpScale: 0.004, side: THREE.DoubleSide, metalness: 0.15, roughness: 0.5, emissive: glow, emissiveIntensity: 0.12, fxf: { sss: 1 } }); // 雨おおい羽
       const FT = FT0, FT2 = FT20;
       const RN = new THREE.MeshBasicMaterial({ color: glow.clone().multiplyScalar(1.4), map: tex("rune", 3, 1), transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }); // 魔法陣
+      // 目: ぬれたつやのある玉に、虹彩とひとみと光の点。暗い所では虹彩が光る
+      const eyeC = glow.clone().lerp(lin(0xffffff), 0.3);
+      const EY = [0, 1].map((k) => PM({ color: eyeC, map: eyeTex(k), emissive: eyeC, emissiveMap: eyeTex(k), emissiveIntensity: 1.1, roughness: 0.06, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.4 }));
       const halos = {};
       const root = new THREE.Group(), anim = [];
       // 飛び方の状態: t=時刻 ph=羽ばたきの位相 amp=羽ばたきの強さ climb=上昇(+)下降(-) turn=旋回 fold=翼のたたみ
-      const S = { t: 0, ph: 0.9, amp: 0.8, climb: 0, turn: 0, fold: 0, w: 3, lift: 0.03 };
+      // heads=頭(相手のほうを向く) lookY/lookP=向く角度 atk=攻撃の構え(0〜1) k=全体の倍率
+      const S = { t: 0, ph: 0.9, amp: 0.8, climb: 0, turn: 0, fold: 0, w: 3, lift: 0.03, heads: [], lookY: 0, lookP: 0, atk: 0, k: 1 };
+      const head = (g) => (S.heads.push(g), g);
       // ---- 部品を置く道具 ----
       const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx, parent = root) => {
         const o = new THREE.Mesh(geo, mat);
@@ -12451,10 +12675,10 @@ const City = (() => {
       // 光る目: くぼみ・光る玉・たて長のひとみ・にじむ光
       const eye = (par, x, y, z, r, slit = true) => {
         for (const sg of [-1, 1]) {
-          add(sph, BK, x - r * 0.2, y, sg * (z - r * 0.5), 0, 0, 0, r * 1.35, r * 1.2, r * 0.7, par);
-          add(sph, GL, x, y, sg * z, 0, 0, 0, r, r * 0.85, r * 0.7, par);
-          if (slit) add(sph, BK, x + r * 0.35, y, sg * (z + r * 0.5), 0, 0, 0, r * 0.22, r * 0.7, r * 0.3, par);
-          halo(par, x, y, sg * (z + r), r * 9, 0.6);
+          add(sph, BK, x - r * 0.2, y, sg * (z - r * 0.55), 0, 0, 0, r * 1.5, r * 1.3, r * 0.7, par);
+          // 玉の上の極(ひとみ)を、外・少し前・少し上へ向ける
+          put(sph, EY[slit ? 1 : 0], [x, y, sg * (z - r * 0.1)], [1, 0, -sg * 0.3], [0.3, 0.14, sg], r * 1.2, r * 0.8, r * 1.05, par);
+          halo(par, x, y, sg * (z + r), r * 5, 0.3);
         }
       };
       const claws = (par, p, d, u, len, n = 3, spread = 0.5, mat = M3) => {
@@ -12789,7 +13013,7 @@ const City = (() => {
               add(sph, M4, 0.035, -ra * 0.35, 0, 0, 0, 0, 0.045, ra * 0.75, ra * 0.7, j);
             },
           });
-          const hd = grp(nk.tip);
+          const hd = head(grp(nk.tip));
           hd.scale.setScalar(1.15);
           const hh = rhead(hd, true);
           anim.push(() => ((hd.rotation.z = -0.5 + Math.sin(S.t * 1.1) * 0.06 - S.climb * 0.12), (hd.rotation.y = Math.sin(S.t * 0.7) * 0.12 + S.turn * 0.2)));
@@ -12842,7 +13066,7 @@ const City = (() => {
           });
           bd.tip.userData.nb = true;
           for (const s of [1, -1]) fin(bd.tip, [0, 0, 0], [-1, s * 0.5, 0], [0, 0, 1], 0.26, 5, 1.0); // 尾びれ
-          const hd = grp(root, 0.42, 0.6, 0);
+          const hd = head(grp(root, 0.42, 0.6, 0));
           hd.scale.setScalar(1.25);
           const hh = rhead(hd, false);
           fin(hh, [0.08, 0.06, 0], [-0.8, 0.6, 0], [0, 0, 1], 0.24, 5, 1.0); // とさかのひれ
@@ -12864,7 +13088,7 @@ const City = (() => {
           add(coat("bird", featherG, BP, BR, 0.9, 11, 12, 0.13, 0.28, 2.3, 0.08, 0.98), FT2, 0, 0, 0);
           add(coat("birdB", featherG, BP.map((p) => [p[0], p[1] - 0.004, 0]), BR, 0.9, 8, 5, 0.12, 0.3, 2.4, 0.3, 0.95, 0.6, Math.PI), FT, 0, 0, 0);
           // 頭: かぎ形のくちばし(下は開く)・けわしいまゆ・後ろへなびく冠羽
-          const hd = grp(root, 0.3, 0.64, 0);
+          const hd = head(grp(root, 0.3, 0.64, 0));
           add(sph, M1, 0.06, 0.04, 0, 0, 0, 0.2, 0.1, 0.088, 0.08, hd);
           add(G("bhead", () => {
             const parts = [];
@@ -12940,7 +13164,7 @@ const City = (() => {
             put(hornG(0.2, 0.6), M3, [0.17, 0.7, 0.13], [-0.3, 0.6, 0.7], [0, 1, 0], 0.1, 0.1, 0.1, g);
           });
           // 頭: 鼻面・きば・耳・ひたいの角
-          const hd = grp(bd, 0.33, 0.69, 0);
+          const hd = head(grp(bd, 0.33, 0.69, 0));
           add(sw([[-0.06, -0.03, 0], [0.04, 0.03, 0], [0.12, 0.06, 0]], [0.12, 0.1, 0.085], { nv: 20, ez: 0.9 }), M1, 0, 0, 0, 0, 0, 0, 1, 1, 1, hd);
           add(sph, M1, 0.13, 0.07, 0, 0, 0, 0, 0.1, 0.09, 0.088, hd);
           add(sw([[0.15, 0.065, 0], [0.25, 0.045, 0], [0.33, 0.035, 0]], [0.065, 0.048, 0.03], { ez: 0.85, ey: 0.85, nv: 16 }), M1, 0, 0, 0, 0, 0, 0, 1, 1, 1, hd);
@@ -13017,7 +13241,7 @@ const City = (() => {
           add(sw([[-0.1, 0.5, 0], [0.04, 0.52, 0], [0.2, 0.5, 0]], [0.09, 0.13, 0.075], { nv: 24, ez: 1.05 }), M1, 0, 0, 0);
           add(hemi, M2, 0.07, 0.56, 0, 0, 0, -0.15, 0.13, 0.1, 0.14); // 胸の盾
           add(tor(0.08), GL, 0.07, 0.565, 0, Math.PI / 2, 0, 0, 0.125, 0.135, 0.125).rotation.y = -0.15;
-          const hd = grp(root, 0.24, 0.47, 0);
+          const hd = head(grp(root, 0.24, 0.47, 0));
           add(sph, M1, 0.03, 0, 0, 0, 0, 0, 0.07, 0.06, 0.075, hd);
           const ME = PM({ color: glow.clone().multiplyScalar(0.4), emissive: glow, emissiveIntensity: 1.3, emissiveMap: tex("scale", 5, 4), bumpMap: tex("scale", 5, 4), bumpScale: 0.004, roughness: 0.15, clearcoat: 1 });
           mirror(hd, (g, sg) => {
@@ -13098,7 +13322,7 @@ const City = (() => {
             add(hemi, k % 2 ? M2 : M1, Math.cos(a) * 0.07, 0.5, Math.sin(a) * 0.09, Math.PI + Math.sin(a) * 0.35, 0, -Math.cos(a) * 0.35, 0.045, 0.12, 0.055, fig); // 腰の板
           }
           // かぶと: 面ぼおの光るすき間・とさか・羽かざり
-          const hd = grp(fig, 0.01, 0.93, 0);
+          const hd = head(grp(fig, 0.01, 0.93, 0));
           add(sph, M1, 0, 0, 0, 0, 0, 0, 0.078, 0.084, 0.074, hd);
           add(sw([[0.02, -0.06, 0], [0.065, -0.03, 0], [0.085, 0.0, 0]], [0.05, 0.05, 0.03], { nv: 16, ey: 1, ez: 1.25 }), M2, 0, 0, 0, 0, 0, 0, 1, 1, 1, hd); // 面ぼお
           add(tor(0.085, 2.3), GL, 0.012, 0.012, 0, Math.PI / 2, 0, 0, 0.073, 0.07, 0.07, hd).rotation.z = -1.15;
@@ -13499,7 +13723,7 @@ const City = (() => {
           add(sw([[0.05, 0.86, 0.1], [0.1, 0.78, 0.04], [0.11, 0.69, -0.04], [0.06, 0.6, -0.1]], [0.012, 0.012, 0.012, 0.012], { nv: 8, ez: 0.35 }), RF, 0, 0, 0, 0, 0, 0, 1, 1, 1, fig);
           add(tor(0.06), RF, 0, 0.58, 0, Math.PI / 2, 0, 0, 0.12, 0.12, 0.12, fig);
           // フード: 中は暗く、赤いテールライトの目がひとつ。フードのふちに反射材
-          const hd = grp(fig, 0.01, 0.96, 0);
+          const hd = head(grp(fig, 0.01, 0.96, 0));
           add(G("whood", () => new THREE.SphereGeometry(1, 28, 16, Math.PI + 0.9, Math.PI * 2 - 1.8, 0, Math.PI * 0.66)), CM, -0.012, 0, 0, 0, 0, 0, 0.105, 0.115, 0.1, hd);
           add(sw([[-0.04, 0.06, 0], [-0.13, 0.08, 0], [-0.24, 0.02, 0], [-0.3, -0.07, 0]], [0.075, 0.05, 0.025, 0.004], { nv: 14 }, "whoodtip"), CM, 0, 0, 0, 0, 0, 0, 1, 1, 1, hd);
           add(sph, BK, 0.02, -0.01, 0, 0, 0, 0, 0.085, 0.09, 0.08, hd);
@@ -13894,7 +14118,7 @@ const City = (() => {
           add(tor(0.2), M2, 0.215, 0.64, 0, 0, Math.PI / 2, 0, 0.09, 0.09, 0.09);
           const rn = add(annulus(0.7), RN, 0.25, 0.64, 0, 0, 0, Math.PI / 2, 0.16, 0.16, 0.16);
           const hc = halo(root, 0.27, 0.64, 0, 0.5, 0.6);
-          const hd = grp(root, 0.08, 0.93, 0);
+          const hd = head(grp(root, 0.08, 0.93, 0));
           add(boulder(3), MR, 0, 0, 0, 0, 0, 0, 0.12, 0.1, 0.11, hd);
           add(boulder(4), MR, 0.04, -0.085, 0, 0, 0, 0, 0.085, 0.045, 0.08, hd); // あご
           add(sph, BK, 0.085, 0.0, 0, 0, 0, 0, 0.03, 0.03, 0.085, hd);
@@ -14030,7 +14254,7 @@ const City = (() => {
           add(tor(0.03), GL, 0, 0.752, 0, Math.PI / 2, 0, 0, 0.205, 0.205, 0.205, fig);
           add(G("mcollar", () => new THREE.CylinderGeometry(0.15, 0.08, 0.17, 24, 4, true, Math.PI * 0.75, Math.PI * 1.5)), PM({ color: M2.color, map: pt, metalness: 0.9, roughness: 0.3, side: THREE.DoubleSide }), 0, 0.92, 0, 0, 0, 0, 1, 1, 1, fig);
           // 頭巾(先がたれる)。中は暗く、目だけが光る
-          const hd = grp(fig, 0.01, 0.94, 0);
+          const hd = head(grp(fig, 0.01, 0.94, 0));
           add(sph, M1, 0, 0, 0, 0, 0, 0, 0.088, 0.095, 0.085, hd);
           add(sw([[-0.02, 0.06, 0], [-0.1, 0.1, 0], [-0.19, 0.06, 0], [-0.22, -0.02, 0]], [0.065, 0.045, 0.022, 0.003], { nv: 14 }), M1, 0, 0, 0, 0, 0, 0, 1, 1, 1, hd);
           add(sph, BK, 0.035, -0.008, 0, 0, 0, 0, 0.066, 0.07, 0.064, hd);
@@ -14102,7 +14326,7 @@ const City = (() => {
           const core = add(sph, GL, 0.02, 0.73, 0, 0, 0, 0, 0.04, 0.05, 0.04, fig);
           const hc = halo(fig, 0.06, 0.73, 0, 0.45, 0.6);
           add(sw([[0, 0.87, 0], [0, 0.83, 0], [0, 0.78, 0]], [0.05, 0.14, 0.17], { nv: 24, nu: 14 }), an ? M2 : C1, 0, 0, 0, 0, 0, 0, 1, 1, 1, fig); // 肩
-          const hd = grp(fig, 0.02, 0.95, 0);
+          const hd = head(grp(fig, 0.02, 0.95, 0));
           // 細い腕と長い指
           const arms = [];
           mirror(fig, (g, sg) => {
@@ -14287,15 +14511,29 @@ const City = (() => {
       const tick = (t) => {
         const dt = Math.min(0.1, Math.max(0, t - S.t)), d = wrap.userData.drive;
         S.t = t;
+        // 頭の向き: 相手がいればそちらを見る(update が角度を渡す)。いなければ、ゆっくり辺りを見回す
+        let ly = Math.sin(t * 0.31 + (hsh % 9)) * Math.sin(t * 0.17 + 1) * 0.3, lp = Math.sin(t * 0.23 + 2) * 0.08, atk = 0;
         if (d) {
           const k = Math.min(1, dt * 5);
           S.climb += (d.climb - S.climb) * k;
           S.turn += (d.turn - S.turn) * k;
+          if (d.lookY != null) ((ly = d.lookY), (lp = d.lookP || 0));
+          atk = d.atk || 0;
         }
-        S.amp = 0.75 + 0.35 * S.climb;
-        S.fold = Math.max(0, -S.climb);
-        S.ph += dt * S.w * (1 + 0.3 * S.climb);
+        const kl = Math.min(1, dt * 3.5);
+        S.lookY += (ly - S.lookY) * kl;
+        S.lookP += (lp - S.lookP) * kl;
+        S.atk += (atk - S.atk) * Math.min(1, dt * 12);
+        // 攻撃の構えでは、翼を大きく速く打つ
+        S.amp = 0.75 + 0.35 * S.climb + 0.5 * S.atk;
+        S.fold = Math.max(0, -S.climb) * (1 - S.atk);
+        S.ph += dt * S.w * (1 + 0.3 * S.climb + 0.8 * S.atk);
         for (const f of anim) f(t);
+        for (const h of S.heads) ((h.rotation.y += S.lookY * 0.7), (h.rotation.z += S.lookP * 0.6 + S.atk * 0.15));
+        // 息づかい(胸がゆっくりふくらむ)と、光る線の明滅
+        const br = Math.sin(t * 1.7 + (hsh % 7));
+        root.scale.set(S.k, S.k * (1 + 0.012 * br), S.k * (1 + 0.02 * br));
+        U.uPulse.value = 1 + (0.2 + 0.06 * tier) * Math.sin(t * 2.6 + (hsh % 5)) + S.atk * 1.4;
         wrap.userData.lift = -Math.sin(S.ph - 0.5) * S.lift * S.amp; // 打ち下ろすと体が持ち上がる
       };
       tick(0);
@@ -14312,10 +14550,142 @@ const City = (() => {
       measure(root);
       const sz = bx.getSize(new THREE.Vector3());
       const k = 1 / Math.max(sz.y, sz.x * 0.62, 0.6);
+      S.k = k;
       root.scale.setScalar(k);
       root.position.set((-(bx.min.x + bx.max.x) / 2) * k * 0.5, -bx.min.y * k, 0);
+      // 格の高いモンスター(専用の姿を持たないもの)は、体のまわりに光の輪とめぐるかけらをまとう
+      if (!sp && tier >= 2) {
+        const R = Math.max(sz.y, sz.x * 0.62) * 0.55, og = grp(root, (bx.min.x + bx.max.x) / 2, (bx.min.y + bx.max.y) / 2, 0);
+        og.userData.nb = true;
+        const r1 = grp(og), r2 = tier >= 3 ? grp(og) : null, n = tier >= 3 ? 6 : 3;
+        add(tor(0.008), GL, 0, 0, 0, Math.PI / 2, 0, 0, R, R, R, r1);
+        const gems = [];
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * 6.2832, g = add(gemG, i % 2 ? M2 : GL, Math.cos(a) * R, 0, Math.sin(a) * R, 0, 0, 0.3, 0.022, 0.1, 0.022, r1);
+          gems.push(g);
+          halo(r1, Math.cos(a) * R, 0, Math.sin(a) * R, 0.16, 0.5);
+        }
+        if (r2) {
+          add(tor(0.006), GL, 0, 0, 0, Math.PI / 2, 0, 0, R * 1.18, R * 1.18, R * 1.18, r2);
+          add(annulus(0.9), RN, 0, 0, 0, 0, 0, 0, R * 1.18, R * 1.18, R * 1.18, r2);
+        }
+        anim.push(() => {
+          const t = S.t;
+          r1.rotation.set(0.42 + Math.sin(t * 0.5) * 0.12, t * 0.7, 0.18);
+          if (r2) r2.rotation.set(-0.55, -t * 0.4, 0.75 + Math.cos(t * 0.4) * 0.1);
+          for (const g of gems) g.rotation.y = t * 2.2;
+        });
+      }
+      // どの材質にも、ふちの光・現れ方・打たれた光を足す
+      const envM = [];
+      root.traverse((o) => {
+        if (o.material)
+          for (const x of Array.isArray(o.material) ? o.material : [o.material]) {
+            fx(x, U);
+            if (x.envMapIntensity != null && !envM.includes(x)) ((x.userData.env0 = x.envMapIntensity), envM.push(x));
+          }
+      });
+      // 夜は空の映り込みを弱める(昼の空が映ったままだと、夜の街で白っぽく浮く)
+      wrap.userData.night = (n) => {
+        for (const x of envM) x.envMapIntensity = x.userData.env0 * (1 - 0.6 * n);
+      };
+      // 見せ場の絵を撮るときの、全体の大きさ(下でまとめると、形からは測れなくなる)
+      wrap.updateMatrixWorld(true);
+      wrap.userData.bbox = new THREE.Box3().setFromObject(wrap);
+      // ---- 部品を、材質ごとに1つの形へまとめる(描く回数を1体で十数回に減らす。見た目は同じ) ----
+      // 時刻と飛び方をいろいろに変えて動かしてみて、位置・向き・大きさが一度も変わらなかった部品を「動かない」とする。
+      // 動く部品は骨にして、まとめた形の頂点を骨につなぐ(部品はそれぞれ今までどおり動く)。
+      // 点いたり消えたりする部品(稲妻など)は、その下だけ今までどおり別々に描く
+      {
+        const nodes = [];
+        root.traverse((o) => nodes.push(o));
+        const bkey = JSON.stringify([sp || kind, m.name, side, m.race, m.icon, mattr, !!m.ace, !!m.synchro, !!m.legend, tier]);
+        let dyn = BAKE.get(bkey);
+        if (!dyn || dyn.length !== nodes.length) {
+          const keep = Object.assign({}, S);
+          const rec = () => {
+            const a = new Float64Array(nodes.length * 11);
+            nodes.forEach((o, i) => a.set([o.position.x, o.position.y, o.position.z, o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w, o.scale.x, o.scale.y, o.scale.z, o.visible ? 1 : 0], i * 11));
+            return a;
+          };
+          const a0 = rec();
+          dyn = new Uint8Array(nodes.length); // 1=動く 2=点いたり消えたりする
+          for (let i = 1; i <= 48; i++) {
+            wrap.userData.drive = { climb: Math.sin(i * 1.3), turn: Math.cos(i * 2.1), lookY: Math.sin(i * 0.7) * 0.5, lookP: Math.cos(i * 0.9) * 0.3, atk: i % 4 === 0 ? 1 : 0 };
+            tick(S.t + 0.04 + hash(i * 13 + 5) * 0.9);
+            const a = rec();
+            for (let j = 0; j < a.length; j++) if (Math.abs(a[j] - a0[j]) > 1e-9) dyn[(j / 11) | 0] |= j % 11 === 10 ? 2 : 1;
+          }
+          Object.assign(S, keep);
+          wrap.userData.drive = undefined;
+          tick(0);
+          BAKE.set(bkey, dyn);
+        }
+        root.updateMatrixWorld(true);
+        const idx = new Map(nodes.map((o, i) => [o, i])), groups = new Map(), I4 = new THREE.Matrix4(), mats = [], bones = [];
+        const ok = (c) => c.isMesh && !c.isSkinnedMesh && STATIC.has(c.geometry) && !Array.isArray(c.material) && c.geometry.attributes.normal;
+        const push = (c, anchor, M, plain) => {
+          let mi = mats.indexOf(c.material);
+          if (mi < 0) mi = mats.push(c.material) - 1;
+          const gk = (plain ? idx.get(anchor) : "s") + "/" + mi + "/" + (c.castShadow ? 1 : 0) + "/" + c.renderOrder;
+          let g = groups.get(gk);
+          if (!g) groups.set(gk, (g = { anchor, plain, mat: c.material, cast: c.castShadow, ro: c.renderOrder, parts: [], src: [] }));
+          let bi = 0;
+          if (!plain && (bi = bones.indexOf(anchor)) < 0) bi = bones.push(anchor) - 1;
+          g.parts.push(plain ? [c.geometry, M] : [c.geometry, M, bi, anchor.matrixWorld.determinant() < 0]);
+          g.src.push(c);
+        };
+        const walk = (o, anchor, M, plain) => {
+          for (const c of o.children) {
+            const d = dyn[idx.get(c)];
+            if (d == null) continue;
+            if (!c.visible && !(d & 2)) continue; // ずっと見えない部品はそのまま
+            if (d) {
+              const pl = plain || !!(d & 2);
+              if (!pl && ok(c)) push(c, c, I4, false);
+              walk(c, c, I4, pl);
+              continue;
+            }
+            c.updateMatrix();
+            const Mc = M.clone().multiply(c.matrix);
+            if (ok(c) && (!plain || !c.children.length)) push(c, anchor, Mc, plain);
+            walk(c, anchor, Mc, plain);
+          }
+        };
+        walk(root, root, I4, false);
+        const skel = bones.length ? new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4())) : null;
+        for (const [gk, g] of groups) {
+          if (g.plain && g.parts.length < 2) continue;
+          const ck = bkey + "#" + gk;
+          let geo = BGEO.get(ck);
+          if (!geo) (BGEO.set(ck, (geo = merge(g.parts))), STATIC.add(geo));
+          // まとめた元の部品は描かない(骨や、子の親として残すものは、層を外して見えなくする)
+          for (const c of g.src) c.children.length || bones.includes(c) ? (c.layers.mask = 0) : c.parent.remove(c);
+          let o;
+          if (g.plain) o = new THREE.Mesh(geo, g.mat);
+          else {
+            o = new THREE.SkinnedMesh(geo, g.mat);
+            o.bind(skel, I4);
+            // 画面の外かどうかは、体全体をおおう球で調べる(形の頂点は骨ごとの座標なので、形からは測れない)
+            if (!geo.boundingSphere || !geo.userData.bs) {
+              const bb = wrap.userData.bbox, c = bb.getCenter(new THREE.Vector3()).sub(root.position).divideScalar(S.k);
+              geo.boundingSphere = new THREE.Sphere(c, (bb.getSize(new THREE.Vector3()).length() / S.k) * 0.85);
+              geo.userData.bs = 1;
+            }
+          }
+          o.castShadow = g.cast;
+          o.renderOrder = g.ro;
+          o.userData.nb = true;
+          (g.plain ? g.anchor : root).add(o);
+        }
+      }
       wrap.userData.tick = tick;
       wrap.userData.kind = kind;
+      wrap.userData.U = U;
+      wrap.userData.tier = tier;
+      wrap.userData.glow = glow;
+      // 属性(まわりに舞う粒の種類を決める)。属性のないカードは、体の色から決める
+      wrap.userData.elem = kind === "crystal" || sp === "voltRhino" ? "雷" : mattr || (side === "opp" ? "闇" : ["風", "水", "炎", "光"][hsh % 4]);
       return wrap;
     }
     function atkTag(m, side) {
@@ -14339,6 +14709,191 @@ const City = (() => {
       sp.scale.set(0.9, 0.225, 1);
       return sp;
     }
+    // ---- まわりの演出(魔法陣・光の柱・地面の光・舞う粒・衝撃の輪) ----
+    // 模様を1周に巻いた平たい輪(水平)
+    const ringG = (r0) =>
+      G("fxring:" + r0, () => {
+        const n = 72, pos = [], uv = [], idx = [];
+        for (let i = 0; i <= n; i++) {
+          const a = (i / n) * 6.2832;
+          pos.push(Math.cos(a) * r0, 0, Math.sin(a) * r0, Math.cos(a), 0, Math.sin(a));
+          uv.push(i / n, 0, i / n, 1);
+          if (i < n) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3);
+        }
+        return geoOf(pos, null, uv, idx);
+      });
+    // 光の柱(下が明るく、上へ消える。たてのすじ入り)と、衝撃の輪の画像
+    function fxTex(kind) {
+      if (TEXC.has("fx:" + kind)) return TEXC.get("fx:" + kind);
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = 128;
+      const c = cv.getContext("2d");
+      if (kind === "beam") {
+        const g = c.createLinearGradient(0, 128, 0, 0);
+        g.addColorStop(0, "rgba(255,255,255,0)");
+        g.addColorStop(0.05, "rgba(255,255,255,0.9)");
+        g.addColorStop(0.3, "rgba(255,255,255,0.4)");
+        g.addColorStop(1, "rgba(255,255,255,0)");
+        c.fillStyle = g;
+        c.fillRect(0, 0, 128, 128);
+        c.globalCompositeOperation = "destination-out";
+        for (let x = 0; x < 128; x += 4) ((c.fillStyle = `rgba(0,0,0,${0.7 * hash(x * 7 + 3)})`), c.fillRect(x, 0, 4, 128));
+      } else {
+        const g = c.createRadialGradient(64, 64, 30, 64, 64, 64);
+        g.addColorStop(0, "rgba(255,255,255,0)");
+        g.addColorStop(0.72, "rgba(255,255,255,0.12)");
+        g.addColorStop(0.9, "rgba(255,255,255,1)");
+        g.addColorStop(1, "rgba(255,255,255,0)");
+        c.fillStyle = g;
+        c.fillRect(0, 0, 128, 128);
+      }
+      const t = new (T().CanvasTexture)(cv);
+      TEXC.set("fx:" + kind, t);
+      return t;
+    }
+    // 舞う粒: 1体につき点の集まり1つ(1回で描く)。光を足し合わせる、やわらかい丸と十字のきらめき
+    let PMAT = null;
+    const partMat = () => {
+      if (PMAT) return PMAT;
+      const THREE = T();
+      PMAT = new THREE.ShaderMaterial({
+        uniforms: { uScale: { value: 600 }, uA: { value: 1 } },
+        vertexShader: `attribute vec4 aCol;
+attribute float aSz;
+uniform float uScale, uA;
+varying vec4 vCol;
+varying float vK;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  vK = aSz < 0.0 ? 1.0 : 0.0;
+  gl_PointSize = min(uScale * 0.07, abs(aSz) * uScale / max(0.1, -mv.z)); // 近くに寄っても大きくなりすぎない
+  vCol = vec4(aCol.rgb, aCol.a * uA);
+}`,
+        fragmentShader: `varying vec4 vCol;
+varying float vK;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float d = dot(p, p);
+  float a = exp(-d * 5.0) * (1.0 - smoothstep(0.7, 1.0, d));
+  a += vK * (exp(-abs(p.x) * 26.0 - abs(p.y) * 3.2) + exp(-abs(p.y) * 26.0 - abs(p.x) * 3.2)) * (1.0 - smoothstep(0.6, 1.0, d));
+  gl_FragColor = vec4(vCol.rgb, vCol.a * a);
+  #include <encodings_fragment>
+}`,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      return PMAT;
+    };
+    // 属性ごとの粒: c0→c1 色 / v 速さ(上・ばらつき・後ろへ流れる) / g 重力 / life 寿命 / sz 大きさ / tw きらめく十字の割合 / sw 渦
+    const ELEM = {
+      炎: { c0: [1, 0.62, 0.18], c1: [1, 0.16, 0.03], up: 1.1, jit: 0.35, back: 0.4, g: 0.5, life: 1.1, sz: 0.085, tw: 0.15, sw: 0 }, // 火の粉が立ちのぼる
+      水: { c0: [0.55, 0.88, 1], c1: [0.2, 0.5, 1], up: 0.25, jit: 0.5, back: 0.5, g: -1.6, life: 1.1, sz: 0.075, tw: 0.2, sw: 0 }, // しずくが落ちる
+      風: { c0: [0.75, 1, 0.9], c1: [0.3, 0.95, 0.7], up: 0.1, jit: 0.3, back: 2.6, g: 0.1, life: 0.9, sz: 0.06, tw: 0.35, sw: 2.2 }, // 風に流れる葉の光
+      地: { c0: [1, 0.86, 0.5], c1: [0.8, 0.5, 0.2], up: 0.5, jit: 0.45, back: 0.3, g: -2.2, life: 1.0, sz: 0.07, tw: 0.25, sw: 0 }, // 砂金がこぼれる
+      光: { c0: [1, 0.98, 0.8], c1: [1, 0.85, 0.45], up: 0.3, jit: 0.22, back: 0.2, g: 0.15, life: 1.6, sz: 0.11, tw: 0.75, sw: 0.6 }, // 光の粒がただよう
+      闇: { c0: [0.8, 0.45, 1], c1: [0.35, 0.1, 0.7], up: -0.25, jit: 0.3, back: 0.3, g: -0.2, life: 1.5, sz: 0.1, tw: 0.2, sw: -1.6 }, // 闇のもやが沈む
+      雷: { c0: [0.9, 0.95, 1], c1: [0.55, 0.7, 1], up: 0.2, jit: 2.2, back: 0.2, g: 0, life: 0.28, sz: 0.13, tw: 0.9, sw: 0 }, // 火花が散る
+    };
+    function mkParts(n) {
+      const THREE = T(), g = new THREE.BufferGeometry();
+      const P = { n, cur: 0, acc: 0, pos: new Float32Array(n * 3), col: new Float32Array(n * 4), sz: new Float32Array(n), vel: new Float32Array(n * 3), age: new Float32Array(n).fill(9), life: new Float32Array(n).fill(1), c0: new Float32Array(n * 3), c1: new Float32Array(n * 3), s0: new Float32Array(n), grav: new Float32Array(n), sw: new Float32Array(n) };
+      g.setAttribute("position", new THREE.BufferAttribute(P.pos, 3));
+      g.setAttribute("aCol", new THREE.BufferAttribute(P.col, 4));
+      g.setAttribute("aSz", new THREE.BufferAttribute(P.sz, 1));
+      P.pts = new THREE.Points(g, partMat());
+      P.pts.frustumCulled = false;
+      P.pts.renderOrder = 5;
+      return P;
+    }
+    let pseed = 1;
+    const prnd = () => hash((pseed = (pseed + 1) | 0));
+    // 粒を1つ出す。x,y,z=場所 vx,vy,vz=速さ E=属性の設定 k=大きさの倍率
+    function emit(P, x, y, z, vx, vy, vz, E, k = 1, lifeK = 1) {
+      const i = P.cur;
+      P.cur = (i + 1) % P.n;
+      P.pos.set([x, y, z], i * 3);
+      P.vel.set([vx, vy, vz], i * 3);
+      P.c0.set(E.c0, i * 3);
+      P.c1.set(E.c1, i * 3);
+      P.age[i] = 0;
+      P.life[i] = E.life * (0.6 + 0.8 * prnd()) * lifeK;
+      P.s0[i] = E.sz * k * (0.6 + 0.8 * prnd()) * (prnd() < E.tw ? -1.9 : 1);
+      P.grav[i] = E.g;
+      P.sw[i] = E.sw;
+    }
+    function stepParts(P, dt, cx, cz) {
+      const { pos, vel, age, life, col, sz } = P;
+      for (let i = 0; i < P.n; i++) {
+        if (age[i] >= life[i]) {
+          if (sz[i] !== 0) ((sz[i] = 0), (col[i * 4 + 3] = 0));
+          continue;
+        }
+        age[i] += dt;
+        const j = i * 3, u = Math.min(1, age[i] / life[i]);
+        vel[j + 1] += P.grav[i] * dt;
+        if (P.sw[i]) {
+          // 中心のまわりを回る(渦)
+          const rx = pos[j] - cx, rz = pos[j + 2] - cz;
+          vel[j] += -rz * P.sw[i] * dt;
+          vel[j + 2] += rx * P.sw[i] * dt;
+        }
+        const dmp = 1 - Math.min(1, dt * 1.2);
+        vel[j] *= dmp;
+        vel[j + 2] *= dmp;
+        pos[j] += vel[j] * dt;
+        pos[j + 1] += vel[j + 1] * dt;
+        pos[j + 2] += vel[j + 2] * dt;
+        const a = Math.sin(Math.PI * Math.pow(u, 0.6)), k = i * 4;
+        col[k] = P.c0[j] + (P.c1[j] - P.c0[j]) * u;
+        col[k + 1] = P.c0[j + 1] + (P.c1[j + 1] - P.c0[j + 1]) * u;
+        col[k + 2] = P.c0[j + 2] + (P.c1[j + 2] - P.c0[j + 2]) * u;
+        col[k + 3] = a * (P.s0[i] < 0 ? 0.6 + 0.4 * Math.sin(age[i] * 23 + i) : 0.85);
+        sz[i] = P.s0[i] * (0.5 + 0.5 * a);
+      }
+      const at = P.pts.geometry.attributes;
+      at.position.needsUpdate = at.aCol.needsUpdate = at.aSz.needsUpdate = true;
+    }
+    // まとめて散らす(召喚・命中・破壊)
+    function burst(P, x, y, z, n, E, spd, up, k = 1.4) {
+      for (let i = 0; i < n; i++) {
+        const a = prnd() * 6.2832, e = (prnd() - 0.5) * 2.4, c = Math.cos(e), v = spd * (0.35 + 0.65 * prnd());
+        emit(P, x, y, z, Math.cos(a) * c * v, Math.sin(e) * v + up, Math.sin(a) * c * v, E, k, 0.8);
+      }
+    }
+    // 衝撃の輪と光(命中したところ)。使い回す
+    const shocks = [];
+    function shock(x, y, z, col, size) {
+      const THREE = T();
+      let sh = shocks.find((q) => q.t >= 1);
+      if (!sh) {
+        if (shocks.length >= 6) return;
+        const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: fxTex("ring"), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+        const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+        ring.renderOrder = flash.renderOrder = 6;
+        shocks.push((sh = { ring, flash, t: 1, size: 1 }));
+      }
+      sh.t = 0;
+      sh.size = size;
+      for (const o of [sh.ring, sh.flash]) (o.position.set(x, y, z), o.material.color.copy(col), scene.add(o));
+    }
+    function stepShocks(dt) {
+      for (const sh of shocks) {
+        if (sh.t >= 1) continue;
+        sh.t += dt / 0.45;
+        if (sh.t >= 1) {
+          scene.remove(sh.ring, sh.flash);
+          continue;
+        }
+        const e = 1 - Math.pow(1 - sh.t, 3);
+        sh.ring.scale.setScalar(sh.size * (0.3 + 2.2 * e));
+        sh.ring.material.opacity = 1 - sh.t;
+        sh.flash.scale.setScalar(sh.size * (2.6 - 1.4 * sh.t));
+        sh.flash.material.opacity = Math.pow(1 - sh.t, 2) * 0.9;
+      }
+    }
     function spawn(m, side) {
       const THREE = T();
       const L0 = {};
@@ -14346,10 +14901,18 @@ const City = (() => {
       const body = new THREE.Group();
       obj.add(body);
       const s = size(m);
-      // 足もとの光の輪
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.5, 32), new THREE.MeshBasicMaterial({ color: side === "you" ? 0x6cc8ff : 0xff5a78, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
-      ring.rotation.x = -Math.PI / 2;
-      ring.scale.setScalar(s * 0.8);
+      const sideC = new THREE.Color(side === "you" ? 0x6cc8ff : 0xff5a78);
+      const ADD = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide };
+      // 足もとの魔法陣(側の色。自分=青・相手=赤): 文字の帯の輪と、細い輪を2本
+      const ring = new THREE.Group();
+      const NB = { transparent: true, depthWrite: false, side: THREE.DoubleSide };
+      const rm = new THREE.MeshBasicMaterial(Object.assign({ color: sideC, alphaMap: tex("rune", 4, 1), opacity: 0.95 }, NB));
+      const rm2 = new THREE.MeshBasicMaterial(Object.assign({ color: sideC, opacity: 0.8 }, NB));
+      ring.add(new THREE.Mesh(ringG(0.74), rm), new THREE.Mesh(ringG(0.96), rm2));
+      const inner = new THREE.Mesh(ringG(0.93), rm2);
+      inner.scale.setScalar(0.68);
+      ring.add(inner);
+      ring.scale.setScalar(s * 0.5);
       obj.add(ring);
       const tag = atkTag(m, side);
       tag.position.y = s + 0.22;
@@ -14365,6 +14928,45 @@ const City = (() => {
         fb.scale.set(s * 1.2, s * 1.2, 1);
       }
       body.add(fb);
+      const ud = fb.userData || {}, tier = ud.tier || 0, glow = ud.glow ? ud.glow.clone() : sideC.clone();
+      // 地面に落ちる光(体の色)。高く飛ぶほど淡い。格が高いと、地面にも魔法陣が出る
+      const gnd = new THREE.Group();
+      const gm = new THREE.MeshBasicMaterial(Object.assign({ color: glow, map: glowTex(), opacity: 0.5 }, ADD));
+      const gp = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), gm);
+      gp.rotation.x = -Math.PI / 2;
+      gp.scale.setScalar(s * 1.9);
+      gnd.add(gp);
+      let gring = null;
+      if (tier >= 3) {
+        gring = new THREE.Mesh(ringG(0.8), new THREE.MeshBasicMaterial(Object.assign({ color: glow, map: tex("rune", 6, 1), opacity: 0.8 }, ADD)));
+        gring.scale.setScalar(s * (tier >= 4 ? 1.15 : 0.8));
+        gnd.add(gring);
+      }
+      obj.add(gnd);
+      // 光の柱: 召喚の時にだけ立つ
+      const bm = new THREE.MeshBasicMaterial(Object.assign({ color: glow.clone().lerp(new THREE.Color(1, 1, 1), 0.35), map: fxTex("beam"), opacity: 0 }, ADD));
+      const beam = new THREE.Mesh(G("fxbeam", () => {
+        const g = new THREE.CylinderGeometry(1, 1, 1, 28, 1, true);
+        g.translate(0, 0.5, 0);
+        return g;
+      }), bm);
+      beam.renderOrder = 4;
+      // 芯(細くて明るい)を重ねて、ガラスの筒ではなく光の柱に見せる
+      const core = new THREE.Mesh(beam.geometry, bm);
+      core.scale.set(0.45, 1, 0.45);
+      core.rotation.y = 1;
+      beam.add(core);
+      obj.add(beam);
+      // 伝説: 背中に大きな光
+      let aura = null;
+      if (tier >= 4) {
+        aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.4 }));
+        aura.position.y = s * 0.55;
+        aura.scale.set(s * 4.2, s * 4.2, 1);
+        obj.add(aura);
+      }
+      const parts = mkParts(tier >= 4 ? 260 : 70 + tier * 30);
+      scene.add(parts.pts);
       template(m, side).then((tpl) => {
         if (!tpl) return;
         const c = tpl.clone(true);
@@ -14376,11 +14978,31 @@ const City = (() => {
       obj.scale.setScalar(0.01);
       scene.add(obj);
       L0.obj = obj;
-      Object.assign(L0, { body, ring, side, born: sim ? sim.t : 0, gone: null, m, fb });
+      Object.assign(L0, { body, ring, tag, gnd, gp, gring, beam, aura, parts, tier, glow, E: ELEM[ud.elem] || ELEM.光, s, side, born: sim ? sim.t : 0, gone: null, m, fb });
       return L0;
     }
+    // 攻撃の合図(1ターンの出来事から)。順番に少しずつずらして見せる
+    const acts = [];
+    let actT = 0;
+    function act(ev) {
+      if (!sim || !ev || !ev.steps) return;
+      for (const st of ev.steps) {
+        if (st.t !== "attack" || !st.mon) continue;
+        const sd = st.side || ev.side;
+        actT = Math.max(actT + 0.8, sim.t + 0.25);
+        acts.push({ key: sd + ":" + st.mon.uid, tkey: st.target ? (sd === "you" ? "opp" : "you") + ":" + st.target.uid : null, foe: sd === "you" ? "opp" : "you", t0: actT });
+        // 攻撃が終わるまでは、やられたモンスターも場に残す(当たってから消える)
+        for (const k of [sd + ":" + st.mon.uid, st.target && (sd === "you" ? "opp" : "you") + ":" + st.target.uid]) {
+          const L = k && live.get(k);
+          if (L) L.hold = Math.max(L.hold || 0, actT + 0.75);
+        }
+      }
+      while (acts.length > 12) acts.shift();
+    }
+    const ease3 = (u) => 1 - Math.pow(1 - Math.max(0, Math.min(1, u)), 3);
     function update(dt) {
       if (!sim || !sim.ride.duel) return;
+      const THREE = T();
       const b = Battle.state(sim.ride);
       for (const L of live.values()) L.seen = false;
       for (const side of ["you", "opp"])
@@ -14394,8 +15016,26 @@ const City = (() => {
           L.gone = null;
         });
       const t = sim.t;
+      // 攻撃の合図を、時刻が来たら始める
+      for (let i = acts.length - 1; i >= 0; i--) {
+        const a = acts[i];
+        if (t < a.t0) continue;
+        acts.splice(i, 1);
+        const A = live.get(a.key);
+        if (A && t - a.t0 < 2) A.atk = { t0: t, tg: a.tkey ? live.get(a.tkey) || null : null, foe: a.foe, hit: false };
+      }
+      // 暗さ(0=昼 1=夜): 夜はふちの光を強め、体もうっすら自分で光る(闇にとけない)
+      const night = lights && lights.hemi ? Math.max(0, Math.min(1, (1.0 - lights.hemi.intensity) / 0.5)) : 0;
+      if (PMAT) PMAT.uniforms.uA.value = 0.55 + 0.45 * night; // 昼は粒をひかえめに(明るい背景で白く飛ばない)
+      if (PMAT && camera && renderer) PMAT.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(((camera.fov || 60) * Math.PI) / 360));
+      const first = { you: null, opp: null };
+      for (const L of live.values()) if (L.gone == null && L.p && (!first[L.side] || L.slot < first[L.side].slot)) first[L.side] = L;
       for (const [key, L] of live) {
-        if (!L.seen && L.gone == null) L.gone = t;
+        if (!L.seen && L.gone == null && t >= (L.hold || 0)) {
+          L.gone = t;
+          // 破壊: 光の粒になって散る
+          if (L.p) (burst(L.parts, L.obj.position.x, L.obj.position.y + L.s * 0.5, L.obj.position.z, Math.min(L.parts.n, 70), L.E, 3.2, 0.8, 1.7), shock(L.obj.position.x, L.obj.position.y + L.s * 0.5, L.obj.position.z, L.glow, L.s * 1.2));
+        }
         const bike = L.side === "you" ? me.g : rival.g;
         const yaw = bike.rotation.y, dx = Math.cos(-yaw), dz = Math.sin(-yaw);
         // 自転車の斜め後ろの上を飛ぶ(カメラから自転車が隠れないように、左右と上に分ける)
@@ -14425,10 +15065,13 @@ const City = (() => {
         const tx = bike.position.x - dx * backT + dz * latT, tz = bike.position.z - dz * backT - dx * latT, ty = bike.position.y + (L.slot === 2 ? 3.6 : 2.6) + oy + L.nar * (1.2 + L.slot * 0.9 + dive * 0.8) + L.bh * (1.3 + dive * 0.8);
         const k = 1 - Math.exp(-dt * 5);
         const o = L.obj;
-        if (o.scale.x < 0.05) o.position.set(tx, ty, tz);
-        o.position.x += (tx - o.position.x) * k;
-        o.position.y += (ty - o.position.y) * k;
-        o.position.z += (tz - o.position.z) * k;
+        if (L.gone == null) o.visible = true;
+        // L.p = いつもの居場所(なめらかに追う)。攻撃・被弾のときは、そこからの動きを足す
+        if (!L.p) L.p = new THREE.Vector3(tx, ty, tz);
+        L.p.x += (tx - L.p.x) * k;
+        L.p.y += (ty - L.p.y) * k;
+        L.p.z += (tz - L.p.z) * k;
+        o.position.copy(L.p);
         o.rotation.y = yaw;
         // 動く向きに体を合わせる: 上昇で頭を上げ、下降で下げる。横へ動くとき・道を曲がるときは内側へ傾く
         let dyaw = yaw - (L.yaw == null ? yaw : L.yaw);
@@ -14444,23 +15087,134 @@ const City = (() => {
         L.body.rotation.y = cl(q.vz * 0.25, 0.4);
         L.body.rotation.z = cl(q.vy * 0.42, 0.6);
         L.body.rotation.x = cl(-q.vz * 0.6 - q.yr * 0.5, 0.7);
-        L.ring.rotation.z += dt * 1.5;
-        if (L.fb && L.fb.userData.tick) {
-          // 上昇中は強く速く羽ばたき、下降中は翼をたたんで滑空する。首と尾は遅れてついてくる
-          L.fb.userData.drive = { climb: cl(q.vy * 0.9, 1), turn: cl(q.vz * 0.6 + q.yr * 0.6, 1) };
-          L.fb.userData.tick(performance.now() / 1000 + L.slot * 1.3);
-          // 羽ばたきに合わせて体が上下する
-          L.body.position.y = (L.fb.userData.lift || 0) * size(L.m);
-        } else L.body.position.y = 0;
-        // 出てくるときは光って大きくなり、やられたら小さくなって消える
-        const life = L.gone == null ? Math.min(1, (t - L.born) / 0.6) : Math.max(0, 1 - (t - L.gone) / 0.5);
-        const sc = Math.max(0.01, life < 1 && L.gone == null ? 1 - Math.pow(1 - life, 3) * 1 + Math.sin(life * Math.PI) * 0.25 : life);
-        o.scale.setScalar(sc * L.fit);
-        if (L.gone != null && life <= 0) {
-          scene.remove(o);
-          live.delete(key);
+        L.ring.rotation.y -= dt * 1.5;
+        const sz = L.s * L.fit, cy = o.position.y + sz * 0.5;
+        // ---- 攻撃: ためる(後ろへ引いて身を起こす)→ 突っこむ → 当たる → 戻る ----
+        let pose = 0, flash = 0;
+        if (L.atk) {
+          const A = L.atk, u = t - A.t0, fb = A.foe === "you" ? me.g : rival.g;
+          const T0 = A.tg && A.tg.p ? A.tg.p : null;
+          const gx = (T0 ? T0.x : fb.position.x) - L.p.x, gy = (T0 ? T0.y : fb.position.y + 1.1) - L.p.y, gz = (T0 ? T0.z : fb.position.z) - L.p.z, D = Math.hypot(gx, gy, gz) || 1;
+          const reach = Math.max(0.6, Math.min(7, D - sz * 0.7 - (A.tg ? A.tg.s * 0.4 : 0.6)));
+          let f;
+          if (u < 0.38) ((f = -0.16 * ease3(u / 0.38)), (pose = ease3(u / 0.3)));
+          else if (u < 0.54) {
+            const w = (u - 0.38) / 0.16;
+            f = -0.16 + (1 + 0.16) * w * w;
+            pose = 1;
+          } else ((f = 1 - ease3((u - 0.54) / 0.7)), (pose = Math.max(0, 1 - (u - 0.54) / 0.4)));
+          const mv = f * reach;
+          o.position.x += (gx / D) * mv;
+          o.position.y += (gy / D) * mv + Math.sin(Math.min(1, u / 0.38) * Math.PI * 0.5) * 0.25 * (u < 0.54 ? 1 : Math.max(0, 1 - (u - 0.54) * 3));
+          o.position.z += (gz / D) * mv;
+          // 相手のほうへ体を向け、ためる間は身を起こし、突っこむ時は頭から
+          L.body.rotation.y += cl(Math.atan2(gx * dz - gz * dx, gx * dx + gz * dz), 1.2) * pose * 0.8;
+          L.body.rotation.z += (u < 0.38 ? 0.45 * pose : -0.35 * pose) + cl(Math.asin(gy / D), 0.6) * pose * 0.6;
+          if (u >= 0.54 && !A.hit) {
+            A.hit = true;
+            const hx = T0 ? T0.x : fb.position.x, hy = T0 ? T0.y + A.tg.s * 0.5 : fb.position.y + 1.2, hz = T0 ? T0.z : fb.position.z;
+            shock(hx, hy, hz, L.glow, 0.9 + L.s * 0.6);
+            burst(L.parts, hx, hy, hz, Math.min(L.parts.n >> 1, 36 + L.tier * 8), L.E, 4.5, 0.6, 1.8);
+            if (A.tg) A.tg.hurt = { t0: t, x: gx / D, y: gy / D, z: gz / D };
+          }
+          if (u > 1.3) L.atk = null;
         }
+        // ---- 被弾: 打たれた向きへはじかれて、ふるえながら戻る。体が白く光る ----
+        if (L.hurt) {
+          const u = t - L.hurt.t0, kb = Math.exp(-u * 5) * Math.cos(u * 17) * 0.75;
+          o.position.x += L.hurt.x * kb;
+          o.position.y += L.hurt.y * kb * 0.5;
+          o.position.z += L.hurt.z * kb;
+          L.body.rotation.x += Math.exp(-u * 4) * Math.sin(u * 26) * 0.35;
+          L.body.rotation.z += Math.exp(-u * 4) * 0.4 * Math.cos(u * 9);
+          flash = Math.exp(-u * 7);
+          if (u > 1) L.hurt = null;
+        }
+        const fbU = L.fb && L.fb.userData;
+        if (fbU && fbU.tick) {
+          // 上昇中は強く速く羽ばたき、下降中は翼をたたんで滑空する。首と尾は遅れてついてくる。
+          // 頭は、相手のいちばん手前のモンスター(いなければ相手の乗り手)のほうを向く
+          const F = first[L.side === "you" ? "opp" : "you"], fb2 = L.side === "you" ? rival.g : me.g;
+          const lx0 = (F ? F.p.x : fb2.position.x) - o.position.x, ly0 = (F ? F.p.y + F.s * 0.5 : fb2.position.y + 1.2) - cy, lz0 = (F ? F.p.z : fb2.position.z) - o.position.z;
+          const fx0 = lx0 * dx + lz0 * dz, sd0 = lx0 * dz - lz0 * dx, ang = Math.atan2(sd0, fx0);
+          const near = Math.hypot(lx0, lz0) < 40 && Math.abs(ang) < 2.3;
+          fbU.drive = { climb: cl(q.vy * 0.9, 1), turn: cl(q.vz * 0.6 + q.yr * 0.6, 1), lookY: near ? cl(ang, 1.1) : null, lookP: near ? cl(Math.atan2(ly0, Math.hypot(lx0, lz0)), 0.6) : 0, atk: pose };
+          fbU.tick(performance.now() / 1000 + L.slot * 1.3);
+          // 羽ばたきに合わせて体が上下する
+          L.body.position.y = (fbU.lift || 0) * size(L.m);
+        } else L.body.position.y = 0;
+        // ---- 現れる・消える ----
+        // 現れる: 足もとから上へ、光のふちを先頭に形ができていく。光の柱が立ち、魔法陣が広がる。
+        // 消える: 体が欠けて光の粒になって散る
+        const U = fbU && fbU.U, age = t - L.born;
+        const life = L.gone == null ? Math.min(1, age / 0.6) : Math.max(0, 1 - (t - L.gone) / (U ? 0.85 : 0.5));
+        let sc;
+        if (L.gone == null) sc = Math.max(0.01, life < 1 ? 1 - Math.pow(1 - life, 3) + Math.sin(life * Math.PI) * 0.18 : 1);
+        else sc = U ? 1 + (1 - life) * 0.12 : Math.max(0.01, life);
+        o.scale.setScalar(sc * L.fit);
+        if (U) {
+          U.uMonY.value = o.position.y + L.body.position.y - sz * 0.12;
+          U.uMonH.value = sz * 1.3;
+          if (L.gone == null) ((U.uMix.value = 0), (U.uVis.value = age < 1.0 ? 0.05 + age * 1.2 : 1.2), (U.uFade.value = Math.min(1, age / 0.9)));
+          else ((U.uMix.value = 1), (U.uVis.value = life * 1.05 - 0.03), (U.uFade.value = life * life));
+          U.uRimK.value = 0.3 + 0.3 * night + pose * 0.5;
+          U.uFill.value = 0.06 * night;
+          if (L.nightK !== night) fbU.night((L.nightK = night));
+          U.uFlash.value = flash * 0.85;
+        }
+        const out = L.gone == null ? 1 : life;
+        L.tag.material.opacity = out;
+        L.ring.children[0].material.opacity = 0.95 * out;
+        L.ring.children[1].material.opacity = 0.8 * out;
+        // 召喚のとき、魔法陣は大きく広がってから落ち着く
+        L.ring.scale.setScalar(L.s * (0.5 + (L.gone == null ? Math.pow(Math.max(0, 1 - age / 0.9), 2) * 0.9 : 0)));
+        // 地面の光(乗り手の走る路面の高さ)
+        const gy0 = bike.position.y + 0.05, hgt = Math.max(0, o.position.y - gy0);
+        L.gnd.position.y = -hgt / Math.max(0.05, o.scale.y);
+        L.gp.material.opacity = out * (0.1 + 0.03 * L.tier + 0.14 * night) * Math.max(0.25, 1 - hgt / 9);
+        if (L.gring) ((L.gring.rotation.y += dt * 0.5), (L.gring.material.opacity = out * (0.35 + 0.3 * night)));
+        // 光の柱
+        // (細くして、すぐ消す。太いと、すぐ前を走る乗り手にかぶさる)
+        const bo = L.gone == null ? Math.pow(Math.max(0, 1 - age / 1.0), 1.5) : 0;
+        L.beam.visible = bo > 0.004;
+        if (L.beam.visible) {
+          const bw = L.s * (0.1 + 0.12 * Math.min(1, age / 0.2));
+          L.beam.position.y = L.gnd.position.y;
+          L.beam.scale.set(bw, (hgt + L.s * 6) / Math.max(0.05, o.scale.y), bw);
+          L.beam.material.opacity = Math.min(1, bo) * 0.7;
+          L.beam.rotation.y += dt * 0.8;
+        }
+        if (L.aura) L.aura.material.opacity = out * (0.3 + 0.08 * Math.sin(t * 1.7)) * (0.7 + 0.5 * night);
+        // ---- 舞う粒 ----
+        const P = L.parts, E = L.E;
+        if (L.gone == null) {
+          if (age < 0.9 && !L.sb && age > 0.05) ((L.sb = true), burst(P, o.position.x, cy, o.position.z, Math.min(P.n >> 1, 40), E, 2.4, 1.6, 1.5));
+          P.acc += dt * (16 + 10 * L.tier + (L.tier >= 4 ? 24 : 0) + pose * 70);
+          const bxk = (bike === me.g ? sim.v || 0 : sim.rV || 0) * 0.7 - E.back;
+          while (P.acc >= 1) {
+            P.acc -= 1;
+            const a = prnd() * 6.2832, r = sz * (0.25 + 0.5 * prnd());
+            const px = Math.cos(a) * r, pz = Math.sin(a) * r * 0.9;
+            emit(P, o.position.x + px * dx + pz * dz, cy + (prnd() - 0.5) * sz * 0.9, o.position.z + px * dz - pz * dx, dx * bxk + (prnd() - 0.5) * E.jit, E.up * (0.5 + prnd()) + (prnd() - 0.5) * E.jit, dz * bxk + (prnd() - 0.5) * E.jit, E, 0.8 + 0.06 * L.tier);
+          }
+        }
+        stepParts(P, dt, o.position.x, o.position.z);
+        if (L.gone != null && t - L.gone > (U ? 1.5 : 0.5)) {
+          scene.remove(o, P.pts);
+          P.pts.geometry.dispose();
+          // このモンスターだけの物を片づける(使い回す形と模様は残す)
+          if (L.tag.material.map) L.tag.material.map.dispose();
+          const sks = new Set();
+          o.traverse((c) => {
+            if (c.geometry && !STATIC.has(c.geometry)) c.geometry.dispose();
+            if (c.material) for (const x of Array.isArray(c.material) ? c.material : [c.material]) x.dispose();
+            if (c.skeleton) sks.add(c.skeleton);
+          });
+          for (const sk of sks) sk.dispose();
+          live.delete(key);
+        } else if (L.gone != null && life <= 0) o.visible = false;
       }
+      stepShocks(dt);
     }
     // 画面のキャンバスの隅に一度だけ描いて、正方形の絵として切り出す(描く前の設定は元に戻す)
     function snap(sc, cam) {
@@ -14543,7 +15297,7 @@ const City = (() => {
         rim.position.set(-4, 2, -3);
         sc.add(key1, rim, fb);
         fb.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(fb), ctr = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
+        const box = fb.userData.bbox || new THREE.Box3().setFromObject(fb), ctr = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
         const R = Math.max(sz.x, sz.y, sz.z) * 0.62;
         const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100);
         // ななめ前・少し下から見上げる(強そうに見える角度)
@@ -14559,7 +15313,7 @@ const City = (() => {
       return url;
     }
     window.MonPortrait = portrait;
-    return { update, portrait, _proc: proc, objs: () => [...live.values()].map((L) => L.obj) };
+    return { update, act, portrait, _proc: proc, objs: () => [...live.values()].map((L) => L.obj) };
   })();
 
   function nameTag(text, color) {
@@ -15496,6 +16250,7 @@ const City = (() => {
     // 早送り(×5以上)のときは、演出を出さずに文だけ流す
     Bgm.heat(Battle.state(s.ride).you.lp <= 3000 || route.length - s.along < 1000);
     if (s.speedX > 2) return;
+    Mons.act(ev); // 攻撃したモンスターが、街の中でも相手へ突っこむ
     // ふつうのターンは、画面の右上に小さな盤面を出して、1手ずつ動かして見せる
     const sc = ev.drama ? ev.drama.score : 0;
     const big = typeof Cinema !== "undefined" && sc >= 7 && (s.t - (s.cineT || -99) > 45 || (ev.chance && ev.chance.stage === "climax"));
