@@ -8038,7 +8038,7 @@ const City = (() => {
         xboard: L({ map: xboard, color: 0x6a6a6a, side: THREE.DoubleSide }),
         xarm: L({ map: xarm, color: 0x707070 }),
         xdark: L({ color: 0x0f0f10, side: THREE.DoubleSide }),
-        xlens: L({ color: 0x380a08 }),
+        xlens: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), // 色は置き場所ごと(消えている = 暗い赤、点いている = 明るい赤。昼でも光って見える)
       };
       // 夜の明るさを足すための光(色は update() が時間帯で決める)は、模様の絵に掛ける
       for (const k of ["lawn", "dirt", "path", "asph", "ballast", "deck"]) M[k].emissiveMap = M[k].map;
@@ -8758,6 +8758,9 @@ const City = (() => {
           return d < 2.5 && (d < 0 || isCarK(Roads.kindAt(x, z)) || routeNear(x, z, 3.2));
         };
         const bal = mk(), rl = mk(), wire = mk(), fen = mk(), deckB = mk(), sleepers = [], masts = [], arms = [], fposts2 = [], xs = [];
+        // 列車が走る線(区画の中の分)と踏切(警報機・遮断機を動かすため)。Trains が区画をまたいでつなぐ
+        const rail = { runs: [], xgs: [] };
+        group.userData.rail = rail;
         const okAt = (x, z) => inTile(x, z) && near(x, z) && Xing.zone(x, z) !== 1 && !routeNear(x, z, 6) && roads.dist(x, z, car) > 0.4 && !waters.hit(x, z) && !(Roads.kindAt(x, z) >= 0) && !Curb.onCar(x, z, 0.2);
         // 踏切に近づく所: 道や走る道のそばでも描く(道の上は除く)
         const okNear = (x, z) => inTile(x, z) && near(x, z) && Xing.zone(x, z) !== 1 && !waters.hit(x, z) && !onRoad(x, z);
@@ -8841,6 +8844,20 @@ const City = (() => {
           // 高さ(地面から): 砂利の上・レールの頭。踏切では、レールの頭が路面と同じ高さ
           const topAt = (d) => 0.05 + (0.28 - 0.05) * rampK(d),
             railAt = (d) => 0.068 + (0.28 + 0.18 - 0.068) * rampK(d);
+          // 列車の通り道: 区画の中・ルートの近くの点(x, レールの頭の高さ, z)。保存鉄道は走らせない
+          if (!T0.pres) {
+            let run = null;
+            for (let i = 0; i + 1 < s.length; i++) {
+              const mx = (s[i][0] + s[i + 1][0]) / 2,
+                mz = (s[i][1] + s[i + 1][1]) / 2;
+              if (!(inTile(mx, mz) && near(mx, mz))) {
+                run = null;
+                continue;
+              }
+              if (!run) rail.runs.push((run = [[s[i][0], h0(s[i][0], s[i][1]) + railAt(cum[i]), s[i][1]]]));
+              run.push([s[i + 1][0], h0(s[i + 1][0], s[i + 1][1]) + railAt(cum[i + 1]), s[i + 1][1]]);
+            }
+          }
           let cnt = 0;
           for (let i = 0; i + 1 < s.length; i++) {
             const a = s[i],
@@ -8929,7 +8946,7 @@ const City = (() => {
             const f = (dm - cum[i]) / (cum[i + 1] - cum[i] || 1),
               p = lerp2(s[i], s[i + 1], f),
               t = tanAt(s, i);
-            xs.push({ x: p[0], z: p[1], tx: t[0], tz: t[1] });
+            xs.push({ x: p[0], z: p[1], tx: t[0], tz: t[1], hl: (b0 - a0) / 2 });
           }
           // 線路わきの柵(外側の線路から 3.4m。駅のまわりは省く)
           for (const sd of [1, -1]) {
@@ -8985,6 +9002,9 @@ const City = (() => {
           const cx = G.reduce((s0, c) => s0 + c.x, 0) / G.length,
             cz = G.reduce((s0, c) => s0 + c.z, 0) / G.length;
           if (!inTile(cx, cz)) continue;
+          // 踏切の印(列車が近づくと、警報機が光り、遮断かんが下りる)
+          const xg = { x: cx, z: cz, hl: Math.max(...G.map((c) => c.hl)) + Math.max(...G.map((c) => Math.hypot(c.x - cx, c.z - cz))), posts: [], gates: [] };
+          rail.xgs.push(xg);
           // 道の向き: いちばん近い地上の道の線(走る道も見る)
           let best = 1e9,
             rx = 0,
@@ -9042,8 +9062,10 @@ const City = (() => {
                 fz = rz * sg,
                 ang = Math.atan2(fx, fz),
                 y = Terrain.h(px, pz) + 0.06;
+              xg.posts.push(posts.length);
               posts.push([px, y, pz, ang]);
-              // 遮断かん: 機械の、道の側。上げた形(列車が来ないので)
+              // 遮断かん: 機械の、道の側。ふだんは上げた形。k: 下ろすときに倒す向き(道の側へ)
+              xg.gates.push({ i: gates.length, x: px + fx * 0.55 - qx * sd * 0.24, y, z: pz + fz * 0.55 - qz * sd * 0.24, ang, k: sg * sd });
               gates.push([px + fx * 0.55 - qx * sd * 0.24, y, pz + fz * 0.55 - qz * sd * 0.24, ang]);
             }
           }
@@ -9104,12 +9126,25 @@ const City = (() => {
               dk.push([Cy(0.145, 0.17, 16, true, H2, Math.PI), M4(sx, LY, sz * 0.15, sz * H2)]);
             }
           inst(group, join(dk), m.xdark, posts);
-          // 赤い灯(前後に2つずつ。列車が来ないので消えている)
+          // 赤い灯(前後に2つずつ)。左の組と右の組を、別々の置き場所にする(交互に点くように)。
+          // 1本の柱に置き場所2つ: 2i = 左、2i+1 = 右。色(消えている・点いている)は Trains が置き場所ごとに変える
           const ln = [];
-          for (const sx of [-LX, LX]) for (const sz of [1, -1]) ln.push([Cy(0.115, 0.02, 18), M4(sx, LY, sz * 0.075, H2)]);
-          inst(group, join(ln), m.xlens, posts, false);
+          for (const sz of [1, -1]) ln.push([Cy(0.115, 0.02, 18), M4(-LX, LY, sz * 0.075, H2)]);
+          const lp = [];
+          for (const q of posts) lp.push(q, q);
+          const lens = inst(group, join(ln), m.xlens, lp, false);
+          {
+            const mt = new THREE.Matrix4(), sh = new THREE.Matrix4().makeTranslation(2 * LX, 0, 0), off = new THREE.Color().setRGB(0.13, 0.018, 0.012);
+            for (let i = 0; i < lp.length; i++) {
+              if (i & 1) lens.getMatrixAt(i, mt), lens.setMatrixAt(i, mt.multiply(sh));
+              lens.setColorAt(i, off);
+            }
+            lens.frustumCulled = false;
+          }
           // 遮断かん(4.4m・上げた形)と、根元の軸・おもり
-          inst(group, join([[Bx(0.075, 4.4, 0.075), M4(0, 0.84 + 2.2, 0)]]), m.xarm, gates);
+          const arm = inst(group, join([[Bx(0.075, 4.4, 0.075), M4(0, 0.84 + 2.2, 0)]]), m.xarm, gates);
+          if (arm) arm.frustumCulled = false;
+          for (const xg of rail.xgs) (xg.lens = lens), (xg.arm = arm);
           inst(
             group,
             join([
@@ -9125,6 +9160,595 @@ const City = (() => {
       }
     }
     return { build, maskMat, update, touch };
+  })();
+
+  // ---------- 列車と踏切 ----------
+  // 地上の線路(Land が区画ごとに作る通り道)を区画をまたいでつなぎ、ときどき通勤電車を走らせる。
+  // 電車は、どこの鉄道会社のものでもない、銀色の車体に青緑の帯の、ふつうの通勤電車(5両)。形は最初に1回だけ作り、
+  // 全部の電車を、部品ごとに1回ずつまとめて描く(車体・窓・運転台の顔・ライト・パンタグラフ = 5回)。
+  // 踏切: 電車が近づくと警報機の赤い灯が交互に光り、遮断かんが約4秒で下りる。電車が通り過ぎると上がる。
+  // 約束: 主人公とライバルは、踏切で止まらない・電車に当たらない。電車のほうが、二人が踏切を通る時間を避ける
+  // (走り出す時間を遅らせる・踏切の手前の信号で止まって待つ)。街の車と人は、警報機が鳴っている踏切の手前で止まる。
+  const Trains = (() => {
+    const NC = 5, CL = 19.5, PITCH = 20, BOG = 6.9; // 両数・車体の長さ・1両ぶんの間隔・台車の中心(車体の中心から)
+    const ALARM = 14, DROP = 2.5, MOVE = 4, UP = 4; // 鳴りはじめは電車が着く14秒前・鳴って2.5秒で下りはじめ・4秒で下りる/上がる
+    const ZONE = 12; // 踏切のまん中から、走る道にそって前後 12m を「踏切の上」とみなす
+    const MAXT = 8;
+    let lines = [], xgs = [], sigKey = "", scanT = 9, trains = [], M = null, lastTod = "", seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const STAT0 = { lines: 0, xgs: 0, routeX: 0, spawned: 0, delayed: 0, skipped: 0, held: 0, forced: 0, passes: 0, minGap: Infinity, minRival: Infinity, underAlarm: 0, trafficIn: 0 };
+    const stat = Object.assign({}, STAT0);
+    let lastRoute = null;
+    const P3 = () => [0, 0, 0];
+    // 線の上の d m の所(x, y, z)
+    function at(L, d, o) {
+      const c = L.cum, p = L.p;
+      if (d <= 0) return (o[0] = p[0][0]), (o[1] = p[0][1]), (o[2] = p[0][2]), o;
+      if (d >= L.len) {
+        const q = p[p.length - 1];
+        return (o[0] = q[0]), (o[1] = q[1]), (o[2] = q[2]), o;
+      }
+      let lo = 0, hi = c.length - 1;
+      while (hi - lo > 1) {
+        const m = (lo + hi) >> 1;
+        if (c[m] <= d) lo = m;
+        else hi = m;
+      }
+      const a = p[lo], b = p[hi], f = (d - c[lo]) / (c[hi] - c[lo] || 1);
+      o[0] = a[0] + (b[0] - a[0]) * f;
+      o[1] = a[1] + (b[1] - a[1]) * f;
+      o[2] = a[2] + (b[2] - a[2]) * f;
+      return o;
+    }
+    // 点(x, z)にいちばん近い線の上の位置 [d, 距離]
+    function proj(L, x, z) {
+      let best = 1e9, bd = 0;
+      const p = L.p;
+      for (let i = 0; i + 1 < p.length; i++) {
+        const a = p[i], b = p[i + 1], vx = b[0] - a[0], vz = b[2] - a[2], l2 = vx * vx + vz * vz;
+        const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (z - a[2]) * vz) / l2)) : 0;
+        const d = Math.hypot(x - a[0] - vx * t, z - a[2] - vz * t);
+        if (d < best) (best = d), (bd = L.cum[i] + t * (L.cum[i + 1] - L.cum[i]));
+      }
+      return [bd, best];
+    }
+    const tanOf = (L, d) => {
+      const a = at(L, d - 3, P3()), b = at(L, d + 3, P3()), l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+      return [(b[0] - a[0]) / l, (b[2] - a[2]) / l];
+    };
+    // 踏切が走る道のどこにあるか(ルートの線から 9m 以内を通る所。何度も通るなら全部)
+    function routeAlongs(xg) {
+      const out = [], cx = Math.floor(xg.x / 50), cz = Math.floor(xg.z / 50), seen = new Set();
+      for (let i = cx - 1; i <= cx + 1; i++)
+        for (let j = cz - 1; j <= cz + 1; j++)
+          for (const s of route.grid.get(i + ":" + j) || []) {
+            if (seen.has(s)) continue;
+            seen.add(s);
+            const a = route.xy[s], b = route.xy[s + 1], vx = b[0] - a[0], vz = b[1] - a[1], l2 = vx * vx + vz * vz;
+            const t = l2 ? Math.max(0, Math.min(1, ((xg.x - a[0]) * vx + (xg.z - a[1]) * vz) / l2)) : 0;
+            const d = Math.hypot(xg.x - a[0] - vx * t, xg.z - a[1] - vz * t);
+            if (d < 9) out.push([route.cum[s] + t * (route.cum[s + 1] - route.cum[s]), d]);
+          }
+      out.sort((p, q) => p[0] - q[0]);
+      const al = [];
+      for (const [a, d] of out) {
+        const l = al[al.length - 1];
+        if (l && a - l[0] < 30) {
+          if (d < l[1]) (l[0] = a), (l[1] = d);
+        } else al.push([a, d]);
+      }
+      return al.map((q) => q[0]);
+    }
+
+    // ---- 区画の通り道を、区画をまたいでつなぐ ----
+    function rebuild() {
+      const runs = [];
+      xgs = [];
+      for (const t of tiles.values()) {
+        const r = t.state === "ok" && t.group && t.group.userData.rail;
+        if (!r) continue;
+        for (const q of r.runs) if (q.length > 1) runs.push(q);
+        for (const x of r.xgs) {
+          if (!x.al) x.al = routeAlongs(x);
+          if (!x.st) x.st = { on: false, ta: 0, gate: 0, lit: -1, shown: 0 };
+          xgs.push(x);
+        }
+      }
+      const ch = runs.map((r) => r.slice());
+      const endT = (c, last) => {
+        const a = last ? c[c.length - 2] : c[1], b = last ? c[c.length - 1] : c[0], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+        return [(b[0] - a[0]) / l, (b[2] - a[2]) / l]; // はしの外向き
+      };
+      for (let merged = true; merged; ) {
+        merged = false;
+        for (let i = 0; i < ch.length && !merged; i++)
+          for (let j = 0; j < ch.length && !merged; j++) {
+            if (i === j) continue;
+            for (let k = 0; k < 4 && !merged; k++) {
+              const a = k & 1 ? ch[i].slice().reverse() : ch[i], b = k & 2 ? ch[j].slice().reverse() : ch[j];
+              const e = a[a.length - 1], s = b[0];
+              if (Math.hypot(e[0] - s[0], e[2] - s[2]) > 2.8) continue;
+              const ta = endT(a, true), tb = endT(b, false);
+              if (ta[0] * -tb[0] + ta[1] * -tb[1] < 0.8) continue;
+              ch[i] = a.concat(Math.hypot(e[0] - s[0], e[2] - s[2]) < 0.4 ? b.slice(1) : b);
+              ch.splice(j, 1);
+              merged = true;
+            }
+          }
+      }
+      const old = lines;
+      lines = [];
+      for (const p of ch) {
+        const cum = [0];
+        for (let i = 1; i < p.length; i++) cum.push(cum[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][2] - p[i - 1][2]));
+        const len = cum[cum.length - 1];
+        if (len < 200) continue;
+        lines.push({ p, cum, len, xs: [], trains: [], pref: 0, next: 0, lastDir: rnd() < 0.5 ? 1 : -1 });
+      }
+      // 複線: となりの線が進む向きの右にあれば、この線は「前へ」(日本の鉄道は左側を走る)
+      for (const L of lines) {
+        const m = at(L, L.len / 2, P3()), t = tanOf(L, L.len / 2);
+        for (const O of lines) {
+          if (O === L) continue;
+          const [od, dd] = proj(O, m[0], m[2]);
+          if (dd < 2.5 || dd > 6.5) continue;
+          const ot = tanOf(O, od);
+          if (Math.abs(ot[0] * t[0] + ot[1] * t[1]) < 0.9) continue;
+          const q = at(O, od, P3());
+          L.pref = (q[0] - m[0]) * -t[1] + (q[2] - m[2]) * t[0] > 0 ? 1 : -1;
+          break;
+        }
+        // 前の線の予定を引き継ぐ(区画が増えるたびに作り直すので)
+        let got = null;
+        for (const O of old) {
+          const q = at(O, O.len / 2, P3());
+          if (proj(L, q[0], q[2])[1] < 2) {
+            got = O;
+            break;
+          }
+        }
+        if (got) (L.next = got.next), (L.lastDir = got.lastDir);
+        else L.next = (sim ? sim.t : 0) + 4 + rnd() * 16;
+        // 線を通る踏切
+        for (const xg of xgs) {
+          const [d, dd] = proj(L, xg.x, xg.z);
+          if (dd < 6 && d > 5 && d < L.len - 5) L.xs.push({ xg, d, hl: xg.hl + 0.8 });
+        }
+        L.xs.sort((a, b) => a.d - b.d);
+      }
+      // 走っている電車は、新しい線へ乗りかえる
+      const keep = [];
+      for (const tr of trains) {
+        const h = at(tr.L, tr.d, P3()), t0 = tanOf(tr.L, tr.d);
+        let moved = false;
+        for (const L of lines) {
+          const [d, dd] = proj(L, h[0], h[2]);
+          if (dd > 1.5) continue;
+          const t = tanOf(L, d);
+          tr.dir = t[0] * t0[0] + t[1] * t0[1] > 0 ? tr.dir : -tr.dir;
+          tr.L = L;
+          tr.d = d;
+          L.trains.push(tr);
+          moved = true;
+          break;
+        }
+        if (moved) keep.push(tr);
+      }
+      trains = keep;
+      stat.lines = lines.length;
+      stat.xgs = xgs.length;
+      stat.routeX = xgs.filter((x) => x.al.length).length;
+    }
+
+    // ---- 時間の見積もり ----
+    // 今の速さ v から、決めた速さ vc まで 0.7m/s² で加速して、D m 進む時間
+    function tTo(D, v, vc) {
+      if (D <= 0) return 0;
+      if (v >= vc) return D / Math.max(1, vc);
+      const A = 0.7, dA = (vc * vc - v * v) / (2 * A);
+      if (D <= dA) return (-v + Math.sqrt(v * v + 2 * A * D)) / A;
+      return (vc - v) / A + (D - dA) / vc;
+    }
+    // 自転車が D m 進むいちばん短い時間(1m/s² で加速しつづけると見る。実際より早めに見積もる)
+    const tKin = (D, v) => (D <= 0 ? 0 : -v + Math.sqrt(v * v + 2 * D));
+    // 踏切が、時間 t0〜t1(秒・今から)のあいだ、主人公・ライバル・街の人や車に使われないか
+    function freeAt(xg, t0, t1) {
+      const s = sim;
+      if (!xg.al.length || !s) return true;
+      for (const A of xg.al) {
+        if (!s.done)
+          for (const [a, v] of [
+            [s.along, s.v],
+            [s.rAlong, s.rV],
+          ]) {
+            const dist = A - a;
+            if (dist < -ZONE || a >= route.length - 0.5) continue;
+            const tmin = tKin(dist - ZONE, v), tmax = (dist + ZONE) / Math.max(0.8, v * 0.5);
+            if (t1 >= tmin && t0 <= tmax) return false;
+          }
+        // 踏切の上にいる人や車(渡りきるまで)
+        // (止まって待っている所は 9m 手前なので、入らない)
+        if (t0 < 12) for (const e of Traffic.list()) if (Math.abs(e.along - A) < 7) return false;
+      }
+      return true;
+    }
+
+    // ---- 形(最初に1回だけ) ----
+    function build() {
+      if (M) return M;
+      const THREE = T();
+      const parts = { body: [], win: [], cab: [], lamp: [], panto: [] };
+      const box = (k, w, h, d, x, y, z, c, rz = 0) => parts[k].push({ g: new THREE.BoxGeometry(w, h, d), m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rz)), new THREE.Vector3(1, 1, 1)), c });
+      const SILVER = 0xc6cbd1, ROOF = 0x8d949b, BAND = 0x2f8a86, DARK = 0x26282c, DOOR = 0xb4bac1, GANG = 0x3b3d42;
+      const H = CL / 2;
+      // 車体(銀色)・屋根・帯(窓の上と下)・ドア(片側4つ)・床下の機器・台車と車輪・つなぎ目のほろ
+      box("body", CL, 2.55, 2.9, 0, 2.275, 0, SILVER);
+      box("body", CL - 0.1, 0.1, 2.76, 0, 3.6, 0, ROOF);
+      box("body", CL - 0.3, 0.12, 2.4, 0, 3.7, 0, ROOF);
+      for (const x of [-5.2, 5.2]) box("body", 2.4, 0.3, 1.3, x, 3.85, 0, 0x7d848b); // 屋根の冷房
+      box("body", CL + 0.02, 0.2, 2.92, 0, 3.12, 0, BAND);
+      box("body", CL + 0.02, 0.1, 2.92, 0, 1.72, 0, BAND);
+      for (const x of [-7.2, -2.4, 2.4, 7.2]) for (const z of [1.466, -1.466]) box("body", 1.3, 1.9, 0.03, x, 2.1, z, DOOR);
+      box("body", 15, 0.45, 2.3, 0, 0.8, 0, DARK);
+      for (const x of [-BOG, BOG]) {
+        box("body", 2.6, 0.32, 2.0, x, 0.62, 0, DARK);
+        for (const ax of [-1.05, 1.05])
+          for (const z of [0.62, -0.62]) {
+            const g = new THREE.CylinderGeometry(0.43, 0.43, 0.12, 12);
+            parts.body.push({ g, m: new THREE.Matrix4().compose(new THREE.Vector3(x + ax, 0.43, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)), new THREE.Vector3(1, 1, 1)), c: 0x1c1d20 });
+          }
+      }
+      for (const x of [-H - 0.12, H + 0.12]) box("body", 0.26, 1.95, 1.1, x, 2.1, 0, GANG);
+      // 窓(夜は中の明かりで光る)
+      for (const [x, w] of [[0, 3.4], [-4.8, 3.2], [4.8, 3.2], [-9.05, 0.8], [9.05, 0.8]]) for (const z of [1.463, -1.463]) box("win", w, 0.88, 0.03, x, 2.42, z);
+      for (const x of [-7.2, -2.4, 2.4, 7.2]) for (const dx of [-0.33, 0.33]) for (const z of [1.484, -1.484]) box("win", 0.42, 0.85, 0.02, x + dx, 2.5, z);
+      for (const x of [-H - 0.006, H + 0.006]) for (const z of [0.95, -0.95]) box("win", 0.02, 0.75, 0.45, x, 2.5, z);
+      // 運転台の顔(車体の +x のはし): 黒い窓まわり・帯・行き先の表示
+      box("cab", 0.24, 2.5, 2.88, H + 0.12, 2.27, 0, SILVER);
+      box("cab", 0.06, 1.05, 2.6, H + 0.25, 2.55, 0, 0x14171b);
+      box("cab", 0.06, 0.22, 2.9, H + 0.25, 1.74, 0, BAND);
+      box("cab", 0.07, 0.24, 1.0, H + 0.26, 3.22, 0, 0x101317);
+      box("cab", 0.08, 0.42, 2.0, H + 0.2, 0.95, 0, DARK); // 下のスカート
+      // ライト(前は白、後ろは赤。色は置き場所ごと)
+      for (const z of [1.0, -1.0]) box("lamp", 0.04, 0.15, 0.36, H + 0.29, 1.42, z);
+      // パンタグラフ(ひし形ではなく、くの字の1本腕)
+      box("panto", 1.3, 0.12, 1.1, 0, 3.82, 0, DARK);
+      const arm = (x0, y0, x1, y1) => box("panto", Math.hypot(x1 - x0, y1 - y0), 0.07, 0.07, (x0 + x1) / 2, (y0 + y1) / 2, 0, 0x4a4d52, Math.atan2(y1 - y0, x1 - x0));
+      for (const z of [0.3, -0.3]) parts.panto.push({ g: new THREE.BoxGeometry(1.2, 0.06, 0.06), m: new THREE.Matrix4().compose(new THREE.Vector3(-0.05, 4.13, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.atan2(0.5, 1.15))), new THREE.Vector3(1, 1, 1)), c: 0x4a4d52 });
+      arm(0.55, 4.38, -0.35, 4.86);
+      box("panto", 0.22, 0.06, 1.9, -0.38, 4.9, 0, 0x2c2e32);
+      const merge = (list) => {
+        const pos = [], nor = [], col = [], cc = new THREE.Color();
+        for (const q of list) {
+          const g = q.g.toNonIndexed().applyMatrix4(q.m), a = g.attributes.position, n = g.attributes.normal;
+          cc.set(q.c == null ? 0xffffff : q.c).convertSRGBToLinear();
+          for (let i = 0; i < a.count; i++) pos.push(a.getX(i), a.getY(i), a.getZ(i)), nor.push(n.getX(i), n.getY(i), n.getZ(i)), col.push(cc.r, cc.g, cc.b);
+          g.dispose();
+          q.g.dispose();
+        }
+        const out = new THREE.BufferGeometry();
+        out.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        out.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+        out.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+        return out;
+      };
+      const metal = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 60, specular: 0x4a4a4a });
+      const win = new THREE.MeshLambertMaterial({ color: 0x232c34, emissive: 0x000000 });
+      const lamp = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+      for (const m of [metal, win, lamp]) m.userData.noPv = true;
+      const mk = (geo, mat, n, sh) => {
+        const im = new THREE.InstancedMesh(geo, mat, n);
+        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        im.count = 0;
+        im.visible = false;
+        im.frustumCulled = false; // 置き場所は毎コマ変わる(形のまわりの球では、見えるかを決められない)
+        im.castShadow = sh;
+        im.receiveShadow = true;
+        im.userData.train = true;
+        scene.add(im);
+        return im;
+      };
+      const n = MAXT * NC;
+      M = {
+        body: mk(merge(parts.body), metal, n, true),
+        win: mk(merge(parts.win), win, n, false),
+        cab: mk(merge(parts.cab), metal, MAXT * 2, true),
+        lamp: mk(merge(parts.lamp), lamp, MAXT * 2, false),
+        panto: mk(merge(parts.panto), metal, MAXT * 2, false),
+        winMat: win,
+      };
+      M.lamp.setColorAt(0, new THREE.Color(1, 1, 1));
+      return M;
+    }
+
+    // ---- 電車を出す ----
+    function trySpawn(L, t) {
+      const dir = L.pref || -L.lastDir;
+      if (trains.length >= MAXT) return false;
+      // 単線で向こうから来る電車がいる・同じ向きの前の電車がまだ近い
+      for (const o of L.trains) {
+        if (o.dir !== dir) return false;
+        if ((dir > 0 ? o.d - o.len : L.len - (o.d + o.len)) < 400) return false;
+      }
+      const vc = (60 + rnd() * 30) / 3.6;
+      // 線のはしより14秒ぶん手前から走らせる(線のはしのすぐ先に踏切があっても、遮断かんが下りきってから着く)
+      const d0 = dir > 0 ? -ALARM * vc : L.len + ALARM * vc;
+      // 走る道を横切る踏切を、二人が通る時間と重ならないか(重なるなら、少し待ってから出す)
+      for (const x of L.xs) {
+        if (!x.xg.al.length) continue;
+        const dIn = dir > 0 ? x.d - x.hl - d0 : d0 - (x.d + x.hl);
+        const tIn = dIn / vc, tOut = (dIn + 2 * x.hl + NC * PITCH) / vc;
+        if (!freeAt(x.xg, tIn - ALARM - 1, tOut + UP + 1.5)) return null;
+      }
+      const tr = { L, dir, d: d0, v: vc, vc, len: NC * PITCH - 0.5, go: new Set(), forced: new Set(), hitHd: null, id: ++stat.spawned };
+      trains.push(tr);
+      L.trains.push(tr);
+      L.lastDir = dir;
+      return true;
+    }
+
+    const OFF = [0.11, 0.015, 0.01], ON = [1, 0.025, 0.012]; // 色は linear(画面では 消えている = 暗い赤、点いている = 強い赤)
+    let c3 = null, mA = null, mB = null, mC = null, qa = null, vA = null, eu = null, one = null;
+    function setGate(xg) {
+      const st = xg.st, arm = xg.arm;
+      if (!arm || !xg.gates.length || Math.abs(st.gate - st.shown) < 1e-4) return;
+      st.shown = st.gate;
+      const g0 = st.gate, th = (g0 * g0 * (3 - 2 * g0)) * 1.52;
+      for (const g of xg.gates) {
+        mA.makeTranslation(g.x, g.y + 0.84, g.z).multiply(mB.makeRotationY(g.ang)).multiply(mB.makeRotationZ(-g.k * th)).multiply(mB.makeTranslation(0, -0.84, 0));
+        arm.setMatrixAt(g.i, mA);
+      }
+      arm.instanceMatrix.needsUpdate = true;
+    }
+    function setLamps(xg, ph) {
+      // ph: 0 = 消えている、1 = 左が点く、2 = 右が点く
+      const st = xg.st, lens = xg.lens;
+      if (!lens || st.lit === ph || !xg.posts.length) return;
+      st.lit = ph;
+      for (const i of xg.posts)
+        for (const s of [0, 1]) {
+          const c = ph && ph - 1 === s ? ON : OFF;
+          lens.setColorAt(2 * i + s, c3.setRGB(c[0], c[1], c[2]));
+        }
+      lens.instanceColor.needsUpdate = true;
+    }
+
+    function update(dt) {
+      const s = sim;
+      if (!s || !route || !scene) return;
+      const THREE = T();
+      // 新しく走りはじめた(ルートが変わった・場面を作り直した)
+      if (route !== lastRoute) (lastRoute = route), (lines = []), (xgs = []), (trains = []), (sigKey = ""), (scanT = 9), Object.assign(stat, STAT0);
+      if (M && M.body.parent !== scene) for (const k of ["body", "win", "cab", "lamp", "panto"]) scene.add(M[k]);
+      if (!c3) (c3 = new THREE.Color()), (mA = new THREE.Matrix4()), (mB = new THREE.Matrix4()), (mC = new THREE.Matrix4()), (qa = new THREE.Quaternion()), (vA = new THREE.Vector3()), (eu = new THREE.Euler(0, 0, 0, "YZX")), (one = new THREE.Vector3(1, 1, 1));
+      // 区画が増えた・減ったら、線をつなぎ直す(1秒に1回だけ調べる)
+      if ((scanT += Math.max(dt, 0.016)) > 1) {
+        scanT = 0;
+        let k = "";
+        for (const [key, t] of tiles) if (t.state === "ok" && t.group && t.group.userData.rail) k += key + ",";
+        if (k !== sigKey) (sigKey = k), rebuild();
+      }
+      const t = s.t;
+      if (dt > 0) {
+        for (const xg of xgs) xg.need = false;
+        // 出す
+        for (const L of lines) {
+          if (t < L.next) continue;
+          const r = trySpawn(L, t);
+          if (r === null) {
+            // 二人と重なる: 4秒あとにもう一度。1分待っても出せなければ、この電車はやめる
+            if (!L.wait) L.wait = t;
+            if (t - L.wait > 60) (L.wait = 0), (L.next = t + 40 + rnd() * 50), stat.skipped++;
+            else (L.next = t + 4), stat.delayed++;
+          } else {
+            L.wait = 0;
+            L.next = t + (r ? 40 + rnd() * 50 : 6);
+          }
+        }
+        // 進める
+        for (let i = trains.length - 1; i >= 0; i--) {
+          const tr = trains[i], L = tr.L;
+          let vt = tr.vc;
+          // 前の電車(同じ線・同じ向き)に近づきすぎない
+          for (const o of L.trains) {
+            if (o === tr || o.dir !== tr.dir) continue;
+            const gap = tr.dir * (o.d - o.dir * o.len - tr.d);
+            if (gap > 0) vt = Math.min(vt, Math.sqrt(2 * 0.9 * Math.max(0, gap - 80)));
+          }
+          tr.hold = null;
+          for (const x of L.xs) {
+            const entry = tr.dir > 0 ? x.d - x.hl : x.d + x.hl, dIn = tr.dir * (entry - tr.d), dOut = dIn + 2 * x.hl + tr.len;
+            if (dOut < 0) continue;
+            if (dIn <= 0) {
+              x.xg.need = true; // 踏切の上
+              continue;
+            }
+            const tIn = tTo(dIn, tr.v, tr.vc), tOut = tTo(dOut, tr.v, tr.vc);
+            if (!tr.go.has(x.xg)) {
+              const ok = freeAt(x.xg, tIn - ALARM - 1, tOut + UP + 1.5), stopD = dIn - 30;
+              if (!ok && stopD > 0 && (tr.v * tr.v) / (2 * stopD) < 1.3) {
+                // 踏切の手前(30m)の信号で止まって待つ
+                vt = Math.min(vt, Math.sqrt(2 * 0.9 * stopD));
+                if (!tr.held) (tr.held = true), stat.held++;
+                tr.hold = x;
+                break;
+              }
+              if (!ok && !tr.forced.has(x.xg)) tr.forced.add(x.xg), stat.forced++;
+              if (tIn <= ALARM) tr.go.add(x.xg); // 警報機が鳴りはじめたら、もう止まらない
+            }
+            if (tIn <= ALARM) x.xg.need = true;
+          }
+          if (!tr.hold) tr.held = false;
+          if (tr.v < vt) tr.v = Math.min(vt, tr.v + 0.7 * dt);
+          else tr.v = Math.max(vt, tr.v - 1.5 * dt);
+          tr.d += tr.dir * tr.v * dt;
+          if (tr.dir > 0 ? tr.d - tr.len > L.len : tr.d + tr.len < 0) {
+            trains.splice(i, 1);
+            L.trains.splice(L.trains.indexOf(tr), 1);
+          }
+        }
+      }
+      // 踏切: 警報機と遮断かん(止めている間は、そのまま)
+      if (dt > 0)
+      for (const xg of xgs) {
+        const st = xg.st;
+        if (xg.need) {
+          if (!st.on) (st.on = true), (st.ta = 0);
+          st.ta += dt;
+        } else st.on = false;
+        const want = st.on && st.ta > DROP ? 1 : 0;
+        st.gate += Math.max(-dt / UP, Math.min(dt / MOVE, want - st.gate));
+        setGate(xg);
+        setLamps(xg, st.on ? (Math.floor(t / 0.6) & 1) + 1 : 0);
+      }
+      // 確かめ: 電車が踏切の上にいるとき、二人がどれだけ離れているか。警報機が鳴っている踏切を通ったか
+      for (const L of lines)
+        for (const x of L.xs) {
+          if (!x.xg.al.length) continue;
+          let occ = false;
+          for (const tr of L.trains) {
+            const hd = tr.dir * tr.d, lo = tr.dir * (x.d - tr.dir * x.hl), hi = tr.dir * (x.d + tr.dir * x.hl);
+            if (hd >= Math.min(lo, hi) && hd - tr.len <= Math.max(lo, hi)) {
+              occ = true;
+              if (!tr.passed) tr.passed = new Set();
+              if (!tr.passed.has(x.xg)) tr.passed.add(x.xg), stat.passes++;
+            }
+          }
+          if (!occ) continue;
+          for (const A of x.xg.al) {
+            stat.minGap = Math.min(stat.minGap, Math.abs(s.along - A));
+            stat.minRival = Math.min(stat.minRival, Math.abs(s.rAlong - A));
+            for (const e of Traffic.list()) if (Math.abs(e.along - A) < 4) stat.trafficIn++;
+          }
+        }
+      for (const xg of xgs) if ((xg.st.on || xg.st.gate > 0.01) && xg.al.some((A) => Math.abs(s.along - A) < ZONE || Math.abs(s.rAlong - A) < ZONE)) stat.underAlarm++;
+      draw();
+    }
+
+    function draw() {
+      if (!trains.length && !M) return;
+      const m = build();
+      const night = timeMode === "night" ? 1 : timeMode === "dusk" ? 0.55 : 0;
+      if (lastTod !== timeMode) {
+        lastTod = timeMode;
+        m.winMat.emissive.setRGB(1, 0.92, 0.75).multiplyScalar(night ? 0.85 * night : 0.05);
+        m.winMat.color.set(night ? 0x5a5040 : 0x232c34);
+      }
+      let nc = 0, ne = 0, np = 0;
+      const pa = P3(), pb = P3();
+      for (const tr of trains) {
+        const L = tr.L;
+        for (let k = 0; k < NC; k++) {
+          const dc = tr.d - tr.dir * (k * PITCH + CL / 2);
+          if (dc < BOG + 0.5 || dc > L.len - BOG - 0.5) continue;
+          // 後ろの車両は、運転台が後ろを向くように逆向きに置く
+          const fw = k === NC - 1 ? -tr.dir : tr.dir;
+          at(L, dc + fw * BOG, pa);
+          at(L, dc - fw * BOG, pb);
+          const fx = pa[0] - pb[0], fy = pa[1] - pb[1], fz = pa[2] - pb[2], hl = Math.hypot(fx, fz) || 1;
+          eu.set(0, Math.atan2(-fz, fx), Math.atan2(fy, hl));
+          mA.compose(vA.set((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2), qa.setFromEuler(eu), one);
+          m.body.setMatrixAt(nc, mA);
+          m.win.setMatrixAt(nc, mA);
+          nc++;
+          if (k === 0 || k === NC - 1) {
+            m.cab.setMatrixAt(ne, mA);
+            m.lamp.setMatrixAt(ne, mA);
+            m.lamp.setColorAt(ne, k === 0 ? c3.setRGB(1.6, 1.55, 1.35) : c3.setRGB(1.4, 0.05, 0.03));
+            ne++;
+          }
+          if (k === 1 || k === NC - 2) m.panto.setMatrixAt(np++, mA);
+        }
+      }
+      for (const [im, n] of [
+        [m.body, nc],
+        [m.win, nc],
+        [m.cab, ne],
+        [m.lamp, ne],
+        [m.panto, np],
+      ]) {
+        im.count = n;
+        im.visible = n > 0;
+        if (n) im.instanceMatrix.needsUpdate = true;
+      }
+      if (ne && m.lamp.instanceColor) m.lamp.instanceColor.needsUpdate = true;
+    }
+
+    // 街の車・人: 警報機が鳴っている(遮断かんが上がりきっていない)踏切の手前 9m で止まる
+    function limit(along, dir, v) {
+      for (const xg of xgs) {
+        const st = xg.st;
+        if (!(st.on || st.gate > 0.02) || !xg.al.length) continue;
+        for (const A of xg.al) {
+          const d = dir > 0 ? A - 9 - along : along - (A + 9);
+          if (d < -1 || d > 70) continue;
+          v = Math.min(v, d <= 0.3 ? 0 : Math.sqrt(5 * Math.max(0, d)));
+        }
+      }
+      return v;
+    }
+
+    // 音のための情報(RideAudio へ渡す): いちばん近い鳴っている踏切と、いちばん近い電車。
+    // hits: 自分のいちばん近くのレールの継ぎ目を、車輪が通る時刻(秒・今から)。「ガタンゴトン」
+    function sound(px, pz, fx, fz, look, sx) {
+      const out = { xing: null, train: null };
+      for (const xg of xgs) {
+        if (!xg.st.on) continue;
+        const rx = xg.x - px, rz = xg.z - pz, d = Math.hypot(rx, rz);
+        if (d < 400 && (!out.xing || d < out.xing.d)) out.xing = { d, pan: (rz * fx - rx * fz) / (d + 3) };
+      }
+      let best = null;
+      const q = P3();
+      for (const tr of trains) {
+        const L = tr.L, [J] = proj(L, px, pz), hd = tr.dir * tr.d;
+        // 電車の上で、自分にいちばん近い所
+        const lo = Math.min(tr.d, tr.d - tr.dir * tr.len), hi = Math.max(tr.d, tr.d - tr.dir * tr.len);
+        at(L, Math.max(lo, Math.min(hi, J)), q);
+        const rx = q[0] - px, rz = q[2] - pz, d = Math.hypot(rx, rz);
+        if (d > 320 || (best && d >= best.d)) continue;
+        at(L, J, q);
+        best = { tr, d, pan: (rz * fx - rx * fz) / (d + 3), v: tr.v, dj: Math.hypot(q[0] - px, q[2] - pz), J, hd };
+      }
+      for (const tr of trains) if (!best || best.tr !== tr) tr.hitHd = null;
+      if (best) {
+        const { tr, J, hd } = best, hits = [], ahead = hd + tr.v * look * sx;
+        if (tr.hitHd == null || tr.hitHd < hd - 5 || tr.hitHd > ahead + 5) tr.hitHd = hd;
+        if (tr.v > 1)
+          for (let k = 0; k < NC; k++)
+            for (const o of [1.8, 3.9, 15.6, 17.7]) {
+              const h = tr.dir * J + k * PITCH + o; // この車輪が継ぎ目を通るときの、先頭の位置
+              if (h > tr.hitHd && h <= ahead) hits.push((h - hd) / tr.v / sx);
+            }
+        tr.hitHd = ahead;
+        out.train = { d: best.d, pan: best.pan, v: best.v, dj: best.dj, hits };
+      }
+      return out;
+    }
+
+    // 試験用: 踏切 i を通る電車を、t 秒後に踏切に着くように出す(二人との約束は守る)
+    function testSpawn(i, inSec) {
+      const xg = xgs[i];
+      if (!xg) return null;
+      const L = lines.find((l) => l.xs.some((x) => x.xg === xg));
+      if (!L) return null;
+      const x = L.xs.find((q) => q.xg === xg), dir = L.pref || 1, vc = 75 / 3.6;
+      const d0 = x.d - dir * (x.hl + vc * inSec);
+      const tr = { L, dir, d: d0, v: vc, vc, len: NC * PITCH - 0.5, go: new Set(), forced: new Set(), hitHd: null, id: ++stat.spawned };
+      trains.push(tr);
+      L.trains.push(tr);
+      return { id: tr.id, d0, len: L.len, x: x.d };
+    }
+    return {
+      update,
+      limit,
+      sound,
+      stat,
+      list: () => trains,
+      lines: () => lines,
+      xings: () => xgs,
+      testSpawn,
+      debug: () => ({ ...stat, trains: trains.map((tr) => ({ id: tr.id, d: Math.round(tr.d), dir: tr.dir, v: +tr.v.toFixed(1), len: Math.round(tr.L.len), hold: !!tr.hold })), xs: xgs.filter((x) => x.al.length).map((x) => ({ x: Math.round(x.x), z: Math.round(x.z), al: x.al.map(Math.round), on: x.st.on, gate: +x.st.gate.toFixed(2), posts: x.posts.length, gates: x.gates.length })) }),
+    };
   })();
 
   // ---------- 道の上の人と車: 後ろから来る車・対向車・歩行者・ほかの自転車 ----------
@@ -9604,6 +10228,8 @@ const City = (() => {
             if (st === "g" || (st === "y" && d < (v * v) / 6 - 1)) continue;
             v = Math.min(v, d <= 0.3 ? 0 : Math.sqrt(5 * Math.max(0, d)));
           }
+        // 踏切: 警報機が鳴っている間は、手前で止まる(どちら向きも)
+        v = Math.min(v, Trains.limit(e.along, e.dir, v));
         // 向こうから来る車どうしも、前の車との間をあける
         if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 7) v = 0;
         e.cv = v;
@@ -15593,6 +16219,7 @@ const City = (() => {
     Mons.update(real * Math.min(4, s.speedX));
     Perf.lap("乗り手");
     Traffic.update(real * s.speedX);
+    Trains.update(s.paused ? 0 : real * s.speedX);
     Perf.lap("人と車");
     const sg = Signals.update(s.along, s.t);
     Perf.lap("信号");
@@ -15773,7 +16400,9 @@ const City = (() => {
     if (raCars.length > 3) raCars.length = 3;
     // 脚を止めている: こいでいない・ブレーキ中・速い下りで脚を止めた(乗り手の脚の回り方を見る)
     const legs = ped && !(me && me.dyn && me.dyn.cad < 1);
-    RideAudio.update({ v: s.v, ped: legs, sprint: sp, paused: s.paused || s.done, tod: timeMode, fast: s.speedX > 2, cars: raCars });
+    // 踏切の警報機の音と、電車の音(いちばん近いものだけ)
+    const ts = Trains.sound(p.x, p.z, fx, fz, 0.2, Math.max(1, s.speedX));
+    RideAudio.update({ v: s.v, ped: legs, sprint: sp, paused: s.paused || s.done, tod: timeMode, fast: s.speedX > 2, cars: raCars, xing: ts.xing, train: ts.train });
   }
 
   function finish() {
@@ -16134,5 +16763,5 @@ const City = (() => {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
+  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Trains, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
 })();

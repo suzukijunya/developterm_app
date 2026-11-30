@@ -4,7 +4,9 @@
 //   RideAudio.start(ac)  … BGM と同じ AudioContext を渡す(同じタップで音が出せるようになる)
 //   RideAudio.stop()     … 「BGM・効果音」を切ったとき・ゴールしたとき
 //   RideAudio.update(st) … 1秒に約20回。st = { v(m/s), ped(脚を回している), sprint, paused, tod("day"/"dusk"/"night"),
-//                           fast(早送り), cars: [{ id, d(m), pan(-1〜1) }](近い順に3台まで) }
+//                           fast(早送り), cars: [{ id, d(m), pan(-1〜1) }](近い順に3台まで),
+//                           xing: { d, pan } | null(いちばん近い、鳴っている踏切),
+//                           train: { d, pan, v, dj, hits: [秒…] } | null(いちばん近い電車。hits は車輪がレールの継ぎ目を通る時刻) }
 // 重くしないため: 雑音のバッファは最初に1回だけ作って使い回す。ずっと鳴る音のノードは最初に作るだけで、
 // あとは setTargetAtTime で大きさ・明るさを変える。新しく作るのは、短い一発の音(カチッ・鳥・虫・すれ違い)だけ。
 
@@ -125,9 +127,65 @@ const RideAudio = (() => {
       return buf;
     })();
 
+    // ---- 踏切の警報機(カンカン): 高さのちがう2つの金属の音を交互に。1組(2打)で約0.7秒 ----
+    const bellBufs = [760, 655].map((f0) => {
+      const n = Math.floor(sr * 0.5), buf = ac.createBuffer(1, n, sr), d = buf.getChannelData(0);
+      const PT = [[1, 1, 7], [2.73, 0.45, 12], [5.21, 0.25, 20], [8.4, 0.1, 30]]; // 倍音(ずらした金属の響き)・強さ・消える速さ
+      let pk = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        let v = 0;
+        for (const [m, a, k] of PT) v += a * Math.exp(-t * k) * Math.sin(2 * Math.PI * f0 * m * t);
+        v *= Math.min(1, t / 0.002); // 打った瞬間の立ち上がり
+        if (t < 0.004) v += (Math.random() * 2 - 1) * 0.35 * (1 - t / 0.004); // 打った「コッ」
+        d[i] = v;
+        pk = Math.max(pk, Math.abs(v));
+      }
+      for (let i = 0; i < n; i++) d[i] *= 0.6 / pk;
+      return buf;
+    });
+    const bellG = gainN(0), bellLP = filt("lowpass", 6000, 0.5), bellPan = panN();
+    bellG.connect(bellLP);
+    if (bellPan) bellLP.connect(bellPan).connect(master);
+    else bellLP.connect(master);
+    // ---- 電車: 低いごうごう(ブラウンの雑音)・車輪とレールのしゃー(白い雑音の帯)・継ぎ目のガタン(一発の音) ----
+    const trLP = filt("lowpass", 160, 0.8), trG = gainN(0), trBP = filt("bandpass", 1100, 0.7), trHG = gainN(0), trPan = panN(), trBus = gainN(1);
+    srcB.connect(trLP).connect(trG).connect(trBus);
+    srcW2.connect(trBP).connect(trHG).connect(trBus);
+    if (trPan) trBus.connect(trPan).connect(master);
+    else trBus.connect(master);
+    const clackBufs = [0, 1].map((k) => {
+      const n = Math.floor(sr * 0.09), buf = ac.createBuffer(1, n, sr), d = buf.getChannelData(0);
+      let ph = 0, lp = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr, f = (k ? 62 : 74) * (1 - 0.35 * Math.min(1, t / 0.06));
+        ph += (2 * Math.PI * f) / sr;
+        lp += ((Math.random() * 2 - 1) - lp) * 0.45;
+        d[i] = 0.75 * Math.exp(-t * 45) * Math.sin(ph) + 0.35 * Math.exp(-t * 140) * lp;
+      }
+      return buf;
+    });
+    let bellNext = 0, bellK = 0;
+    function strike(t, k) {
+      const s = ac.createBufferSource();
+      s.buffer = bellBufs[k];
+      s.playbackRate.value = 0.995 + Math.random() * 0.01;
+      s.connect(bellG);
+      s.start(t);
+      dbg.bell++;
+    }
+    function clack(t, amp) {
+      const s = ac.createBufferSource(), g = gainN(amp);
+      s.buffer = clackBufs[(Math.random() * 2) | 0];
+      s.playbackRate.value = 0.92 + Math.random() * 0.16;
+      s.connect(g).connect(trBus);
+      s.start(t);
+      dbg.clack++;
+    }
+
     // ---- 状態 ----
     let gust = 1, gustT = 1, gustNext = 0, nextClick = 0, wasSprint = false, birdAt = 0, bugAt = 0, bugPh = 0, lastT = 0;
-    const dbg = { master: 0, wind: 0, windCut: 0, whis: 0, tyre: 0, hiss: 0, rumble: 0, clickRate: 0, clicks: 0, gear: 0, birds: 0, bugs: 0, whoosh: 0, cars: [], updMs: 0, updN: 0 };
+    const dbg = { master: 0, wind: 0, windCut: 0, whis: 0, tyre: 0, hiss: 0, rumble: 0, clickRate: 0, clicks: 0, gear: 0, birds: 0, bugs: 0, whoosh: 0, cars: [], bell: 0, bellG: 0, clack: 0, trainG: 0, updMs: 0, updN: 0 };
 
     function oneShotClick(t, amp) {
       const s = ac.createBufferSource(), g = gainN(amp);
@@ -305,6 +363,36 @@ const RideAudio = (() => {
         dbg.cars.push({ d: +c.d.toFixed(1), g: +g.toFixed(4), dop: +dop.toFixed(3) });
       }
 
+      // 踏切の警報機: 近いほど大きく明るい。左右は踏切のある側。交互に 2.8回/秒 打つ(1組 約0.7秒)
+      const xg = live ? st.xing : null;
+      if (xg && xg.d < 400) {
+        const near = 1 / (1 + (xg.d / 26) ** 2), g = 0.9 * Math.max(near, 0.015 * (1 - xg.d / 400));
+        set(bellG.gain, g, 0.08);
+        set(bellLP.frequency, 1500 + 7500 * near, 0.1);
+        if (bellPan) set(bellPan.pan, clamp(xg.pan, -0.85, 0.85), 0.08);
+        if (bellNext < now) bellNext = now + 0.03;
+        while (bellNext < now + 0.15) strike(bellNext, bellK++ & 1), (bellNext += 0.357);
+        dbg.bellG = g;
+      } else {
+        set(bellG.gain, 0, 0.2);
+        bellNext = 0;
+        dbg.bellG = 0;
+      }
+      // 電車: 近いほど大きい。継ぎ目の音は、自分のそばの継ぎ目を車輪が通る時刻に(早送り中は鳴らさない)
+      const tr = live ? st.train : null;
+      if (tr) {
+        const k = 1 / (1 + (tr.d / 22) ** 2), sp = clamp(tr.v / 20, 0.15, 1.3);
+        set(trG.gain, 0.6 * k * sp, 0.12);
+        set(trLP.frequency, 110 + 300 * k, 0.12);
+        set(trHG.gain, 0.1 * k * sp * sp, 0.12);
+        if (trPan) set(trPan.pan, clamp(tr.pan, -0.85, 0.85), 0.1);
+        if (!st.fast) {
+          const amp = (0.9 / (1 + (tr.dj / 9) ** 2)) * sp;
+          if (amp > 0.01) for (const h of tr.hits || []) if (h >= 0 && h < 1) clack(now + 0.02 + h, amp * (0.85 + Math.random() * 0.3));
+        }
+        dbg.trainG = 0.6 * k * sp;
+      } else set(trG.gain, 0, 0.3), set(trHG.gain, 0, 0.3), (dbg.trainG = 0);
+
       // 鳥(昼・夕方)と虫(夜)
       if (live && tod !== "night") {
         if (!birdAt) birdAt = now + 2 + Math.random() * 4;
@@ -330,6 +418,7 @@ const RideAudio = (() => {
       dbg.master = 0;
       nextClick = 0;
       wasSprint = false;
+      bellNext = 0;
     }
     return { ac, update, mute, gearShift, debug: () => dbg };
   }
