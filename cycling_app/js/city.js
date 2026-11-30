@@ -10294,7 +10294,7 @@ const City = (() => {
       setTimeout(() => el.remove(), 1400);
       if (pts >= 300) banner(`${text}+${pts}`, 1.6);
     }
-    // 自分の前(-2〜+8m)の道の端に人や自転車がいたら、右へよける幅(m)
+    // 自分の前(-2〜+8m)の、走る線の近くに人や自転車がいたら、右へよける幅(m)
     function dodge(along) {
       const r = Roads.ride(along), my = r ? r.off : 0;
       let d = 0;
@@ -10303,7 +10303,9 @@ const City = (() => {
         const rel = e.along - along;
         if (rel < -2 || rel > 8) continue;
         const off = laneOff(e, Roads.ride(e.along));
-        const need = e.w / 2 + 0.55 - (my - off); // 相手の右側を、0.55m あけて通る
+        // 相手の右側を、肩と肩で約0.55m あけて通る(自分の半分の幅 0.25m)。off は大きいほど左。
+        // 歩道を歩く人など、もう十分はなれている相手(off - my が大きい)は、よけない
+        const need = e.w / 2 + 0.8 - (off - my);
         if (off > my - 1.2 && need > d) d = need;
       }
       return Math.min(1.2, Math.max(0, d));
