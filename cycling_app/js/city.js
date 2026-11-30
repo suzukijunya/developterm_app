@@ -2318,7 +2318,7 @@ const City = (() => {
     return out;
   }
   // ---------- 店や施設の形 ----------
-  // 実在のチェーンの名前・ロゴ・配色は使わない(色の帯と、種類を表すふつうの言葉だけ)
+  // 実在のチェーンの名前・ロゴは使わない(色の帯と、種類を表すふつうの言葉だけ。帯の色の系統は実際の店に近づける)
   const Shops = (() => {
     const seen = new Set(), all = []; // all: [敷地の中心x, z, 半径]
     let M = null;
@@ -2391,9 +2391,9 @@ const City = (() => {
       })();
       M = {
         wall: L(0xeeede8), dark: L(0x3c4046), grey: L(0x9a9da0), white: L(0xfafaf8), asph: L(0x55585c), line: L(0xf2f2ee), red: new THREE.MeshBasicMaterial({ color: 0xff3828 }), gold: L(0xc9a23a), pump: L(0xd8dadc), glass: new THREE.MeshStandardMaterial({ color: 0x7f97aa, metalness: 0.85, roughness: 0.08 }), inside,
-        conv: sign("#5b3fa8", "#f2c230", "コンビニ  24"), convA: sign("#1c2c58", "#d8b040", "コンビニ  A"), convC: sign("#1f5a3c", "#ffffff", "コンビニ  C"), convD: sign("#6a4a30", "#f0e0c0", "コンビニ"),
-        poleA: sign("#1c2c58", "#d8b040", "A", "#fff", 128, 128), poleCc: sign("#1f5a3c", "#ffffff", "C", "#fff", 128, 128), poleD: sign("#6a4a30", "#f0e0c0", "24", "#fff", 128, 128), wood: L(0x7a5a3a), sup: sign("#c8362c", "#ffffff", "スーパーマーケット"), gas: sign("#1c8c8a", "#ffffff", "GS  セルフ"), koban: sign("#f4f4f0", "#2c4a8c", "交番  KOBAN", "#1c2c58"), post: sign("#d8402c", "#ffffff", "〒  郵便局"), bank: sign("#1f5f9e", "#d8c070", "銀行  ATM"),
-        poleC: sign("#5b3fa8", "#f2c230", "24", "#fff", 128, 128), poleG: sign("#1c8c8a", "#ffffff", "GS", "#fff", 128, 128), poleS: sign("#c8362c", "#ffffff", "P", "#fff", 128, 128),
+        conv: sign("#2f8f55", "#d8eef0", "コンビニ  24"), convA: sign("#f6f6f3", "#e0782c", "コンビニ  A", "#2c3a48"), convC: sign("#2f6fc4", "#ffffff", "コンビニ  C"), convD: sign("#6a4a30", "#f0e0c0", "コンビニ"),
+        poleA: sign("#f6f6f3", "#e0782c", "A", "#2c3a48", 128, 128), poleCc: sign("#2f6fc4", "#ffffff", "C", "#fff", 128, 128), poleD: sign("#6a4a30", "#f0e0c0", "24", "#fff", 128, 128), wood: L(0x7a5a3a), sup: sign("#c8362c", "#ffffff", "スーパーマーケット"), gas: sign("#1c8c8a", "#ffffff", "GS  セルフ"), koban: sign("#f4f4f0", "#2c4a8c", "交番  KOBAN", "#1c2c58"), post: sign("#d8402c", "#ffffff", "〒  郵便局"), bank: sign("#1f5f9e", "#d8c070", "銀行  ATM"),
+        poleC: sign("#2f8f55", "#d8eef0", "24", "#fff", 128, 128), poleG: sign("#1c8c8a", "#ffffff", "GS", "#fff", 128, 128), poleS: sign("#c8362c", "#ffffff", "P", "#fff", 128, 128),
       };
       // 店は地図の点から作った形で、写真(写真の街)には同じ形が写っていない。写真を貼ると、道ばたに浮いた板に
       // まわりの景色が貼りついて見えるので、店には写真を貼らない(作った形のまま見せる)
@@ -2442,7 +2442,8 @@ const City = (() => {
       let depth = 0;
       if (kind === "conv") {
         // チェーンごとに、ちがう見た目にする(3つの大きなチェーンと、それ以外)。実在の看板やロゴ・色づかいは使わず、
-        // このアプリだけの色と形で区別する: A=紺に金の線・角ばった庇 / B=紫に黄の線 / C=深緑に白の線・丸い柱 / ほか=茶
+        // 名前・ロゴ・柄は使わず、帯の色の系統だけを実際の店に近づける(一目でどの店かわかるように):
+        // A=白に橙の線・角ばった庇 / B=緑に淡い線 / C=青に白の線・丸い柱 / ほか=茶
         const v = /セブン|7-?eleven|seven/i.test(name) ? 0 : /ファミリーマート|family ?mart/i.test(name) ? 1 : /ローソン|lawson/i.test(name) ? 2 : 3;
         const sg = [m.convA, m.conv, m.convC, m.convD][v], pl = [m.poleA, m.poleC, m.poleCc, m.poleD][v];
         lot(14, 6.5, 4);
