@@ -226,7 +226,7 @@ const RideAudio = (() => {
       if (now >= gustNext) (gustT = 0.75 + Math.random() * 0.6 + (Math.random() < 0.15 ? 0.45 : 0)), (gustNext = now + 1 + Math.random() * 2);
       gust += (gustT - gust) * Math.min(1, dt * 1.4);
       // 風: 40km/h(11.1m/s)で x=1。大きさは速さの2乗、スプリント中は少し強く
-      const x = clamp(v / 11.1, 0, 1.6), sp = st.sprint ? 1.2 : 1;
+      const x = clamp(v / 11.1, 0, 1.6), sp = st.sprint ? 0.95 : 1;
       const wind = v < 0.4 ? 0 : 0.5 * Math.pow(x, 1.7) * sp * gust, cut = 220 + 1500 * x * (0.8 + 0.2 * gust) * (st.sprint ? 1.15 : 1);
       set(windG.gain, wind, 0.12);
       set(windLP.frequency, cut, 0.12);
