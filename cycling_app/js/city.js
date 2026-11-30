@@ -15388,92 +15388,8 @@ const City = (() => {
     sayLine(best);
   }
 
-  // ---------- バトルBGM(その場で音を作って鳴らす。オリジナルの曲) ----------
-  const Bgm = (() => {
-    let ac = null, gain = null, timer = 0, step = 0, nextT = 0, on = false, hot = false;
-    const BPM = 148, S16 = 60 / BPM / 4;
-    // Eマイナーの進行: Em → C → D → Bm(1小節ずつ)
-    const ROOT = [40, 36, 38, 35];
-    const ARP = [[0, 7, 12, 15, 19, 15, 12, 7], [0, 7, 12, 16, 19, 16, 12, 7], [0, 7, 12, 16, 19, 16, 12, 7], [0, 7, 12, 15, 19, 15, 12, 7]];
-    const LEAD = [76, 0, 79, 0, 83, 81, 79, 0, 76, 0, 74, 76, 0, 0, 71, 0, 72, 0, 76, 0, 79, 0, 84, 83, 0, 79, 0, 76, 74, 0, 0, 0, 74, 0, 78, 0, 81, 0, 86, 0, 85, 81, 0, 78, 0, 74, 0, 0, 71, 0, 74, 0, 78, 0, 83, 0, 81, 78, 0, 74, 71, 0, 0, 0];
-    const hz = (m) => 440 * 2 ** ((m - 69) / 12);
-    const tone = (t, m, dur, type, vol, cut) => {
-      const o = ac.createOscillator(), g = ac.createGain(), f = ac.createBiquadFilter();
-      o.type = type;
-      o.frequency.value = hz(m);
-      f.type = "lowpass";
-      f.frequency.value = cut;
-      g.gain.setValueAtTime(vol, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-      o.connect(f).connect(g).connect(gain);
-      o.start(t);
-      o.stop(t + dur + 0.02);
-    };
-    const drum = (t, kind) => {
-      if (kind === "kick") {
-        const o = ac.createOscillator(), g = ac.createGain();
-        o.frequency.setValueAtTime(150, t);
-        o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
-        g.gain.setValueAtTime(0.9, t);
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-        o.connect(g).connect(gain);
-        o.start(t);
-        o.stop(t + 0.18);
-        return;
-      }
-      const len = kind === "snare" ? 0.14 : 0.04;
-      const buf = ac.createBuffer(1, Math.ceil(ac.sampleRate * len), ac.sampleRate), d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
-      const src = ac.createBufferSource(), g = ac.createGain(), f = ac.createBiquadFilter();
-      src.buffer = buf;
-      f.type = "highpass";
-      f.frequency.value = kind === "snare" ? 1400 : 7000;
-      g.gain.value = kind === "snare" ? 0.45 : 0.16;
-      src.connect(f).connect(g).connect(gain);
-      src.start(t);
-    };
-    const tick = () => {
-      while (nextT < ac.currentTime + 0.18) {
-        const bar = Math.floor(step / 16) % 4, i = step % 16, t = nextT;
-        if (i % 4 === 0) drum(t, "kick");
-        if (hot && i % 4 === 2 && i > 8) drum(t, "kick");
-        if (i === 4 || i === 12) drum(t, "snare");
-        if (i % 2 === 0) drum(t, "hat");
-        if (i % 2 === 0) tone(t, ROOT[bar] + (i % 8 === 6 ? 12 : 0), S16 * 1.8, "sawtooth", 0.3, 520);
-        tone(t, ROOT[bar] + 24 + ARP[bar][i % 8], S16 * 0.9, "square", 0.07, 2400);
-        const n = LEAD[(Math.floor(step / 16) % 4) * 16 + i];
-        if (n && Math.floor(step / 64) % 2 === 1) tone(t, n, S16 * 2.6, "triangle", 0.2, 3600);
-        step++;
-        nextT += S16;
-      }
-    };
-    return {
-      start() {
-        try {
-          if (!ac) {
-            ac = new (window.AudioContext || window.webkitAudioContext)();
-            gain = ac.createGain();
-            gain.gain.value = 0.16;
-            gain.connect(ac.destination);
-          }
-          if (ac.state === "suspended") ac.resume();
-          if (on) return;
-          on = true;
-          nextT = ac.currentTime + 0.1;
-          timer = setInterval(tick, 60);
-        } catch (e) {}
-      },
-      stop() {
-        on = false;
-        clearInterval(timer);
-      },
-      // ピンチ・終盤は、ドラムを増やして盛り上げる
-      heat(v) {
-        hot = v;
-      },
-      ctx: () => ac, // 走る音(js/rideaudio.js)も同じ AudioContext で鳴らす
-    };
-  })();
+  // ---------- バトルBGM(その場で音を作って鳴らす。オリジナルの曲。曲のデータと鳴らし方は js/bgm.js) ----------
+  const Bgm = CityBgm;
   // 走る音(風・タイヤ・フリーホイールなど)も「BGM・効果音」に合わせて出す・止める
   const rideSound = (on) => typeof RideAudio !== "undefined" && (on ? RideAudio.start(Bgm.ctx()) : RideAudio.stop());
   function hudDuel() {
@@ -16568,6 +16484,18 @@ const City = (() => {
     $("ct-auto").onchange = (e) => sim && (sim.auto = e.target.checked);
     $("ct-x").onchange = (e) => sim && (sim.speedX = +e.target.value);
     $("ct-bgm").onchange = (e) => (e.target.checked ? Bgm.start() : Bgm.stop(), rideSound(e.target.checked));
+    // 曲: おまかせ / 曲の名前 / 順番に(選んだものは、この端末に覚えておく)
+    if ($("ct-bgm-sel")) {
+      const sel = $("ct-bgm-sel"), seq = sel.querySelector('option[value="seq"]');
+      for (const t of Bgm.tracks()) {
+        const op = document.createElement("option");
+        op.value = t.id;
+        op.textContent = t.name;
+        sel.insertBefore(op, seq);
+      }
+      sel.value = Bgm.choice();
+      sel.onchange = (e) => Bgm.select(e.target.value);
+    }
     miniPointers();
     $("ct-mz-in").onclick = () => miniZoom(0.6);
     $("ct-mz-out").onclick = () => miniZoom(-0.6);
