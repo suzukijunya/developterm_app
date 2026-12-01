@@ -338,8 +338,15 @@ const CardGen = (() => {
     if (th.deck) return th.deck;
     const r = rng(77 + th.i * 131);
     const val = { N: 1, R: 2, SR: 3, UR: 4 };
+    // 並び順は、どのブラウザでも同じにする(音声パックを作る Mac と、鳴らすスマホでデッキがそろうように)。
+    // 乱数は並べ替えの前に、カード1枚につき1つだけ引く(一覧の順)。比べる関数の中では引かない
+    // (引くと、ブラウザごとの比べる回数・順番で結果が変わる)。同点はカードの番号順。
+    // ゆらぎの幅 1.56 は、2枚の差のばらつきが前の式(差に ±1.1)と同じになる値(2.2 ÷ √2)。
     const take = (list, n, copies) => {
-      const pool = list.slice().sort((a, b) => val[b.rar] - val[a.rar] + (r() - 0.5) * 2.2);
+      const pool = list
+        .map((c) => ({ c, s: val[c.rar] + (r() - 0.5) * 1.56 }))
+        .sort((a, b) => b.s - a.s || a.c.no - b.c.no)
+        .map((x) => x.c);
       const out = [];
       for (const c of pool) {
         if (out.length >= n) break;
