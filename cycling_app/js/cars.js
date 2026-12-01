@@ -865,8 +865,17 @@ const Cars = (() => {
     // 縦のドアの線(xf の所。y0〜y1)と、横の線
     K.vline = (xf, y0, y1, o = {}) => K.f("side", rect(xf - 0.005, y0, xf + 0.005, y1), 0x0a0a0b, Object.assign({ on: "all" }, o));
     K.hline = (x0, x1, y, o = {}) => K.f("side", rect(x0, y - 0.005, x1, y + 0.005), 0x0a0a0b, Object.assign({ on: "all" }, o));
-    // ドアの取っ手
-    K.handle = (xf, y, o = {}) => K.gl("side", rrect(xf - 0.075, y - 0.016, xf + 0.075, y + 0.016, 0.012, 2), o.hex === undefined ? null : o.hex, Object.assign({ slot: o.hex === undefined ? 0 : undefined, z: 2 }, o));
+    // ドアの取っ手(下に細い影の線を入れて、車体と同じ色でも見えるように)
+    K.handle = (xf, y, o = {}) => {
+      K.f("side", rect(xf - 0.08, y - 0.026, xf + 0.08, y - 0.017), 0x08080a, { z: 1, side: o.side });
+      K.gl("side", rrect(xf - 0.075, y - 0.016, xf + 0.075, y + 0.016, 0.012, 2), o.hex === undefined ? null : o.hex, Object.assign({ slot: o.hex === undefined ? 0 : undefined, z: 2 }, o));
+    };
+    // 屋根の後ろの小さなアンテナ(サメのひれの形)
+    K.fin = (xf) => {
+      const cg = new THREE.ConeGeometry(0.05, 0.1, 8);
+      addGeo(body, cg, M4(K.X(xf), B.top(xf) + 0.035, 0, 0, 0, 0.35, 2.2, 1, 0.55), { slot: 1 });
+      cg.dispose();
+    };
     // ワイパー(前のガラスの下)
     K.wipers = (y, z0 = 0.08, len = 0.5) => {
       K.f("front", seg(z0, y, z0 - len, y + 0.035, 0.018), 0x0b0b0c, { on: "all", z: 1, depth: 2 });
@@ -1001,6 +1010,7 @@ const Cars = (() => {
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(1.5), 1.0, sd * 0.86, sd, { arm: 0.06 });
       K.wheels(ctx.cell(160, 160, wheelArt({ style: "slant", n: 10, face: "#c5cacf", dark: "#141517", rim: "#1c1d20", hub: 0.2, wd: 0.085 })), { disc: 0x6a6e73 });
       interior(parts.trim, { L: S.L, x0: 1.3, x1: 3.75, w: 0.68, floor: 0.44, rows: [[2.25, 2], [3.12, 2]], dash: 1.78, B: K.B }, ctx.rnd);
+      K.fin(3.45);
     },
   });
 
@@ -1055,6 +1065,7 @@ const Cars = (() => {
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(1.44), 1.0, sd * 0.825, sd, { arm: 0.06 });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "cap", n: 7, slot: true, face: "#bcc1c6", dark: "#2c2f34", hub: 0.22 })));
       interior(parts.trim, { L: S.L, x0: 1.2, x1: 3.62, w: 0.64, floor: 0.47, rows: [[2.0, 2], [2.88, 2]], dash: 1.55, B: K.B }, ctx.rnd);
+      K.fin(3.4);
     },
   });
 
@@ -1121,6 +1132,7 @@ const Cars = (() => {
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(1.33), 1.3, sd * 0.905, sd, { arm: 0.06, sy: 0.15, sz: 0.22 });
       K.wheels(ctx.cell(160, 160, wheelArt({ style: "twin", n: 10, face: "#cfd3d7", dark: "#17181a", rim: "#b9bec3", hub: 0.2, gap: 0.085 })));
       interior(parts.trim, { L: S.L, x0: 1.05, x1: 4.85, w: 0.76, floor: 0.82, rows: [[1.8, 2], [2.9, 2], [3.9, 3]], dash: 1.34, B: K.B }, ctx.rnd);
+      K.fin(4.6);
     },
   });
 
@@ -1204,7 +1216,7 @@ const Cars = (() => {
         top: [[0, 0.58], [0.012, 0.7], [0.04, 0.84], [0.1, 0.93], [0.25, 1.02], [0.4, 1.1], [0.45, 1.13], [0.75, 1.56], [0.98, 1.87], [1.1, 1.94], [1.5, 1.975], [2.5, 1.98], [4.4, 1.975], [4.62, 1.96], [4.655, 1.9], [4.682, 1.2], [4.688, 1.0], [4.692, 0.7], [4.695, 0.55]],
         belt: [[0, 0.58], [0.03, 0.82], [0.1, 0.9], [0.25, 0.99], [0.45, 1.07], [0.8, 1.1], [4.5, 1.1], [4.695, 1.05]],
         bot: [[0, 0.34], [0.015, 0.28], [0.06, 0.24], [0.3, 0.2], [4.3, 0.2], [4.6, 0.26], [4.68, 0.3], [4.695, 0.36]],
-        plan: [[0, 0.66], [0.015, 0.74], [0.05, 0.79], [0.12, 0.825], [0.3, 0.845], [0.6, 0.8475], [4.4, 0.8475], [4.58, 0.835], [4.65, 0.81], [4.685, 0.76], [4.695, 0.68]],
+        plan: [[0, 0.7], [0.012, 0.76], [0.04, 0.805], [0.1, 0.835], [0.2, 0.8475], [4.4, 0.8475], [4.58, 0.838], [4.65, 0.815], [4.685, 0.77], [4.695, 0.7]],
         shoulder: 0.012, lean: [[0.4, 18], [1.0, 9], [4.6, 8]], crown: 0.02, sweep: 0.12, sweepR: 0, rail: 0.07, wy: 0.5,
         zone: { cowl: 0.43, rf: 1.02, rr: 4.655, gb: 4.683, flatRear: true },
         dlo: [[0.56, 0.74], [0.8, 1.72], [1.86, 3.0, 1], [3.12, 4.4, 1]], blackPillar: [[0.74, 0.8], [1.72, 1.86], [3.0, 3.12]], rearPriv: true,
@@ -1224,12 +1236,12 @@ const Cars = (() => {
       gl("front", [[-0.56, 0.5], [0.56, 0.5], [0.52, 0.36], [-0.52, 0.36]], 0x0b0b0c);
       K.wipers(1.17, 0.1, 0.56);
       // --- 後ろ: 角にたてのランプ(赤・橙・白)・大きな後ろのとびら ---
-      gl("wrapR", rrect(0.745, 0.7, 0.855, 1.14, 0.02, 2), 0x0b0b0c);
-      f("wrapR", rect(0.76, 0.93, 0.84, 1.125), 0xa50f18, { z: 1 });
-      f("wrapR", rect(0.76, 0.82, 0.84, 0.92), 0xe8a23a, { z: 1 });
-      f("wrapR", rect(0.76, 0.715, 0.84, 0.81), 0xe2e6e9, { z: 1 });
-      lit("wrapR", rect(0.77, 0.95, 0.83, 1.11), 0xff2a1c, 1.7);
-      stop("wrapR", rect(0.76, 0.93, 0.84, 1.125));
+      gl("wrapR", rrect(0.755, 0.78, 0.865, 1.2, 0.02, 2), 0x0b0b0c);
+      f("wrapR", rect(0.77, 1.0, 0.85, 1.185), 0xa50f18, { z: 1 });
+      f("wrapR", rect(0.77, 0.895, 0.85, 0.99), 0xe8a23a, { z: 1 });
+      f("wrapR", rect(0.77, 0.795, 0.85, 0.885), 0xe2e6e9, { z: 1 });
+      lit("wrapR", rect(0.78, 1.015, 0.84, 1.17), 0xff2a1c, 1.7);
+      stop("wrapR", rect(0.77, 1.0, 0.85, 1.185));
       stop("rear", rect(-0.15, 1.905, 0.15, 1.92));
       em("rear", 0, 1.02, 0.12, 0.082, ctx.EM.toyota, { tilt: 0.3 });
       em("rear", -0.52, 0.8, 0.22, 0.05, ctx.cell(220, 50, badge("HIACE")), { tilt: 0.3 });
