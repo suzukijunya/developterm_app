@@ -74,6 +74,8 @@ const Store = (() => {
     r.n += 1;
     if (ok) r.ok += 1;
     r.last = ok;
+    // 理解度の仕分け(×△〇)。間違えたら×。正解はまず〇とし、自信がなければ解答後に△へ下げる
+    r.conf = ok ? "green" : "red";
     // 正解したら「間違えた理由」は消す(いま間違えている問題の傾向だけを見る)
     if (ok) delete r.why;
     r.ts = Date.now();
@@ -98,10 +100,23 @@ const Store = (() => {
     else delete r.why;
     save();
   }
-  // 苦手問題:直近で間違えた or 要復習フラグ
+  // 理解度:red(×)・yellow(△)・green(〇)。古い記録は正誤から決める
+  const conf = (qid) => {
+    const r = state.q[qid];
+    if (!r || !r.n) return null;
+    return r.conf || (r.last ? "green" : "red");
+  };
+  function setConf(qid, c) {
+    const r = state.q[qid];
+    if (!r) return;
+    r.conf = c;
+    save();
+  }
+  // 苦手問題:×(間違えた)・△(正解したが自信なし)・要復習フラグ
   const isWeak = (qid) => {
     const r = state.q[qid];
-    return !!r && (r.last === false || r.flag);
+    const c = conf(qid);
+    return !!r && (c === "red" || c === "yellow" || r.flag);
   };
 
   // ---- 単語カード ----
@@ -242,6 +257,8 @@ const Store = (() => {
     onSave,
     isEmpty,
     isWeak,
+    conf,
+    setConf,
     reviewCard,
     cardRec,
     isCardDue,

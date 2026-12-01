@@ -367,6 +367,10 @@ const App = (() => {
         <a class="action ${weakCount ? "" : "dim"}" href="${weakCount ? "#/review" : "#/practice"}"><span class="ai">↻</span><span><b>苦手復習</b><small>${weakCount ? weakCount + " 問(不正解・要復習)" : "まだありません"}</small></span></a>
         <a class="action" href="#/mock"><span class="ai">⏱</span><span><b>模擬試験</b><small>本番形式で実力チェック</small></span></a>
         <a class="action" href="#/listen"><span class="ai">🎧</span><span><b>聞き流し</b><small>通勤・ジムで単語を音声で</small></span></a>
+        ${(() => {
+          const n = recentMisses().length;
+          return n ? `<a class="action" href="#/yesterday"><span class="ai">☀</span><span><b>昨日の×△を見直す</b><small>${n}問。新しいことはやらず、前日の間違いだけ</small></span></a>` : "";
+        })()}
         <a class="action" href="#/analysis"><span class="ai">📈</span><span><b>実力分析</b><small>合格の目安と間違いの傾向</small></span></a>
       </div>
 
@@ -518,7 +522,8 @@ const App = (() => {
     let inner = "";
     if (tab === "note") {
       const read = Store.noteRead(id);
-      inner = `<article class="note">${ch.note}</article>
+      inner = `<div class="ai-ask"><span>この章に入る前に<small>(背景・論点の地図・つまずきやすい点をAIに聞く)</small></span><div class="chips"><button data-ai-map="${id}">論点の地図を聞く</button></div></div>
+        <article class="note">${ch.note}</article>
         <div class="btn-row">
           <button class="btn ${read ? "" : "primary"}" data-act="read">${read ? "✓ 読了済み(取り消す)" : "読了にする"}</button>
           <a class="btn" href="#/ch/${id}/cards">単語カードへ ›</a>
@@ -605,9 +610,9 @@ const App = (() => {
         <label class="field"><span>章</span><select id="p-ch"><option value="">すべての章</option></select></label>
         <div class="field"><span>出題</span>
           <div class="chips" id="p-mode">
-            <button data-v="smart" class="on">未正解を優先</button>
-            <button data-v="random">ランダム</button>
-            <button data-v="weak">苦手のみ</button>
+            <button data-v="smart" class="on">〇以外(未回答・×・△)</button>
+            <button data-v="random">ランダム(〇も含む)</button>
+            <button data-v="weak">×△のみ</button>
             <button data-v="flag">⚑のみ</button>
           </div></div>
         <div class="field"><span>問題数</span>
@@ -649,6 +654,8 @@ const App = (() => {
       const mode = chip($app.querySelector("#p-mode"));
       if (mode === "weak") qs = qs.filter((q) => Store.isWeak(q.id));
       if (mode === "flag") qs = qs.filter((q) => (Store.qRec(q.id) || {}).flag);
+      // 〇(根拠をもって正解)は二度と解かない。浮いた時間を×△と未回答に回す
+      if (mode === "smart") qs = qs.filter((q) => Store.conf(q.id) !== "green");
       return qs;
     };
     const refresh = () => {
@@ -674,11 +681,8 @@ const App = (() => {
     $app.querySelector("#p-start").onclick = () => {
       let qs = shuffle(pool());
       if (chip($app.querySelector("#p-mode")) === "smart") {
-        // 未回答 → 直近不正解 → 正解済み の順に並べる
-        const rank = (q) => {
-          const r = Store.qRec(q.id);
-          return !r || !r.n ? 0 : r.last === false ? 1 : 2;
-        };
+        // 未回答 → ×(間違えた) → △(自信なし) の順に並べる
+        const rank = (q) => ({ red: 1, yellow: 2, green: 3 })[Store.conf(q.id)] || 0;
         qs.sort((a, b) => rank(a) - rank(b));
       }
       qs = qs.slice(0, +chip($app.querySelector("#p-num")));
@@ -977,6 +981,58 @@ const App = (() => {
       };
   }
 
+  // 前日(と今日)に×△がついた問題。朝の30分で見直す用
+  function recentMisses() {
+    const since = new Date(Store.addDays(Store.today(), -1) + "T00:00:00").getTime();
+    return CPA.allMcq().filter((q) => {
+      const r = Store.qRec(q.id);
+      const c = Store.conf(q.id);
+      return r && r.ts >= since && (c === "red" || c === "yellow");
+    });
+  }
+
+  // ---------- AIに聞く ----------
+  // 解き終わった問題を、用途別の依頼文にしてAIへ渡す(依頼文をコピーし、Claude を新しいタブで開く)。
+  // AIの説明は間違うことがあるので、数値・条文は教材や公式資料で確かめるよう依頼文にも書いておく
+  const AI_ASKS = [
+    ["trap", "罠を分解", "出題者がどこに罠を仕掛けたか"],
+    ["why", "なぜ?を説明し直す", "納得できない概念を、なぜそう区別するのかから"],
+    ["similar", "類題を作る", "この論点だけの類題(MC5問+TBS1問)"],
+  ];
+  function aiPrompt(kind, q, picked) {
+    const ch = CPA.getChapter(q.chapter);
+    const body = [
+      `USCPA ${q.section}(${ch ? ch.title : q.chapter})の問題です。`,
+      "",
+      q.q,
+      ...q.c.map((c, k) => `${letters[k]}. ${c}`),
+      "",
+      `正解:${letters[q.a]}` + (picked !== undefined && picked !== q.a ? ` / 私の解答:${letters[picked]}(不正解)` : ""),
+      `教材の解説:${q.ex}`,
+    ].join("\n");
+    const ask = {
+      trap: `以下の問題を日本語で解説してください。なぜ${letters[q.a]}が正解で${picked !== undefined && picked !== q.a ? letters[picked] : "ほかの選択肢"}が不正解なのか、出題者がどの単語・どの条件で罠を仕掛けているかを分解してください。`,
+      why: "以下の問題の論点が腹落ちしていません。日本語で、この概念が「なぜそう区別されるのか」という理由から、初学者にわかるように説明し直してください。最後に、頭の中で整理するための簡単な図(表や矢印)も示してください。",
+      similar: "以下の問題と同じ論点だけに絞って、英語のMC問題を5問とTBS形式の問題を1問作ってください。答えと日本語の解説は最後にまとめて示してください。",
+    }[kind];
+    return `${ask}\n数値や条文に関わる部分は、どの規定・基準に基づくかも書いてください(私は教材や公式資料で確かめてから使います)。\n\n${body}`;
+  }
+  function aiAskHtml() {
+    return `<div class="ai-ask"><span>AIに聞く<small>(依頼文をコピーしてClaudeを開きます。数値・条文は教材で確認を)</small></span><div class="chips">${AI_ASKS.map(([k, l, d]) => `<button data-ai="${k}" title="${esc(d)}">${l}</button>`).join("")}</div></div>`;
+  }
+  function openAi(text) {
+    const done = () => toast("依頼文をコピーしました。Claudeの入力欄に貼り付けて送信してください");
+    try {
+      navigator.clipboard.writeText(text).then(done, done);
+    } catch (e) {
+      done();
+    }
+    window.open("https://claude.ai/new?q=" + encodeURIComponent(text.slice(0, 6000)), "_blank", "noopener");
+  }
+  function bindAiAsk(q, picked) {
+    $app.querySelectorAll("[data-ai]").forEach((b) => (b.onclick = () => openAi(aiPrompt(b.dataset.ai, q, picked))));
+  }
+
   function viewQuiz() {
     if (!session) {
       session = savedSession();
@@ -991,14 +1047,25 @@ const App = (() => {
     const answered = picked !== undefined;
     const confirmMode = !!Store.get().prefs.confirmAnswer;
     const pending = !answered && confirmMode && session.pending && session.pending.qid === q.id ? session.pending.k : undefined;
+    // 3分ルール:3分考えて手が動かなければ答えを見る(本番は1問あたり約1.5分)
+    if (!answered && session.timerQ !== q.id) {
+      session.timerQ = q.id;
+      session.qStart = Date.now();
+    }
     const body = `
       ${bar(idx / qs.length)}
+      ${answered ? "" : `<div class="q-timer" id="q-timer" data-start="${session.qStart}">0:00</div>`}
       ${questionHtml(q, idx, qs.length, answered ? { picked, reveal: true } : { picked: pending, reveal: false })}
       ${
         answered && picked !== q.a
-          ? `<div class="why-pick"><span>間違えた理由は?</span><div class="chips">${WHY.map(([k, l]) => `<button data-why-pick="${k}" class="${(Store.qRec(q.id) || {}).why === k ? "on" : ""}">${l}</button>`).join("")}</div></div>`
-          : ""
+          ? `<div class="why-pick"><span>× 間違えた理由は?</span><div class="chips">${WHY.map(([k, l]) => `<button data-why-pick="${k}" class="${(Store.qRec(q.id) || {}).why === k ? "on" : ""}">${l}</button>`).join("")}</div></div>`
+          : answered
+            ? `<div class="conf-pick"><span>この正解は?(△は次の周回でもう一度出ます)</span><div class="chips">
+                <button data-conf="green" class="${Store.conf(q.id) === "green" ? "on" : ""}">〇 根拠をもって正解</button>
+                <button data-conf="yellow" class="${Store.conf(q.id) === "yellow" ? "on" : ""}">△ 自信なし・勘で正解</button></div></div>`
+            : ""
       }
+      ${answered ? aiAskHtml() : ""}
       <div class="btn-row sticky">
         <a class="btn" href="${session.back}">中断</a>
         ${
@@ -1036,6 +1103,13 @@ const App = (() => {
     const cm = $app.querySelector("[data-act=commit]");
     if (cm && pending !== undefined) cm.onclick = () => commit(pending);
     bindQuestionCommon(q, viewQuiz);
+    $app.querySelectorAll("[data-conf]").forEach((b) => {
+      b.onclick = () => {
+        Store.setConf(q.id, b.dataset.conf);
+        $app.querySelectorAll("[data-conf]").forEach((x) => x.classList.toggle("on", x === b));
+      };
+    });
+    bindAiAsk(q, picked);
     $app.querySelectorAll("[data-why-pick]").forEach((b) => {
       b.onclick = () => {
         const on = b.classList.contains("on");
@@ -2285,7 +2359,10 @@ const App = (() => {
     });
     const weak = chs.filter((x) => x.n >= 5 && x.acc < 0.7).sort((a, b) => a.acc - b.acc).slice(0, 3);
     const untouched = chs.filter((x) => !x.n);
-    return { s, qs, ans: ans.length, mcAcc, tbsAvg, tbsN: tr.length, tbsTotal: ts.length, mockBest, cov, est, level, weak, untouched };
+    // ×△〇の仕分けと、次に進む基準(全問1周 → 〇95% → 模試 → 本番予約)
+    const tri = { green: 0, yellow: 0, red: 0, none: 0 };
+    qs.forEach((q) => (tri[Store.conf(q.id) || "none"] += 1));
+    return { tri, s, qs, ans: ans.length, mcAcc, tbsAvg, tbsN: tr.length, tbsTotal: ts.length, mockBest, cov, est, level, weak, untouched };
   }
 
   function viewAnalysis() {
@@ -2305,6 +2382,22 @@ const App = (() => {
             <span>TBS ${r.tbsAvg === null ? "—" : pct(r.tbsAvg) + "%"}<small>(${r.tbsN}/${r.tbsTotal}問)</small></span>
             <span>模試最高 ${r.mockBest === null ? "—" : r.mockBest}</span>
           </div>
+          <div class="tri-bar" title="〇${r.tri.green} △${r.tri.yellow} ×${r.tri.red} 未${r.tri.none}">${["green", "yellow", "red", "none"]
+            .map((k) => `<span class="t-${k}" style="flex:${r.tri[k]}"></span>`)
+            .join("")}</div>
+          <div class="tri-legend"><span class="t-green">〇 ${r.tri.green}</span><span class="t-yellow">△ ${r.tri.yellow}</span><span class="t-red">× ${r.tri.red}</span><span class="t-none">未回答 ${r.tri.none}</span></div>
+          ${(() => {
+            const n = r.qs.length;
+            const steps = [
+              [r.tri.none === 0, `全問を1周する(残り${r.tri.none}問)`],
+              [r.tri.green / n >= 0.95, `〇を95%以上に(いま${pct(r.tri.green / n)}%。×△を潰して周回)`],
+              [r.mockBest !== null && r.mockBest >= 80, `本番形式の模試で80点以上(合格ライン75+5。いま${r.mockBest === null ? "未受験" : r.mockBest + "点"})`],
+            ];
+            const k = steps.findIndex((x) => !x[0]);
+            return `<ol class="next-steps">${steps
+              .map((x, i) => `<li class="${x[0] ? "done" : i === k ? "now" : ""}">${x[0] ? "✓ " : ""}${x[1]}</li>`)
+              .join("")}<li class="${k === -1 ? "now" : ""}">本番を1〜2週間後に予約し、直前はAICPAのリリース問題(初見の公式問題)で弱点を探す</li></ol>`;
+          })()}
           ${
             r.weak.length
               ? `<div class="ready-weak"><b>弱い章</b>${r.weak.map((w) => `<a href="#/ch/${w.c.id}/mcq">${esc(w.c.title)}<small>${pct(w.acc)}%</small></a>`).join("")}</div>`
@@ -2364,10 +2457,35 @@ const App = (() => {
       <h2 class="h2 first">合格の目安<small>受験科目</small></h2>
       <div class="ready-list">${readyHtml}</div>
       <p class="muted small">予想はアプリ内の正答率からの目安です(MCとTBSを本番の配点どおり半々、模試の結果があれば半分ずつ反映)。本番は問題の難易度で点数が調整されるため、合格ラインに余裕をもって届くのを目標にしましょう。</p>
+      <div class="ai-ask"><span>AIに弱点を分析してもらう<small>(学習記録の要約を依頼文にします。数値・条文は教材で確認を)</small></span><div class="chips">
+        <button data-ai-log="map">弱点の傾向と対策</button><button data-ai-log="sheet">当日朝の1枚シートを作る</button></div></div>
       <h2 class="h2">間違えた問題の傾向</h2>
       ${tendHtml}`;
     page({ title: "実力分析", back: "#/stats", body, tab: "stats" });
 
+    // 学習記録の要約(受験科目の章ごとの×△、間違えた理由、×△の問題の冒頭)をAIへの依頼文にする
+    $app.querySelectorAll("[data-ai-log]").forEach((b) => {
+      b.onclick = () => {
+        const lines = [];
+        rd.forEach((r) => {
+          lines.push(`■ ${r.s.id}(${r.s.ja}):〇${r.tri.green} △${r.tri.yellow} ×${r.tri.red} 未回答${r.tri.none}/全${r.qs.length}問、予想${r.est === null ? "—" : r.est}点`);
+          r.s.chapters.forEach((c) => {
+            const m = c.mcq.filter((q) => Store.isWeak(q.id)).length;
+            if (m) lines.push(`  - ${c.title}:×△ ${m}問`);
+          });
+        });
+        const whyLine = byWhy.filter((x) => x.qs.length).map((x) => `${x.l} ${x.qs.length}問`).join("、");
+        const samples = CPA.allMcq()
+          .filter((q) => mySections().includes(q.section) && Store.isWeak(q.id))
+          .slice(0, 25)
+          .map((q) => `- [${q.chapter}] ${q.q.slice(0, 140)}${q.q.length > 140 ? "…" : ""}`);
+        const ask =
+          b.dataset.aiLog === "map"
+            ? "USCPAの学習記録を渡します。弱点の傾向(どの論点で、どんな間違え方をしているか)を分析し、75点との差を埋めるために次の2週間で何をどの順でやるべきか、具体的に日本語で提案してください。"
+            : "USCPAの学習記録を渡します。私がよく間違える論点だけを、比較表つきでA4一枚に収まるチェックリストにまとめてください。試験当日の朝に見返す用です。数値・条文には根拠となる規定も添えてください(教材で確かめてから使います)。";
+        openAi(`${ask}\n\n${lines.join("\n")}\n\n間違えた理由:${whyLine || "記録なし"}\n\n×△の問題(一部):\n${samples.join("\n") || "なし"}`);
+      };
+    });
     const run = (title, qs) => startPractice({ title, qs: shuffle(qs).slice(0, 20), back: "#/analysis" });
     $app.querySelectorAll("[data-why]").forEach((b) => (b.onclick = () => {
       const x = byWhy.find((y) => y.k === b.dataset.why);
@@ -2817,6 +2935,11 @@ const App = (() => {
         return resumeSession();
       case "quick":
         return startQuick();
+      case "yesterday": {
+        const qs = recentMisses();
+        if (!qs.length) return go("#/home");
+        return startPractice({ title: "昨日の×△の見直し", qs, back: "#/home" });
+      }
       case "mock":
         return viewMockSetup(b);
       case "tbs":
@@ -2881,6 +3004,16 @@ const App = (() => {
     window.addEventListener("keydown", onKey);
     window.addEventListener("hashchange", route);
     timerId = setInterval(tick, 5000);
+    // 章の「論点の地図を聞く」(講義ノートの上)
+    document.addEventListener("click", (e) => {
+      const b = e.target.closest && e.target.closest("[data-ai-map]");
+      if (!b) return;
+      const ch = CPA.getChapter(b.dataset.aiMap);
+      const sec = CPA.getSection(ch.section);
+      openAi(
+        `これからUSCPA ${sec.id}(${sec.name})の「${ch.title}(${ch.en})」を学びます。日本語で、①この分野のルールが生まれた背景、②全体の論点の地図(主要な論点と、それぞれの関係)、③試験での出題のされ方、④受験生がつまずきやすい点と区別のコツ、を教えてください。比較できるものは表にしてください。数値や条文に関わる部分は根拠となる規定も書いてください(教材や公式資料で確かめてから使います)。`
+      );
+    });
     // 声の一覧はあとから読み込まれるので、設定画面を開いていたら描き直す
     if (window.speechSynthesis && speechSynthesis.addEventListener)
       speechSynthesis.addEventListener("voiceschanged", () => {
@@ -2916,6 +3049,13 @@ const App = (() => {
         const el = document.getElementById("clock");
         const remain = session.limit - (Date.now() - session.start) / 1000;
         if (el && remain > 0) el.textContent = fmtClock(remain);
+      }
+      const qt = document.getElementById("q-timer");
+      if (qt) {
+        const sec = Math.floor((Date.now() - +qt.dataset.start) / 1000);
+        qt.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` + (sec >= 180 ? " ・ 3分経過:答えを見て次へ(本番は1問約1.5分)" : sec >= 90 ? " ・ 本番ペース(1.5分)を超えました" : "");
+        qt.classList.toggle("warn", sec >= 90 && sec < 180);
+        qt.classList.toggle("over", sec >= 180);
       }
     }, 1000);
     route();

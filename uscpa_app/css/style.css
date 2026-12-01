@@ -3348,3 +3348,81 @@ button.q-item {
   font-size: 11px;
   color: var(--muted);
 }
+
+/* ×△〇の仕分け・3分ルール・AIに聞く */
+.conf-pick,
+.ai-ask {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.conf-pick {
+  background: var(--ok-bg);
+  border-color: transparent;
+}
+.conf-pick > span,
+.ai-ask > span {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.ai-ask small {
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.q-timer {
+  margin: 6px 0 -2px;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.q-timer.warn {
+  color: #b45309;
+}
+.q-timer.over {
+  color: var(--ng);
+  font-weight: 700;
+}
+.tri-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  margin: 8px 0 4px;
+  background: var(--line);
+}
+.t-green { background: var(--ok); }
+.t-yellow { background: #f59e0b; }
+.t-red { background: var(--ng); }
+.t-none { background: var(--line); }
+.tri-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.tri-legend span {
+  background: none;
+  font-weight: 700;
+}
+.tri-legend .t-green { color: var(--ok); }
+.tri-legend .t-yellow { color: #b45309; }
+.tri-legend .t-red { color: var(--ng); }
+.tri-legend .t-none { color: var(--muted); }
+.next-steps {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.next-steps li.done {
+  color: var(--ok);
+}
+.next-steps li.now {
+  color: var(--text);
+  font-weight: 700;
+}
