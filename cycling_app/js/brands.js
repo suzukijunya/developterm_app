@@ -349,6 +349,7 @@ const Brands = (() => {
       { id: "jass", re: /JA[- ]?SS|ホクレン|農協/i, bg: "#ffffff", st: [[0.82, 0.94, "#00913a"]], fg: "#00913a" },
     ],
     bank: [
+      { id: "mutb", re: /三菱(UFJ)?信託/i, label: "三菱UFJ信託銀行", bg: "#ffffff", st: [[0.86, 0.94, "#e60000"]], fg: "#3a3a3a", mark: "disc" },
       { id: "mufg", re: /三菱.{0,4}(銀行|UFJ)|MUFG|東京三菱/i, label: "三菱UFJ銀行", bg: "#ffffff", st: [[0.86, 0.94, "#e60000"]], fg: "#3a3a3a", mark: "disc" },
       { id: "smbc", re: /三井住友銀行|SMBC(?!信託)/i, label: "三井住友銀行", bg: "#004831", st: [[0.88, 0.94, "#c4d700"]], fg: "#ffffff", mark: "rise" },
       { id: "mizuho", re: /みずほ|瑞穗|瑞穂|mizuho/i, label: "みずほ銀行", bg: "#0f2a8c", st: [], fg: "#ffffff", mark: "arc", markAfter: true },
