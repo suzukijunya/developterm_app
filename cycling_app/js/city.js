@@ -17343,6 +17343,13 @@ void main() {
       return CamHit.clip(x0, y, z0, x1, y, z1, sx, sz, 0.3, 0);
     },
     turnV: (a, sd) => cornerVAt(Math.round(a / 2) * 2, sd), // その場所の角を曲がれる速さ(手前のブレーキの分は入れない)
+    // レースのやり直し: 時間・位置・ゴールの画面・音を、はじめの状態へ戻す(街やルートは、そのまま使う)
+    restart: () => {
+      Object.assign(sim, { t: 0, along: 0, v: 0, rAlong: 0, rV: 0, pedal: false, brake: false, sprint: false, stamina: 1, done: false, paused: false, cad: 0, camPos: null });
+      $("ct-result").hidden = true;
+      Bgm.heat(false);
+      if ($("ct-bgm").checked) Bgm.start(), rideSound(true);
+    },
     $: (id) => $(id),
   };
   function loop() {
@@ -17595,8 +17602,9 @@ void main() {
       <p>${first ? "ライバルより先にゴール" : "ライバルが先にゴール"} ・ ${m}分${sec}秒 ・ ${(route.length / 1000).toFixed(1)}km ・ 平均 ${((route.length / Math.max(1, s.t)) * KMH).toFixed(1)}km/h</p>
       ${rc ? "" : `<p>LP ${v.you} − ${v.opp}(${v.wins}勝 ${v.losses}敗 / ${v.turns}ターン)</p>`}
       <p>ライドの得点 ${Traffic.score().toLocaleString()} ・ 抜いた人 ${Traffic.passed()}</p>
-      <button class="btn start" id="ct-again">もう一度</button> ${rc ? '<a class="btn sub" href="city.html">シティデュエルへ</a> ' : ""}<a class="btn sub" href="index.html">アプリに戻る</a></div>`;
-    $("ct-again").onclick = () => location.reload();
+      <button class="btn start" id="ct-again">もう一度</button> ${rc ? '<a class="btn sub" href="race.html">コース・バイクを選び直す</a> <a class="btn sub" href="city.html">シティデュエルへ</a> ' : ""}<a class="btn sub" href="index.html">アプリに戻る</a></div>`;
+    // レースは、同じコースでスタートの列からやり直す(ページを読み直さない)。デュエルは、これまでどおり読み直す
+    $("ct-again").onclick = () => (rc ? Race.restart() : location.reload());
     Bgm.stop();
     rideSound(false);
     say(rc ? (rc.rank === 1 ? "優勝だ。最高のレースだったぜ" : `${rc.rank}位でゴール。次はもっと上を狙う`) : v.winner === "you" ? "俺の勝ちだ。いいライディングだったぜ" : "次は必ず追い抜く");

@@ -63,6 +63,33 @@ const Race = (() => {
     };
   }
   const CTL = { ped: 0, brake: false, sprint: false, auto: false, free: false, vmax: 99 };
+  // ギア(前2枚 × 後ろ11枚の、よくある組み合わせ)。ケイデンス(1分間の回転数)が 80〜100 におさまるように、自動で変速する(スプリント中は 92〜112)。
+  // ケイデンス = 速さ ÷ (タイヤの外周 × ギア比) × 60。変速の一瞬(後ろ0.18秒・前0.35秒)は、こぐ力が少し抜ける。自分のバイクだけ(計器に出す)
+  const RINGS = [50, 34], COGS = [11, 12, 13, 14, 15, 17, 19, 21, 23, 25, 28], CIRC = 2.105;
+  const GEAR = { f: 1, r: 7, shT: 0, cd: 0, cad: 0 };
+  function gearStep(v, dt, spr, ped) {
+    const g = GEAR, cadOf = (f, r) => (v / (CIRC * (RINGS[f] / COGS[r]))) * 60;
+    if (g.shT > 0) g.shT -= dt;
+    if ((g.cd -= dt) <= 0 && v > 0.5) {
+      const cad = cadOf(g.f, g.r), hi = spr ? 112 : 98, lo = spr ? 92 : 80;
+      let f = g.f, r = g.r;
+      // 前: 速くなったら大きい方(約24km/hから)、遅くなったら小さい方(約17km/hまで)。替えたときは、後ろを近いギア比に合わせる
+      const wantF = f === 1 ? (v > 6.7 ? 0 : 1) : v < 4.7 ? 1 : 0;
+      if (wantF !== f) {
+        const ratio = RINGS[f] / COGS[r];
+        let bd = 9;
+        for (let i = 0; i < COGS.length; i++) if (Math.abs(RINGS[wantF] / COGS[i] - ratio) < bd) (bd = Math.abs(RINGS[wantF] / COGS[i] - ratio)), (r = i);
+        f = wantF;
+      } else if (cad > hi && r > 0) r--;
+      else if (cad < lo && r < 10) r++;
+      if (f !== g.f || r !== g.r) {
+        const front = f !== g.f;
+        (g.f = f), (g.r = r), (g.shT = front ? 0.35 : 0.18), (g.cd = front ? 0.9 : 0.42);
+        snd("shift", front ? 1 : 0.6);
+      }
+    }
+    g.cad += ((ped ? cadOf(g.f, g.r) : 0) - g.cad) * Math.min(1, dt * (ped ? 8 : 4));
+  }
   // 道の線に沿って走る人(ほかの選手・ハンドル補助あり)は、道幅を使って大きく回れない分、角を少し速く曲がれることにする
   // (自由に走る人は、外から入って内へ切る・歩道をかすめる、で同じくらいの速さで曲がれる)
   const RAIL = 1.3;
@@ -95,7 +122,7 @@ const Race = (() => {
   let G = null;
 
   function mkRacer(kind, name, css) {
-    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
+    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
   }
   const isMe = (r) => r.kind === "me";
   const sfxOn = () => !!(C && C.$("ct-bgm") && C.$("ct-bgm").checked);
@@ -151,6 +178,16 @@ const Race = (() => {
     build3D();
     buildHud();
     started = false;
+  }
+  // やり直し: いまのコースとバイクのまま、スタートの列からもう一度(ページは読み直さない)。R を0.6秒押し続ける・⚙ の中のボタン・ゴールの画面の「もう一度」
+  let rstAt = 0;
+  function restart() {
+    if (!on || !C || !C.restart) return;
+    C.restart(); // city.js: 時間・位置・ゴールの画面・音を、はじめの状態へ
+    start(C, true);
+    const hud = C.$("ct-hud");
+    if (hud) hud.classList.remove("rc-opts");
+    pop("スタートの列から、もう一度!", "#7fe0ff");
   }
   // ジャージの柄(胸と腰の2本の帯・肩の色)とヘルメットの色を、選手ごとに(このアプリのオリジナルの柄。ロゴは描かない)
   function kit(b, d) {
@@ -215,10 +252,21 @@ const Race = (() => {
       }
   }
   function cleanup() {
-    for (const r of R) if (r.b && r.b.g.parent) r.b.g.parent.remove(r.b.g);
+    // レースで作った物(ほかの選手・宝箱など)は、形と材質も GPU から消す(やり直すたびに増えないように)
+    const drop = (g) =>
+      g.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+        for (const m of ms) m.map && m.map.dispose(), m.dispose();
+        if (o.isInstancedMesh) o.dispose();
+      });
+    for (const r of R) if (r.b && r.b.g.parent) r.b.g.parent.remove(r.b.g), drop(r.b.g);
     R = [];
-    if (G && G.root && G.root.parent) G.root.parent.remove(G.root);
+    if (G && G.root && G.root.parent) G.root.parent.remove(G.root), drop(G.root);
     G = null;
+    lineC = null;
+    rstAt = 0;
+    Object.assign(GEAR, { f: 1, r: 7, shT: 0, cd: 0, cad: 0 });
     rows = [];
     pads = [];
     cones = [];
@@ -227,7 +275,7 @@ const Race = (() => {
     rollT = 0;
     rollPick = null;
     draftT = 0;
-    for (const id of ["rc-hud", "rc-prog", "rc-slotw", "rc-list", "rc-gauge", "rc-cd", "rc-shout", "rc-turn", "rc-edgeL", "rc-edgeR", "rc-feed", "rc-off"]) {
+    for (const id of ["rc-hud", "rc-prog", "rc-slotw", "rc-list", "rc-gauge", "rc-cd", "rc-shout", "rc-turn", "rc-edgeL", "rc-edgeR", "rc-feed", "rc-off", "rc-rst", "rc-optb"]) {
       const h = document.getElementById(id);
       if (h) h.remove();
     }
@@ -896,9 +944,14 @@ const Race = (() => {
     }
     const g = isMe(r) ? s.grade : C.Terrain.grade(r.along);
     const spr = c.sprint && c.ped && !c.brake && r.st > 0.02;
+    r.stRate = spr ? -1 / B.drainT : r.st < 1 ? 1 / B.recT : 0; // スタミナの増え方(1秒あたり。計器に出す)
     r.st = spr ? Math.max(0, r.st - dt / B.drainT) : Math.min(1, r.st + dt / B.recT);
     r.sprNow = spr;
-    const P = c.brake || !c.ped ? 0 : (spr ? B.sprP : 270) * r.pwK;
+    let P = c.brake || !c.ped ? 0 : (spr ? B.sprP : 270) * r.pwK;
+    if (isMe(r)) {
+      gearStep(r.v, dt, spr, P > 0);
+      if (GEAR.shT > 0) P *= 0.75;
+    }
     r.P = P;
     const slip = r.drafting && r.draftCD <= 0;
     let a = (P * (1 + B.low * Math.max(0, 1 - r.v / 11))) / Math.max(r.v, 1.2) / B.mass - (0.6 * B.cda * (slip ? 0.8 : 1) * r.v * r.v) / B.mass - (r.v > 0.05 ? 0.049 : 0) - 9.81 * (g / 100);
@@ -1553,6 +1606,13 @@ const Race = (() => {
       shakeT = Math.max(0, shakeT - fr);
     }
     trail(p, bk, t);
+    // R を押し続けたら、やり直し(0.6秒)
+    if (el && el.rst) {
+      const k = rstAt ? Math.min(1, (performance.now() - rstAt) / 600) : 0;
+      if (el.rst.hidden === k > 0) el.rst.hidden = !(k > 0);
+      if (k > 0) el.rstBar.style.width = (k * 100).toFixed(0) + "%";
+      if (k >= 1) return void restart();
+    }
     if (!arch && C.routeLen() - s.along < 600) buildArch();
     cdHud();
     overlay(real, bk);
@@ -2235,20 +2295,42 @@ body.rc .bd{display:none!important}
 .rc-list .row span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .rc-list .row em{font-style:normal;font-size:.66rem;opacity:.75;font-variant-numeric:tabular-nums}
 .rc-list .row.me{background:linear-gradient(90deg,rgba(255,150,30,.85),rgba(255,90,60,.7));box-shadow:0 0 12px rgba(255,140,40,.6)}
-.rc-gauge{right:14px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;align-items:flex-end;gap:8px;pointer-events:none}
-.rc-gw{position:relative;width:132px;height:110px}
-.rc-gw svg{position:absolute;inset:0}
-.rc-gw .v{position:absolute;left:0;right:0;top:40px;text-align:center;font-size:2.3rem;font-weight:900;font-style:italic;font-variant-numeric:tabular-nums;line-height:1}
-.rc-gw .u{position:absolute;left:0;right:0;top:80px;text-align:center;font-size:.66rem;letter-spacing:.15em;opacity:.8}
-.rc-gw .dr{position:absolute;left:28px;right:28px;bottom:2px;height:4px;border-radius:2px;background:rgba(255,255,255,.15);overflow:hidden;opacity:.3;transition:opacity .2s}
+/* 右下の計器(サイコンのような表示)と順位。大きさは画面の幅と高さの小さい方に合わせる(--rcu = 1em)。1280〜3840 の幅でも、ブラウザーの拡大でも、
+   画面の端から必ず離す(右・下に 1.4em 以上)。順位の数字は右下を軸に大きくなるので、動いても端で切れない */
+.ct-hud.rc-on{--rcu:clamp(10px,min(.95vw,1.7vh),34px)}
+.rc-gauge{right:max(16px,calc(env(safe-area-inset-right) + 10px),calc(var(--rcu)*1.4));bottom:max(14px,calc(env(safe-area-inset-bottom) + 10px),calc(var(--rcu)*1.2));display:flex;align-items:flex-end;gap:.9em;pointer-events:none;font-size:var(--rcu);max-width:calc(100vw - 24px)}
+.rc-cl{position:relative;display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto;gap:.35em .7em;padding:.7em .9em .65em .6em;border-radius:1.3em;background:linear-gradient(160deg,rgba(16,22,36,.86),rgba(6,9,16,.78));border:1px solid rgba(160,200,255,.22);box-shadow:0 .5em 1.6em rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.rc-cl:before{content:"";position:absolute;left:1.2em;right:1.2em;top:0;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,#4fd8ff,#b48bff,transparent);opacity:.8}
+.rc-gw{position:relative;width:11.4em;height:9.2em;grid-row:1/3}
+.rc-gw svg{position:absolute;inset:0;width:100%;height:100%}
+.rc-gw .v{position:absolute;left:0;right:0;top:54%;transform:translateY(-50%);display:grid;justify-items:center;gap:.1em;line-height:1}
+.rc-gw .v b{font-size:3.6em;font-weight:900;font-style:italic;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:.95}
+.rc-gw .v small{font-size:.82em;letter-spacing:.22em;opacity:.7;font-weight:800}
+.rc-gw .dr{position:absolute;left:2.6em;right:2.6em;bottom:.15em;height:.34em;border-radius:.2em;background:rgba(255,255,255,.14);overflow:hidden;opacity:.3;transition:opacity .2s}
 .rc-gw .dr.on{opacity:1}
 .rc-gw .dr u{display:block;height:100%;width:0;background:linear-gradient(90deg,#8a5bff,#e3b8ff)}
-.rc-big{font-weight:900;font-style:italic;line-height:.9;text-align:right;-webkit-text-stroke:2px rgba(0,0,0,.55)}
-.rc-big b{font-size:4.6rem;font-variant-numeric:tabular-nums}
-.rc-big small{font-size:1.6rem}
+.rc-ins{display:grid;grid-template-columns:repeat(3,auto);gap:.2em 1.1em;align-content:end;justify-content:end}
+.rc-ins .i{display:grid;justify-items:end;line-height:1.05}
+.rc-ins small{font-size:.8em;font-weight:800;letter-spacing:.14em;opacity:.72}
+.rc-ins b{font-size:1.85em;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap}
+.rc-ins b em{font-style:normal;font-size:.5em;font-weight:700;opacity:.65;margin-left:.2em;letter-spacing:.05em}
+.rc-ins .i.sh b{color:#ffd23d;transition:none}
+.rc-ins .i b{transition:color .5s}
+.rc-stm{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.15em .6em;min-width:13.5em}
+.rc-stm .lb{font-size:.8em;font-weight:800;letter-spacing:.14em;opacity:.72}
+.rc-stm .rt{font-size:.95em;font-weight:800;font-variant-numeric:tabular-nums;text-align:right;color:#7dffb0;white-space:nowrap}
+.rc-stm .rt.dn{color:#ff8a6a}
+.rc-stm .bar{grid-column:1/3;position:relative;height:.72em;border-radius:.36em;background:rgba(255,255,255,.13);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.5)}
+.rc-stm .bar u{display:block;height:100%;width:100%;border-radius:.36em;background:linear-gradient(90deg,#ffd23d,#7dffb0);transition:width .15s linear}
+.rc-stm .bar:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1.5px),rgba(6,9,16,.75) calc(10% - 1.5px) 10%)}
+.rc-big{position:relative;display:flex;align-items:flex-end;gap:.25em;padding:0 .5em .1em .3em;font-weight:900;font-style:italic;line-height:.86;white-space:nowrap;transform-origin:100% 100%;paint-order:stroke fill;filter:drop-shadow(0 .25em .5em rgba(0,0,0,.55))}
+.rc-big b{font-size:clamp(64px,7.6em,260px);font-variant-numeric:tabular-nums;-webkit-text-stroke:.045em rgba(8,10,18,.8);paint-order:stroke fill;letter-spacing:-.03em}
+.rc-big .un{display:grid;justify-items:start;gap:.3em;padding-bottom:.55em;font-style:normal}
+.rc-gauge small{color:inherit}
+.rc-big .un small{font-size:clamp(22px,2.5em,84px);font-weight:900;line-height:1;text-shadow:0 0 .1em rgba(8,10,18,.9),0 .05em .02em rgba(8,10,18,.9),0 -.03em .02em rgba(8,10,18,.6)}
+.rc-big .of{font-size:clamp(13px,1.25em,42px);font-weight:800;line-height:1;padding:.22em .6em;border-radius:99px;background:rgba(8,12,22,.72);border:1px solid rgba(255,255,255,.25);color:#fff;letter-spacing:.04em}
 .rc-big.pop{animation:rc-up .5s cubic-bezier(.3,1.6,.5,1)}
-.rc-big .of{display:block;font-size:.8rem;-webkit-text-stroke:0;opacity:.8;font-style:normal}
-.rc-st{position:absolute;right:0;bottom:118px;font-size:.78rem;font-weight:800;color:#7dffb0;white-space:nowrap}
+.rc-st{position:absolute;right:0;bottom:calc(100% + .5em);font-size:clamp(11px,1.05em,30px);font-weight:800;color:#7dffb0;white-space:nowrap}
 .rc-cd{left:50%;top:30%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:10px;pointer-events:none}
 .rc-cd .lights{display:flex;gap:14px;padding:10px 16px;border-radius:18px;background:rgba(10,12,18,.85);border:2px solid rgba(255,255,255,.2)}
 .rc-cd .lights i{width:34px;height:34px;border-radius:50%;background:#2a2d36;box-shadow:inset 0 3px 6px rgba(0,0,0,.6)}
@@ -2258,10 +2340,12 @@ body.rc .bd{display:none!important}
 .rc-cd .n.go{color:#ffd23d;-webkit-text-stroke-color:#6a2a00;text-shadow:0 8px 0 #6a2a00,0 0 50px rgba(255,200,60,.9)}
 .rc-cd .n.anim{animation:rc-cdn .9s cubic-bezier(.2,1.5,.4,1) both}
 @keyframes rc-cdn{0%{transform:scale(2.4);opacity:0}25%{transform:scale(.92);opacity:1}40%{transform:scale(1.04)}100%{transform:scale(1);opacity:.95}}
-@keyframes rc-up{0%{transform:scale(1.7)}100%{transform:scale(1)}}
+@keyframes rc-up{0%{transform:scale(1.28)}100%{transform:scale(1)}}
 @keyframes rc-sp{0%{transform:translateY(-14px) scale(.8);opacity:.3}50%{opacity:1}100%{transform:translateY(14px) scale(.8);opacity:.3}}
 @keyframes rc-gl{50%{box-shadow:0 0 34px currentColor,inset 0 0 24px currentColor}}
 @keyframes rc-got{0%{transform:scale(1.35)}100%{transform:scale(1)}}
+/* 操作ガイド(左下)は、右下の計器にかからない幅で折り返す */
+.ct-hud.rc-on .kg{flex-wrap:wrap;row-gap:4px;max-width:calc(100vw - 46 * var(--rcu) - 26px)}
 .ct-hud.rc-on .ct-ctrl .rc-row{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 1.5fr;gap:8px}
 .ct-hud.rc-on .ct-ctrl .rc-row .ct-btn{height:52px;font-size:1.25rem}
 .ct-hud.rc-on .rc-use{background:rgba(60,30,90,.85);border-color:#c58bff;font-size:1rem!important}
@@ -2269,9 +2353,9 @@ body.rc .bd{display:none!important}
 .ct-hud.rc-on:not(.kb) .rc-gauge{bottom:calc(150px + env(safe-area-inset-bottom))}
 .ct-hud.rc-on .ct-banner{bottom:calc(270px + env(safe-area-inset-bottom))}
 .ct-hud.rc-on.kb .ct-banner{bottom:150px!important}
-@media (max-width:899px){.rc-slot{width:64px;height:64px;border-radius:16px}.rc-slot .rc-ic{width:40px;height:40px}.rc-slotw{top:calc(58px + env(safe-area-inset-top))}.rc-list{width:150px}.rc-big b{font-size:3.2rem}.rc-gw{transform:scale(.8);transform-origin:100% 100%}.rc-pbox{min-width:130px}.rc-pbox .d{font-size:1.1rem}}
-.rc-gw .sm{position:absolute;left:28px;right:28px;bottom:10px;height:5px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden}
-.rc-gw .sm u{display:block;height:100%;width:100%;background:linear-gradient(90deg,#ffd23d,#7dffb0);transition:width .12s}
+@media (max-width:899px){.rc-slot{width:64px;height:64px;border-radius:16px}.rc-slot .rc-ic{width:40px;height:40px}.rc-slotw{top:calc(58px + env(safe-area-inset-top))}.rc-list{width:150px}.rc-pbox{min-width:130px}.rc-pbox .d{font-size:1.1rem}}
+/* せまい画面(スマホ・大きく拡大したとき): 計器は速さとスタミナだけにして、順位は大きいまま */
+@media (max-width:760px){.rc-ins{display:none}.rc-cl{grid-template-columns:auto;padding:.5em .6em}.rc-gw{grid-row:auto;width:9.6em;height:7.8em}.rc-gw .v b{font-size:3em}.rc-stm{min-width:0}.rc-big b{font-size:clamp(58px,6.4em,120px)}}
 .rc-list .row s{text-decoration:none;font-size:.56rem;font-weight:700;opacity:.62;letter-spacing:.02em}
 .rc-list .row .fx{position:absolute;right:-22px;top:1px;width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:#ff4f7a;color:#fff;font-size:.74rem;font-weight:900;text-decoration:none;opacity:0;box-shadow:0 0 10px #ff4f7a}
 .rc-list .row.hitfx{animation:rc-rowhit 1.5s ease-out}
@@ -2281,6 +2365,13 @@ body.rc .bd{display:none!important}
 .rc-feed{position:absolute;left:0;width:210px;display:grid;gap:3px;pointer-events:none}
 .rc-feed div{padding:3px 8px;font-size:.7rem;font-weight:700;background:rgba(8,12,22,.72);border-left:3px solid #7fe0ff;border-radius:0 6px 6px 0;animation:rc-fd 4.2s ease-out both;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @keyframes rc-fd{0%{opacity:0;transform:translateX(20px)}6%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
+.rc-rst{left:50%;top:46%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:8px;padding:10px 18px;border-radius:14px;background:rgba(8,12,22,.86);border:2px solid #7fe0ff;font-weight:800;font-size:1rem;pointer-events:none;z-index:8;white-space:nowrap}
+.rc-rst i{display:block;width:120px;height:8px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}
+.rc-rst u{display:block;height:100%;width:0;background:linear-gradient(90deg,#7fe0ff,#7dffb0)}
+.rc-optb{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px}
+.rc-optb button{padding:9px 8px;border-radius:10px;border:1px solid rgba(127,224,255,.6);background:rgba(20,40,60,.85);color:#fff;font:inherit;font-weight:800;font-size:.86rem;cursor:pointer;pointer-events:auto}
+.rc-optb button small{display:block;font-weight:400;font-size:.66rem;opacity:.7}
+.rc-optb button.rb{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.08)}
 .rc-shout{left:50%;top:21%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;white-space:nowrap;z-index:7}
 .rc-shout.in{animation:rc-sh 1.6s ease-out both}
 .rc-shout b{display:block;font-size:min(13vw,104px);font-weight:900;font-style:italic;line-height:1;-webkit-text-stroke:4px #1a0a2a;text-shadow:0 7px 0 #1a0a2a,0 0 36px currentColor;letter-spacing:.02em}
@@ -2365,10 +2456,29 @@ body.rc .bd{display:none!important}
     const edge = [mk("rc-edgeL", "rc-edge l", ""), mk("rc-edgeR", "rc-edge r", "")];
     list.style.height = R.length * 27 + "px";
     if (!right) (list.style.position = "absolute"), (list.style.right = "8px"), (list.style.top = "330px");
-    mk("rc-gauge", "rc-gauge", `<div class="rc-gw"><svg viewBox="0 0 132 110"><defs><linearGradient id="rc-gg" x1="0" x2="1"><stop offset="0" stop-color="#4fd8ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient><linearGradient id="rc-gb" x1="0" x2="1"><stop offset="0" stop-color="#ffd23d"/><stop offset="1" stop-color="#ff4f6a"/></linearGradient></defs><path d="M16 96 A54 54 0 1 1 116 96" fill="none" stroke="rgba(10,14,24,.7)" stroke-width="15" stroke-linecap="round"/><path id="rc-arc" d="M16 96 A54 54 0 1 1 116 96" fill="none" stroke="url(#rc-gg)" stroke-width="11" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/></svg><div class="v" id="rc-kmh">0</div><div class="u">km/h</div><div class="sm" title="スタミナ"><u id="rc-stb"></u></div><div class="dr" id="rc-draft"><u id="rc-dbar"></u></div></div><div class="rc-big" id="rc-big"><b id="rc-pos">${R.length}</b><small>位</small><span class="of">/ ${R.length}人</span></div><div class="rc-st" id="rc-st"></div>`);
+    // 右下: 計器(速さ・ケイデンス・ギア・パワー・スタミナ)と、大きな順位。数字はどれも、走りの計算の値そのまま
+    const ticks = Array.from({ length: 14 }, (_, k) => {
+      const a = ((225 - (k / 13) * 270) * Math.PI) / 180, r0 = k % 2 ? 44.5 : 42.5, r1 = 47, c = Math.cos(a), sn = Math.sin(a);
+      return `<path d="M${(66 + c * r0).toFixed(1)} ${(62 - sn * r0).toFixed(1)}L${(66 + c * r1).toFixed(1)} ${(62 - sn * r1).toFixed(1)}" stroke="rgba(255,255,255,${k % 2 ? 0.28 : 0.6})" stroke-width="${k % 2 ? 1 : 1.6}"/>`;
+    }).join("");
+    const ARC = "M27.8 100.2 A54 54 0 1 1 104.2 100.2";
+    mk("rc-gauge", "rc-gauge", `<div class="rc-cl"><div class="rc-gw"><svg viewBox="0 0 132 110"><defs><linearGradient id="rc-gg" x1="0" x2="1"><stop offset="0" stop-color="#4fd8ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient><linearGradient id="rc-gb" x1="0" x2="1"><stop offset="0" stop-color="#ffd23d"/><stop offset="1" stop-color="#ff4f6a"/></linearGradient></defs><path d="${ARC}" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="9" stroke-linecap="round"/><path id="rc-arc" d="${ARC}" fill="none" stroke="url(#rc-gg)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>${ticks}</svg><div class="v"><b id="rc-kmh">0</b><small>km/h</small></div><div class="dr" id="rc-draft" title="スリップストリーム"><u id="rc-dbar"></u></div></div><div class="rc-ins"><div class="i"><small>CADENCE</small><b><span id="rc-cad">0</span><em>rpm</em></b></div><div class="i" id="rc-gearb"><small>GEAR</small><b id="rc-gear">50×17</b></div><div class="i"><small>POWER</small><b><span id="rc-pw">0</span><em>W</em></b></div></div><div class="rc-stm"><span class="lb">STAMINA</span><span class="rt" id="rc-strate">+0.0%/秒</span><div class="bar" title="スタミナ"><u id="rc-stb"></u></div></div></div><div class="rc-big" id="rc-big"><b id="rc-pos">${R.length}</b><span class="un"><small>位</small><span class="of">/ ${R.length}人</span></span></div><div class="rc-st" id="rc-st"></div>`);
     const cd = mk("rc-cd", "rc-cd", `<div class="lights"><i></i><i></i><i></i></div><div class="n" id="rc-cdn"></div>`);
     cd.hidden = true;
-    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, edge, feed: fd, stb: hud.querySelector("#rc-stb") };
+    // やり直しの知らせ(R を押している間、まん中に出る)と、⚙ の中のボタン
+    const rst = mk("rc-rst", "rc-rst", `<span class="rc-key">R</span> 押し続けて、やり直し<i><u></u></i>`);
+    rst.hidden = true;
+    const opts = hud.querySelector(".ct-opts");
+    if (opts) {
+      const ob = document.createElement("div");
+      ob.id = "rc-optb";
+      ob.className = "rc-optb";
+      ob.innerHTML = `<button type="button" class="rs">↺ レースをやり直す<small>R を押し続けても同じ</small></button><button type="button" class="rb">コース・バイクを選び直す</button>`;
+      opts.prepend(ob);
+      ob.querySelector(".rs").addEventListener("click", restart);
+      ob.querySelector(".rb").addEventListener("click", () => location.reload());
+    }
+    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, edge, feed: fd, rst, rstBar: rst.querySelector("u"), stb: hud.querySelector("#rc-stb"), cad: hud.querySelector("#rc-cad"), gear: hud.querySelector("#rc-gear"), gearb: hud.querySelector("#rc-gearb"), pw: hud.querySelector("#rc-pw"), strate: hud.querySelector("#rc-strate") };
     for (const row of el.rows) (row._em = row.querySelector("em")), (row._fx = row.querySelector(".fx"));
     // ◀ ▶ とアイテムのボタン(こぐ・ブレーキの上の段。タッチの端末だけ出る)
     const ctrl = hud.querySelector(".ct-ctrl");
@@ -2458,8 +2568,17 @@ body.rc .bd{display:none!important}
     if (L.warm !== warm) (L.warm = warm), el.arc.setAttribute("stroke", warm ? "url(#rc-gb)" : "url(#rc-gg)"), (el.kmh.style.color = warm ? "#ffd23d" : "#fff");
     el.draft.classList.toggle("on", draftOn || draftT > 0.05);
     el.dbar.style.width = Math.min(100, (draftT / 1.5) * 100).toFixed(0) + "%";
-    const stw = Math.round(s.stamina * 20) * 5;
+    const stw = Math.round(s.stamina * 50) * 2;
     if (L.stw !== stw) (L.stw = stw), (el.stb.style.width = stw + "%"), (el.stb.style.background = stw < 20 ? "#ff6a5a" : "");
+    // ケイデンス・ギア・パワー・スタミナの増え方(1秒あたり)
+    const cad = M.crash || s.v < 0.3 || !(M.P > 0) ? 0 : Math.round(GEAR.cad), gtx = RINGS[GEAR.f] + "×" + COGS[GEAR.r], pw = Math.round(M.P / 5) * 5;
+    if (L.cad !== cad) (L.cad = cad), (el.cad.textContent = cad);
+    if (L.gtx !== gtx) (L.gtx = gtx), (el.gear.textContent = gtx);
+    const shifting = GEAR.shT > 0;
+    if (L.shf !== shifting) (L.shf = shifting), el.gearb.classList.toggle("sh", shifting);
+    if (L.pw !== pw) (L.pw = pw), (el.pw.textContent = pw);
+    const rate = Math.round(M.stRate * 1000) / 10, rtx = (rate >= 0 ? "+" : "−") + Math.abs(rate).toFixed(1) + "%/秒";
+    if (L.rtx !== rtx) (L.rtx = rtx), (el.strate.textContent = rtx), el.strate.classList.toggle("dn", rate < 0);
     // 次の角: 向きと、曲がれる速さの目安。補助なしで、いまの速さでは曲がりきれないときは「ブレーキ!」
     {
       let dir = 0, dist = 0, vOk = 99;
@@ -2493,7 +2612,7 @@ body.rc .bd{display:none!important}
         sig4 = ang + ":" + Math.round(off / 2) + (off > 25 ? "!" : "");
         if (L.off !== sig4) {
           el.off.className = "rc-off rc-b" + (off > 25 ? " hot" : "");
-          el.off.innerHTML = `<b style="transform:rotate(${ang}deg)">▲</b><span>コースは こちら</span><em>${off > 25 ? `あと${Math.max(0, 40 - off).toFixed(0)}mはなれると、コースへ戻します` : `コースの道から ${off.toFixed(0)}m`}</em>`;
+          el.off.innerHTML = `<b style="transform:rotate(${ang}deg)">▲</b><span>コースは こちら</span><em>${off > 25 ? `あと${Math.max(0, 40 - off).toFixed(0)}mはなれると、コースへ戻します` : `コースの道から ${off.toFixed(0)}m`}</em><small><span class="rc-key">R</span> で、すぐ戻る</small>`;
         }
       }
       if (L.off !== sig4) (L.off = sig4), (el.off.hidden = !show);
@@ -2576,14 +2695,20 @@ body.rc .bd{display:none!important}
       else if (k === "ArrowRight" || k === "d" || k === "D") (input.r = 1), e.preventDefault();
       else if ((k === "e" || k === "E" || k === "Enter") && !e.repeat) useMine(), e.preventDefault();
       else if (k === "x" || k === "X" || k === "c" || k === "C" || k === "/") (input.d = 1), e.preventDefault();
+      else if ((k === "r" || k === "R") && !e.repeat && !e.ctrlKey && !e.metaKey) rstAt = performance.now();
     });
     window.addEventListener("keyup", (e) => {
       const k = e.key;
       if (k === "ArrowLeft" || k === "a" || k === "A") input.l = 0;
       else if (k === "ArrowRight" || k === "d" || k === "D") input.r = 0;
       else if (k === "x" || k === "X" || k === "c" || k === "C" || k === "/") input.d = 0;
+      else if (k === "r" || k === "R") {
+        // 短く押して離した: コースへ戻る(長く押すと、やり直し)
+        if (rstAt && performance.now() - rstAt < 350) rescueMe();
+        rstAt = 0;
+      }
     });
-    window.addEventListener("blur", () => (input.l = input.r = input.tl = input.tr = input.d = 0));
+    window.addEventListener("blur", () => ((input.l = input.r = input.tl = input.tr = input.d = 0), (rstAt = 0)));
     // 始める前の画面の「レースモード」は、この端末に覚えておく
     document.addEventListener("DOMContentLoaded", () => {
       const cb = document.getElementById("ct-race0"), df = document.getElementById("ct-rdiff"), rs = document.getElementById("ct-rsetup");
@@ -2809,6 +2934,10 @@ body.rc .bd{display:none!important}
           [784, 784, 1046, 1318].forEach((f, i) => tone(a, t + i * 0.11, f, f, i === 3 ? 0.5 : 0.1, "square", 0.08 * v));
           [392, 523, 659].forEach((f) => tone(a, t + 0.33, f, f, 0.5, "triangle", 0.08 * v));
           break;
+        case "shift": // 変速: カチッ
+          noise(a, t, 0.035, "bandpass", 3400, 2200, 0.3 * v, 4);
+          tone(a, t + 0.012, 1500, 900, 0.03, "square", 0.04 * v);
+          break;
         case "rank":
           tone(a, t, 1318, 1318, 0.08, "square", 0.05 * v);
           tone(a, t + 0.07, 1760, 1760, 0.14, "square", 0.05 * v);
@@ -2828,6 +2957,7 @@ body.rc .bd{display:none!important}
     frame,
     result,
     on: () => on,
+    restart,
     // 地図に描く: ほかの選手の位置と色
     dots(cb) {
       if (!on) return;
