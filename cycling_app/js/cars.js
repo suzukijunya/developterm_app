@@ -5,7 +5,8 @@
 // ・顔つき(ライト・グリル)・後ろ姿(テールランプ)・ドアの線などは、車体の面にぴったりそわせた「貼り絵」(色の面)で描く。
 // ・メーカーのエンブレム・車名の文字・ナンバープレート・ホイールの柄は、キャンバスに自前で描いた1枚の絵から貼る
 //   (公式の画像や、よその3Dモデルは使わない)。
-// ・1台は 車体(塗装)・細部・ガラス・ナンバー の4つ(夜はライトの光、ブレーキ中はブレーキランプが加わる)。
+// ・1台は 細部・車体(塗装)・ナンバー・ガラス の4つ(トラックはナンバーを細部に入れて3つ)。夜は「ライトの光」が1つ、
+//   ブレーキ中は「ブレーキランプ」が1つ加わる(ライトの光は、city.js が路面を照らす光と1つにまとめる)。
 //   形は車種ごとに1回だけ作り、色ちがいは色の表だけを差しかえる。材質は全部の車で共通。
 const Cars = (() => {
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -359,7 +360,7 @@ const Cars = (() => {
     return this.p.length / 9;
   };
 
-  let THREE = null, AT = null, tmpM = null, tmpN = null, tmpV = null, latheFlip = null;
+  let THREE = null, AT = null, tmpN = null, tmpV = null, latheFlip = null;
   // three.js の形(箱・円柱など)を、置き場所 m で入れる。o: col 色 / slot / uv [u0,v0,u1,v1](絵を貼る)
   function addGeo(buf, geo, m, o = {}) {
     const g = geo.index ? geo.toNonIndexed() : geo;
@@ -843,8 +844,9 @@ const Cars = (() => {
     K.stop = (view, polys, o = {}) => each(polys, (p) => B.skin(brake, view, p, Object.assign({ col: rgb(0xff2a18, 3), eps: 0.014, on: "all" }, o)));
     K.em = (view, a, b, w, h, uv, o = {}) => B.plate(o.buf || trim, view, a, b, w, h, uv, o);
     // ナンバー(前と後ろ)。kind = 絵の種類(w3 など)
+    // fixed: ナンバーを細部と同じ形に入れる(描く回数を増やさない。そのかわり、1台ごとの番号にはならない。トラック用)
     K.plates = (kind, yF, yR, o = {}) => {
-      const uv = ctx.PL[kind][Math.floor(ctx.rnd() * ctx.PL[kind].length)];
+      const uv = ctx.PL[kind][Math.floor(ctx.rnd() * ctx.PL[kind].length)], plate = o.fixed ? trim : parts.plate;
       B.plate(plate, "front", o.zF || 0, yF, 0.33, 0.165, uv, { tilt: o.tilt == null ? 0.35 : o.tilt, eps: 0.014, on: "all" });
       // トラックは、後ろのナンバーを車台に付ける(rearAt = 置き場所)
       if (o.rearAt) quadAt(plate, o.rearAt, [-1, 0, 0], 0.33, 0.165, uv);
@@ -1343,7 +1345,7 @@ const Cars = (() => {
       chassis(K, 0.9, 3.3, 0.5, { flap: 0.1 });
       blk(K, trim, 3.34, 3.38, 0.42, 0.5, -0.66, 0.66, dk); // 後ろのバンパー
       truckTail(K, 3.385, 0.55, 0.5, 0.22);
-      K.plates("y4", 0.48, 0, { rearAt: [K.X(3.396), 0.44, 0] });
+      K.plates("y4", 0.48, 0, { rearAt: [K.X(3.396), 0.44, 0], fixed: true });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "steel", n: 6, face: "#1c1d20", dark: "#08080a", rim: "#1c1d20", hub: 0.26, hubCol: "#b9bdc2", hole: 0.07, holeL: 0.08, nuts: 4 })));
       interior(trim, { L: S.L, x0: 0.25, x1: 1.22, w: 0.6, floor: 0.76, rows: [[0.95, 2]], dash: 0.4, B: K.B }, ctx.rnd);
     },
@@ -1415,7 +1417,7 @@ const Cars = (() => {
         for (const sd of [1, -1]) quadAt(trim, [K.X((bx0 + bx1) / 2), by0 + (by1 - by0) * 0.56, sd * (bw + 0.009)], [0, 0, sd], lw, lh, uv);
         quadAt(trim, [xr - 0.02, by0 + (by1 - by0) * 0.72, 0], [-1, 0, 0], 1.3, 1.3 * (192 / 512), uv);
       }
-      K.plates(o.plate || "g4", 0.57, 0, { rearAt: [K.X(4.685), 0.6, -0.3] });
+      K.plates(o.plate || "g4", 0.57, 0, { rearAt: [K.X(4.685), 0.6, -0.3], fixed: true });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "steel", n: 6, face: "#d6d8da", dark: "#1c1d20", rim: "#d6d8da", hub: 0.36, hubCol: "#c2c5c8", hole: 0.085, holeL: 0.1, nuts: 6 })), { dual: true, inset: 0.05 });
       interior(trim, { L: S.L, x0: 0.25, x1: 1.56, w: 0.66, floor: 1.0, rows: [[1.0, 2]], dash: 0.42, B: K.B }, ctx.rnd);
     },
@@ -1542,6 +1544,7 @@ const Cars = (() => {
       f("rear", ell(0.42, 0.3, 0.045, 0.045, 10), 0x050506, { mirror: true, z: 1 });
       em("rear", 0, 0.87, 0.1, 0.068, ctx.EM.toyota, { tilt: 0.7 });
       em("rear", 0.5, 0.75, 0.24, 0.045, ctx.cell(240, 45, badge("GR Supra", { it: true })), { tilt: 0.7 });
+      em("rear", -0.52, 0.75, 0.075, 0.075, ctx.EM.gr, { tilt: 0.7 });
       K.plates("w3", 0.36, 0.6);
       // --- 横: ドアの後ろの黒い空気抜き・ドアの線・すその黒 ---
       gl("side", [[2.96, 0.6], [3.1, 0.68], [3.08, 0.87], [2.94, 0.8]], 0x0a0a0b);
@@ -1620,7 +1623,6 @@ const Cars = (() => {
   function build(T3, opt = {}) {
     if (built) return built;
     THREE = T3;
-    tmpM = new THREE.Matrix4();
     tmpN = new THREE.Matrix3();
     tmpV = new THREE.Vector3();
     let seed = opt.seed || 20261201;
@@ -1716,5 +1718,6 @@ const Cars = (() => {
       o.userData.own = true; // いなくなるときに捨てる
     });
   }
-  return { build, newPlate, MODELS, _def: def, _kit: () => ({ makeBody, wheel, interior, mirror, addGeo, M4, box, rgb, rect, ell, rrect, seg, path, ring, wheelArt, badge, label, lerp, clamp, ss, bump, THREE: () => THREE, CHROME, CHROME_D }) };
+  // build = 全部の車種を作る(1回だけ) / newPlate = 1台ごとのナンバー / models = 車種の一覧(メーカー・車名・種類・寸法)
+  return { build, newPlate, models: () => MODELS.map((m) => ({ id: m.id, maker: m.maker, name: m.name, jp: m.jp, kind: m.kind, L: m.L, W: m.W, H: m.H })) };
 })();

@@ -851,7 +851,7 @@ const City = (() => {
         for (let q = 0; q < 6; q++) R(x + 0.12 + q * 0.125, 1.0 + (q % 2) * 0.32, 0.08, 0.22, ["#d83a3a", "#2f7dd0", "#e8b020", "#3aa860", "#f0f0f0", "#7a4ab0"][q]);
         R(x + 0.1, 0.3, 0.75, 0.3, "#1c1e22");
       };
-      // 文字(看板など。実在の店の名前は書かない)
+      // 文字(看板など)。ここは地図に店の情報がない建物の1階なので、店の種類を表す言葉だけを書く(地図にある実在の店は、Shops がその名前で看板を出す)
       const TX = (text, x, y, size, col, bold = 900) => {
         c.fillStyle = col;
         c.font = `${bold} ${Math.round(size * Y)}px sans-serif`;
@@ -10098,6 +10098,8 @@ const City = (() => {
         return g;
       };
       const boxG = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+      // ---- ここから car・car2 は「名前のない車の形」。ふだんは使わない: 街の車は、実在の車種(js/cars.js)で作る。
+      //      cars.js が読めなかったとき(古いキャッシュなど)だけ、この形で間に合わせる ----
       // 車(前が +x)。o: 長さL・幅W・高さH・窓の下の線 belt・ボンネットの高さ hood・後ろの高さ trunk・
       //   客室の後ろ/前 cabR/cabF・窓の傾き rakeR/rakeF・タイヤの半径 wr・色・屋根の行灯 sign・荷台/箱 cargo
       const car = (o) => {
@@ -10376,16 +10378,42 @@ const City = (() => {
         console.error(e);
         real = null;
       }
-      if (real)
+      if (real) {
+        // 夜の光: 「ヘッドライトが路面を照らす光」と「ライト・テールランプそのものの光」(cars.js が作った形)を、1つの形にまとめる
+        // (どちらも足し算の光で描く。夜の描く回数が、1台につき1つ減る)。形は車種ごとに1つだけ作り、色ちがいで使い回す
+        const glowM = new THREE.MeshBasicMaterial({ map: beamM.map, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+        const beamN = beamG.toNonIndexed(), glowG = new Map();
+        const glow = (md, lg) => {
+          const bp = beamN.attributes.position, bu = beamN.attributes.uv, lp = lg ? lg.attributes.position : null, lc = lg ? lg.attributes.color : null, n = bp.count + (lp ? lp.count : 0);
+          const pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), col = new Float32Array(n * 3);
+          for (let i = 0; i < bp.count; i++) {
+            (pos[i * 3] = bp.getX(i) + md.L / 2 + 4.2), (pos[i * 3 + 1] = bp.getY(i) + 0.06), (pos[i * 3 + 2] = bp.getZ(i));
+            (uv[i * 2] = bu.getX(i)), (uv[i * 2 + 1] = bu.getY(i));
+            col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = 1;
+          }
+          // ランプの光は、光の絵のいちばん明るい所(色 255,246,214・濃さ 0.75)を見る。その分を打ち消して、決めた色と明るさになるようにする
+          for (let i = 0, o = bp.count; lp && i < lp.count; i++, o++) {
+            (pos[o * 3] = lp.getX(i)), (pos[o * 3 + 1] = lp.getY(i)), (pos[o * 3 + 2] = lp.getZ(i));
+            (uv[o * 2] = 8 / 128), (uv[o * 2 + 1] = 0.5);
+            (col[o * 3] = lc.getX(i) * 1.333), (col[o * 3 + 1] = lc.getY(i) * 1.382), (col[o * 3 + 2] = lc.getZ(i) * 1.587);
+          }
+          const g = new THREE.BufferGeometry();
+          g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+          g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+          g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+          return g;
+        };
         for (const e of real.list) {
-          // ヘッドライトが路面を照らす光(夕方と夜)
-          const beam = new THREE.Mesh(beamG, beamM);
-          beam.position.set(e.md.L / 2 + 4.2, 0.06, 0);
+          const lamp = e.g.children.find((o) => o.userData.beam);
+          if (!glowG.has(e.md.id)) glowG.set(e.md.id, glow(e.md, lamp ? lamp.geometry : null));
+          if (lamp) e.g.remove(lamp);
+          const beam = new THREE.Mesh(glowG.get(e.md.id), glowM);
           beam.userData.beam = true;
           beam.visible = false;
           e.g.add(beam);
           pool.push({ g: e.g, kind: e.md.kind, w: e.w });
         }
+      }
       const has = (k) => pool.some((p) => p.kind === k);
       const gen = (kind, mk) => {
         if (has(kind) || (real && kind === "suv")) return;
