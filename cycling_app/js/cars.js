@@ -443,7 +443,8 @@ const Cars = (() => {
       const yT = top(xf), yB = bot(xf);
       let wF = plan(xf);
       S.axle.forEach((xa, i) => (wF += flare[i] * Math.exp(-(((xf - xa) / 0.4) ** 2))));
-      const wS = Math.max(0.03, wF - sh(xf)), yS = Math.min(belt(xf), yT - 0.004);
+      // 肩の線は、ふつう上の線より下。valley の車(前のフェンダーがボンネットより高い車)は、ボンネットの所だけ肩のほうが高くてよい
+      const wS = Math.max(0.03, wF - sh(xf)), yS = S.valley && Z && xf < Z.cowl - 0.05 ? belt(xf) : Math.min(belt(xf), yT - 0.004);
       const sl = Math.abs(top(xf + 0.012) - top(xf - 0.012)) / 0.024;
       const zw = Z ? bump(xf, Z.cowl - 0.02, Z.rf + 0.06, 0.05) * sweep + bump(xf, Z.rr - 0.06, Z.gb + 0.02, 0.05) * sweepR : 0;
       const drop = Math.min(sl * zw, Math.max(0, yT - yS - 0.012));
@@ -544,7 +545,8 @@ const Cars = (() => {
       }
       if (!Z) return BODY;
       if (xa >= Z.cowl + mW - 1e-6 && xb <= Z.rf - mW * 1.5 + 1e-6) return GLASS;
-      if (xa >= Z.rr + mR0 - 1e-6 && xb <= Z.gb - mR1 + 1e-6) return S.rearPriv ? GLASSP : GLASS;
+      // 後ろのガラス。ななめに寝た後ろ姿の車は、ガラスの両わきに車体の色のふちを残す(柱が太く見える)
+      if (xa >= Z.rr + mR0 - 1e-6 && xb <= Z.gb - mR1 + 1e-6 && (Z.flatRear || s >= 8)) return S.rearPriv ? GLASSP : GLASS;
       if (xa >= Z.rf - mW * 1.5 - 1e-6 && xb <= Z.rr + mR0 + 1e-6) return ROOF;
       if (S.twoTone && xa >= Z.cowl && xb <= Z.gb) return ROOF;
       return BODY;
@@ -784,11 +786,13 @@ const Cars = (() => {
     const X = (xf) => I.L / 2 - xf;
     addGeo(trim, box(I.x1 - I.x0, I.floor - 0.2, I.w * 2), M4(X((I.x0 + I.x1) / 2), (I.floor + 0.2) / 2, 0), { col: dk });
     for (const [xf, n] of I.rows) {
+      // 屋根やガラスから座席が突き出ないように、屋根の低い所では背もたれを低くする(ヘッドレストは入るときだけ)
+      const room = I.roof ? I.roof(xf + 0.36) - 0.1 - I.floor : 9, hb = Math.max(0.16, Math.min(0.56, room - 0.02));
       for (let k = 0; k < n; k++) {
         const z = n === 1 ? I.w * 0.48 : n === 2 ? (k ? -1 : 1) * I.w * 0.48 : (k - 1) * I.w * 0.62;
         addGeo(trim, box(0.46, 0.13, n === 3 ? 0.4 : 0.44), M4(X(xf), I.floor + 0.06, z), { col: seat2 });
-        addGeo(trim, box(0.11, 0.56, n === 3 ? 0.4 : 0.44), M4(X(xf + 0.26), I.floor + 0.36, z, 0, 0, 0.16), { col: seat });
-        addGeo(trim, box(0.09, 0.16, 0.22), M4(X(xf + 0.33), I.floor + 0.73, z), { col: seat2 });
+        addGeo(trim, box(0.11, hb, n === 3 ? 0.4 : 0.44), M4(X(xf + 0.26), I.floor + 0.08 + hb / 2, z, 0, 0, 0.16), { col: seat });
+        if (room > 0.8) addGeo(trim, box(0.09, 0.16, 0.22), M4(X(xf + 0.33), I.floor + 0.73, z), { col: seat2 });
       }
     }
     const d = I.rows[0][0], zd = I.w * 0.48;
@@ -837,7 +841,9 @@ const Cars = (() => {
     K.plates = (kind, yF, yR, o = {}) => {
       const uv = ctx.PL[kind][Math.floor(ctx.rnd() * ctx.PL[kind].length)];
       B.plate(plate, "front", o.zF || 0, yF, 0.33, 0.165, uv, { tilt: o.tilt == null ? 0.35 : o.tilt, eps: 0.014, on: "all" });
-      B.plate(plate, "rear", o.zR || 0, yR, 0.33, 0.165, uv, { tilt: o.tilt == null ? 0.35 : o.tilt, eps: 0.014, on: "all" });
+      // トラックは、後ろのナンバーを車台に付ける(rearAt = 置き場所)
+      if (o.rearAt) quadAt(plate, o.rearAt, [-1, 0, 0], 0.33, 0.165, uv);
+      else B.plate(plate, "rear", o.zR || 0, yR, 0.33, 0.165, uv, { tilt: o.tilt == null ? 0.35 : o.tilt, eps: 0.014, on: "all" });
     };
     // タイヤ4本と、タイヤハウスの奥の壁
     K.wheels = (uv, o = {}) => {
@@ -1238,6 +1244,357 @@ const Cars = (() => {
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(0.74), 1.24, sd * 0.84, sd, { black: true, arm: 0.06, sy: 0.2, sz: 0.2, sx: 0.1 });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "steel", n: 8, face: "#b3b8bd", dark: "#1c1d20", rim: "#b3b8bd", hub: 0.3, hubCol: "#17181a", hole: 0.075, holeL: 0.075, nuts: 6 })));
       interior(parts.trim, { L: S.L, x0: 0.6, x1: 4.6, w: 0.7, floor: 0.9, rows: [[1.3, 2], [2.4, 3]], dash: 0.8, roof: K.B.top }, ctx.rnd);
+    },
+  });
+
+  // ---- トラック用の部品(運転席は断面をつないで作り、荷台や箱・車台は四角い部品で作る) ----
+  // 四角い部品。xf0〜xf1(前からの距離)・y0〜y1・z0〜z1
+  const blk = (K, buf, xf0, xf1, y0, y1, z0, z1, o) => addGeo(buf, box(Math.abs(xf1 - xf0), y1 - y0, z1 - z0), M4(K.X((xf0 + xf1) / 2), (y0 + y1) / 2, (z0 + z1) / 2), o);
+  // 後ろのランプ(赤・橙・白を横に並べた四角)。zc = 真ん中の位置(左右に付ける)
+  function truckTail(K, xf, y, zc, wd = 0.26) {
+    const { trim, lamp, brake } = K.parts, x = K.X(xf);
+    for (const sd of [1, -1]) {
+      addGeo(trim, box(0.04, 0.11, wd), M4(x + 0.01, y, sd * zc), { col: rgb(0x0e0f10) });
+      addGeo(trim, box(0.02, 0.085, wd * 0.42), M4(x - 0.012, y, sd * (zc + wd * 0.26)), { col: rgb(0xa50f18) });
+      addGeo(trim, box(0.02, 0.085, wd * 0.26), M4(x - 0.012, y, sd * (zc - wd * 0.1)), { col: rgb(0xe8a23a) });
+      addGeo(trim, box(0.02, 0.085, wd * 0.22), M4(x - 0.012, y, sd * (zc - wd * 0.36)), { col: rgb(0xe2e6e9) });
+      addGeo(lamp, box(0.02, 0.07, wd * 0.36), M4(x - 0.016, y, sd * (zc + wd * 0.26)), { col: rgb(0xff2a1c, 1.7) });
+      addGeo(brake, box(0.02, 0.085, wd * 0.42), M4(x - 0.02, y, sd * (zc + wd * 0.26)), { col: rgb(0xff2a18, 3) });
+    }
+  }
+  // 車台(はしご形の骨組み)・後ろの車軸・泥よけ
+  function chassis(K, xf0, xf1, y, o = {}) {
+    const { trim } = K.parts, S = K.S, dk = { col: rgb(0x141516) }, t = S.tyreR || S.tyre;
+    for (const sd of [1, -1]) blk(K, trim, xf0, xf1, y - 0.07, y + 0.07, sd * 0.36 - 0.04, sd * 0.36 + 0.04, dk);
+    for (let x = xf0 + 0.3; x < xf1; x += 0.7) blk(K, trim, x - 0.03, x + 0.03, y - 0.05, y + 0.05, -0.36, 0.36, dk);
+    blk(K, trim, S.axle[1] - 0.06, S.axle[1] + 0.06, t.r - 0.06, t.r + 0.06, -S.track[1] / 2, S.track[1] / 2, dk);
+    const sph = new THREE.SphereGeometry(0.15, 8, 6);
+    addGeo(trim, sph, M4(K.X(S.axle[1]), t.r, 0), dk);
+    sph.dispose();
+    for (const sd of [1, -1]) {
+      const z = sd * (S.track[1] / 2 + (o.dual ? -0.06 : 0));
+      blk(K, trim, S.axle[1] + t.r + 0.1, S.axle[1] + t.r + 0.12, t.r * 0.5, t.r * 2 + 0.02, z - (o.flap || 0.14), z + (o.flap || 0.14), { col: rgb(0x0c0c0d) }); // 泥よけ
+      blk(K, trim, S.axle[1] - t.r - 0.08, S.axle[1] + t.r + 0.12, t.r * 2 + 0.04, t.r * 2 + 0.06, z - (o.flap || 0.14), z + (o.flap || 0.14), { col: rgb(0x101112) }); // タイヤの上の覆い
+    }
+  }
+
+  // ダイハツ ハイゼット トラック(S500P・軽トラック): 3395 × 1475 × 1780mm、ホイールベース 1900、トレッド 1305/1300、タイヤ 145/80R12
+  def({
+    id: "hijet", maker: "Daihatsu", name: "Hijet Truck", jp: "ダイハツ ハイゼット トラック", kind: "ktruck", plate: "y4", L: 3.395, W: 1.475, H: 1.78, share: 1,
+    colors: [[0xf3f3ef, null, 5, "ホワイト"], [0xb4b8bc, null, 1, "ブライトシルバーメタリック"], [0x6d7156, null, 0.4, "オフビートカーキメタリック"], [0xa8c7c0, null, 0.3, "アイスグリーン"]],
+    make(parts, ctx) {
+      const S = {
+        L: 3.395, len: 1.27, axle: [0.705, 2.605], track: [1.305, 1.3], tyre: { r: 0.2685, w: 0.145, rim: 0.165 }, gap: 0.05,
+        top: [[0, 0.6], [0.008, 0.72], [0.02, 0.86], [0.04, 0.95], [0.06, 0.99], [0.4, 1.68], [0.5, 1.75], [0.75, 1.78], [1.2, 1.775], [1.27, 1.77]],
+        belt: [[0, 0.6], [0.015, 0.84], [0.04, 0.93], [0.07, 0.97], [0.3, 1.0], [1.27, 1.0]],
+        bot: [[0, 0.36], [0.01, 0.33], [0.05, 0.31], [1.27, 0.31]],
+        plan: [[0, 0.66], [0.01, 0.7], [0.035, 0.725], [0.08, 0.7375], [1.27, 0.7375]],
+        shoulder: 0.012, lean: [[0, 14], [0.5, 8], [1.27, 7]], crown: 0.02, sweep: 0.07, sweepR: 0, rail: 0.06, wy: 0.5,
+        zone: { cowl: 0.06, rf: 0.5, rr: 9, gb: 9.1 },
+        dlo: [[0.2, 0.42], [0.47, 1.12]], blackPillar: [[0.42, 0.47]],
+      };
+      const K = kit(S, parts, ctx), { f, gl, lit, em } = K, { body, trim } = parts;
+      // --- 顔: 四角いライトの間に黒い板とエンブレム ---
+      gl("front", rect(-0.43, 0.715, 0.43, 0.87), 0x101113);
+      em("front", 0, 0.79, 0.13, 0.088, ctx.EM.daihatsu, { tilt: 0.2, eps: 0.014 });
+      gl("front", rrect(0.445, 0.705, 0.705, 0.875, 0.03), 0x17191c, { mirror: true });
+      f("front", rrect(0.46, 0.72, 0.62, 0.86, 0.02, 2), 0xdfe6ea, { mirror: true, z: 1 });
+      f("front", ell(0.54, 0.79, 0.045, 0.05, 10), 0x4a545f, { mirror: true, z: 2 });
+      f("front", rrect(0.63, 0.72, 0.69, 0.86, 0.015, 2), 0xe8a23a, { mirror: true, z: 1 });
+      lit("front", rrect(0.47, 0.73, 0.61, 0.85, 0.02, 2), 0xfff6e0, 2.6, { mirror: true });
+      f("front", rect(-0.32, 0.44, 0.32, 0.51), 0x0c0d0e);
+      K.wipers(1.03, 0.06, 0.46);
+      f("rear", rect(-0.5, 1.08, 0.5, 1.52), 0x1a222b, { depth: 9 }); // 運転席の後ろの窓
+      // --- 横: ドアの線・取っ手・大きな黒いミラー ---
+      K.vline(0.2, 0.36, 0.97);
+      K.vline(1.15, 0.36, 1.72);
+      K.handle(1.03, 0.9, { hex: 0x101113 });
+      for (const sd of [1, -1]) mirror(body, trim, K.X(0.27), 1.2, sd * 0.74, sd, { black: true, arm: 0.06, sy: 0.19, sz: 0.14, sx: 0.08 });
+      // --- 荷台: 床・左右と後ろのあおり(板)・運転席の後ろの枠 ---
+      const bc = { slot: 0 }, dk = { col: rgb(0x141516) };
+      blk(K, body, 1.3, 3.37, 0.6, 0.665, -0.72, 0.72, bc);
+      for (const sd of [1, -1]) {
+        blk(K, body, 1.31, 3.36, 0.665, 0.95, sd * 0.72 - 0.018, sd * 0.72 + 0.018, bc);
+        for (const y of [0.74, 0.86]) blk(K, trim, 1.33, 3.34, y - 0.006, y + 0.006, sd * 0.74 - 0.002, sd * 0.74 + 0.002, { col: rgb(0x9a9ea2) });
+        for (const x of [1.36, 2.33, 3.3]) blk(K, trim, x - 0.03, x + 0.03, 0.62, 0.7, sd * 0.745 - 0.01, sd * 0.745 + 0.01, dk); // 留め金
+      }
+      blk(K, body, 3.355, 3.39, 0.665, 0.95, -0.72, 0.72, bc);
+      blk(K, body, 1.29, 1.32, 0.665, 0.95, -0.72, 0.72, bc);
+      for (const sd of [1, -1]) blk(K, trim, 1.29, 1.33, 0.95, 1.7, sd * 0.66 - 0.02, sd * 0.66 + 0.02, dk);
+      blk(K, trim, 1.29, 1.33, 1.68, 1.72, -0.68, 0.68, dk);
+      blk(K, trim, 1.3, 1.32, 1.3, 1.34, -0.66, 0.66, dk);
+      chassis(K, 0.9, 3.3, 0.5, { flap: 0.1 });
+      blk(K, trim, 3.34, 3.38, 0.42, 0.5, -0.66, 0.66, dk); // 後ろのバンパー
+      truckTail(K, 3.385, 0.55, 0.5, 0.22);
+      K.plates("y4", 0.48, 0, { rearAt: [K.X(3.396), 0.44, 0] });
+      K.wheels(ctx.cell(128, 128, wheelArt({ style: "steel", n: 6, face: "#1c1d20", dark: "#08080a", rim: "#1c1d20", hub: 0.26, hubCol: "#b9bdc2", hole: 0.07, holeL: 0.08, nuts: 4 })));
+      interior(trim, { L: S.L, x0: 0.25, x1: 1.22, w: 0.6, floor: 0.76, rows: [[0.95, 2]], dash: 0.4, roof: K.B.top }, ctx.rnd);
+    },
+  });
+
+  // いすゞ エルフ(2tトラック・標準キャブ・箱形の荷室): 4690 × 1760 × 2820mm(荷室を含む)、ホイールベース 2490、タイヤ 195/75R15(後ろは2本組)
+  // o: id / box 箱の色 / rib 箱の横のたての筋 / livery 箱に描く絵(c, w, h) / colors 運転席の色 / plate / name
+  const elf = (o) => ({
+    id: o.id, maker: "Isuzu", name: o.name || "Elf", jp: o.jp || "いすゞ エルフ", kind: "truck", plate: o.plate || "g4", L: 4.69, W: 1.76, H: 2.82, share: o.share || 1, colors: o.colors,
+    make(parts, ctx) {
+      const S = {
+        L: 4.69, len: 1.62, axle: [1.01, 3.5], track: [1.39, 1.43], tyre: { r: 0.337, w: 0.195, rim: 0.205 }, gap: 0.055,
+        top: [[0, 0.74], [0.008, 0.9], [0.025, 1.04], [0.05, 1.12], [0.075, 1.16], [0.43, 1.86], [0.55, 1.93], [0.9, 1.97], [1.5, 1.965], [1.62, 1.955]],
+        belt: [[0, 0.74], [0.015, 0.98], [0.05, 1.1], [0.09, 1.15], [0.3, 1.17], [1.62, 1.17]],
+        bot: [[0, 0.5], [0.012, 0.46], [0.05, 0.44], [1.62, 0.5]],
+        plan: [[0, 0.75], [0.012, 0.8], [0.04, 0.835], [0.1, 0.8475], [1.62, 0.8475]],
+        shoulder: 0.012, lean: [[0, 13], [0.6, 7], [1.62, 6]], crown: 0.025, sweep: 0.09, sweepR: 0, rail: 0.07, wy: 0.5,
+        zone: { cowl: 0.075, rf: 0.57, rr: 9, gb: 9.1 },
+        dlo: [[0.24, 0.5], [0.56, 1.25]], blackPillar: [[0.5, 0.56]],
+      };
+      const K = kit(S, parts, ctx), { f, gl, lit, em } = K, { body, trim, lamp } = parts, dk = { col: rgb(0x141516) }, AL = 0xb9bdc2;
+      // --- 顔: ライトの間に濃い灰色の板と ISUZU の文字・下に大きなバンパー ---
+      gl("front", rect(-0.53, 0.86, 0.53, 1.05), 0x25282c);
+      for (const y of [0.9, 1.0]) f("front", rect(-0.5, y - 0.006, 0.5, y + 0.006), 0x0c0d0e, { z: 1 });
+      em("front", 0, 0.95, 0.34, 0.085, ctx.EM.isuzu, { tilt: 0.1, eps: 0.014 });
+      gl("front", rrect(0.545, 0.835, 0.81, 1.05, 0.03), 0x17191c, { mirror: true });
+      f("front", rrect(0.56, 0.93, 0.79, 1.035, 0.02, 2), 0xdfe6ea, { mirror: true, z: 1 });
+      f("front", ell(0.65, 0.983, 0.04, 0.04, 10), 0x4a545f, { mirror: true, z: 2 });
+      f("front", rrect(0.56, 0.85, 0.79, 0.92, 0.02, 2), 0xe8a23a, { mirror: true, z: 1 });
+      lit("front", rrect(0.57, 0.94, 0.78, 1.025, 0.02, 2), 0xfff6e0, 2.6, { mirror: true });
+      f("front", rect(-0.5, 0.6, 0.5, 0.67), 0x0c0d0e);
+      f("front", ell(0.68, 0.63, 0.04, 0.035, 8), 0xdfe6ea, { mirror: true });
+      K.wipers(1.2, 0.08, 0.56);
+      f("rear", rect(-0.4, 1.3, 0.4, 1.7), 0x1a222b, { depth: 9 });
+      // --- 横: ドアの線・取っ手・足をかける段・高い所の大きなミラー ---
+      K.vline(0.24, 0.5, 1.15);
+      K.vline(1.28, 0.75, 1.9);
+      K.handle(1.16, 1.06, { hex: 0x101113 });
+      for (const sd of [1, -1]) {
+        addGeo(trim, box(0.03, 0.55, 0.03), M4(K.X(0.2), 1.52, sd * 0.93), dk);
+        addGeo(trim, box(0.03, 0.03, 0.12), M4(K.X(0.2), 1.28, sd * 0.89), dk);
+        addGeo(trim, box(0.03, 0.03, 0.12), M4(K.X(0.2), 1.76, sd * 0.89), dk);
+        addGeo(trim, box(0.05, 0.36, 0.2), M4(K.X(0.2), 1.58, sd * 1.0), dk);
+        addGeo(trim, box(0.008, 0.32, 0.17), M4(K.X(0.23), 1.58, sd * 1.0), { col: rgb(0x9fb0bf) });
+        blk(K, trim, 0.55, 0.9, 0.36, 0.42, sd * 0.82 - 0.06, sd * 0.82 + 0.06, dk);
+      }
+      // --- 車台・燃料タンク・横のガード・後ろのバンパーとランプ ---
+      chassis(K, 0.5, 4.62, 0.6, { dual: true, flap: 0.24 });
+      blk(K, trim, 2.0, 2.65, 0.38, 0.66, 0.42, 0.8, { col: rgb(0x6f7479) });
+      blk(K, trim, 1.75, 1.95, 0.4, 0.66, -0.8, -0.42, { col: rgb(0x1b1c1e) });
+      for (const sd of [1, -1]) for (const y of [0.42, 0.58]) blk(K, trim, 1.95, 2.95, y - 0.035, y + 0.035, sd * 0.85 - 0.012, sd * 0.85 + 0.012, { col: rgb(0xd8dadc) });
+      blk(K, trim, 4.62, 4.68, 0.44, 0.54, -0.82, 0.82, dk);
+      truckTail(K, 4.68, 0.66, 0.6, 0.3);
+      // --- 荷室(箱): 板と、角・ふちのアルミの枠。後ろは観音開きのとびら ---
+      const bx0 = 1.72, bx1 = 4.69, by0 = 0.86, by1 = 2.82, bw = 0.88, bcol = { col: rgb(o.box) }, fr = { col: rgb(AL) };
+      blk(K, trim, bx0, bx1, by0, by1, -bw, bw, bcol);
+      for (const sd of [1, -1]) {
+        for (const y of [by0, by1 - 0.06]) blk(K, trim, bx0 - 0.004, bx1 + 0.004, y, y + 0.06, sd * bw - 0.006, sd * bw + 0.006, fr);
+        for (const x of [bx0, bx1 - 0.06]) blk(K, trim, x, x + 0.06, by0, by1, sd * bw - 0.006, sd * bw + 0.006, fr);
+        if (o.rib) for (let x = bx0 + 0.3; x < bx1 - 0.15; x += 0.297) blk(K, trim, x - 0.012, x + 0.012, by0 + 0.06, by1 - 0.06, sd * bw - 0.004, sd * bw + 0.004, { col: rgb(0xa6abb0) });
+      }
+      const xr = K.X(bx1) - 0.005; // 後ろの面
+      for (const [y0, y1, z0, z1] of [[by0, by0 + 0.07, -bw, bw], [by1 - 0.07, by1, -bw, bw], [by0, by1, -bw, -bw + 0.07], [by0, by1, bw - 0.07, bw], [by0, by1, -0.012, 0.012]]) addGeo(trim, box(0.012, y1 - y0, z1 - z0), M4(xr, (y0 + y1) / 2, (z0 + z1) / 2), fr);
+      for (const z of [-0.6, -0.28, 0.28, 0.6]) addGeo(trim, box(0.02, by1 - by0 - 0.2, 0.025), M4(xr - 0.008, (by0 + by1) / 2, z), { col: rgb(0xcfd3d6) }); // とびらの棒
+      for (const z of [-0.28, 0.28]) addGeo(trim, box(0.03, 0.05, 0.2), M4(xr - 0.012, 1.3, z), dk);
+      blk(K, trim, bx0 - 0.02, bx0, by0, by1, -bw, bw, fr);
+      if (o.livery) {
+        const uv = ctx.cell(512, 192, o.livery), lw = 2.3, lh = lw * (192 / 512);
+        for (const sd of [1, -1]) quadAt(trim, [K.X((bx0 + bx1) / 2), by0 + (by1 - by0) * 0.56, sd * (bw + 0.009)], [0, 0, sd], lw, lh, uv);
+        quadAt(trim, [xr - 0.02, by0 + (by1 - by0) * 0.72, 0], [-1, 0, 0], 1.3, 1.3 * (192 / 512), uv);
+      }
+      K.plates(o.plate || "g4", 0.57, 0, { rearAt: [K.X(4.685), 0.6, -0.3] });
+      K.wheels(ctx.cell(128, 128, wheelArt({ style: "steel", n: 6, face: "#d6d8da", dark: "#1c1d20", rim: "#d6d8da", hub: 0.36, hubCol: "#c2c5c8", hole: 0.085, holeL: 0.1, nuts: 6 })), { dual: true, inset: 0.05 });
+      interior(trim, { L: S.L, x0: 0.25, x1: 1.56, w: 0.66, floor: 1.0, rows: [[1.0, 2]], dash: 0.42, roof: K.B.top }, ctx.rnd);
+    },
+  });
+  def(elf({ id: "elf", box: 0xeeeeea, colors: [[0xf3f3ef, null, 3, "ホワイト(白い箱)"]], share: 0.55 }));
+  def(elf({ id: "elf_alu", box: 0xc3c7cb, rib: true, colors: [[0xf3f3ef, null, 2, "ホワイト(アルミの箱)"], [0x2a4f8f, null, 0.6, "ブルー(アルミの箱)"]], share: 0.45 }));
+  // 郵便の赤いトラック(色と「〒・日本郵便」の文字で描く)
+  def(elf({
+    id: "elf_post", name: "Elf (日本郵便)", box: 0xc8102e, colors: [[0xc8102e, null, 1, "郵便の赤"]], share: 0.3,
+    livery: (c, w, h) => {
+      c.fillStyle = "#ffffff";
+      c.fillRect(h * 0.12, h * 0.2, h * 0.5, h * 0.09);
+      c.fillRect(h * 0.12, h * 0.38, h * 0.5, h * 0.09);
+      c.fillRect(h * 0.32, h * 0.38, h * 0.1, h * 0.44);
+      label(c, "日本郵便", w * 0.62, h * 0.42, h * 0.36, { jp: true, w: 900, fill: "#ffffff", max: w * 0.58 });
+      label(c, "JAPAN POST", w * 0.62, h * 0.78, h * 0.15, { w: 700, fill: "#ffffff", max: w * 0.58 });
+    },
+  }));
+
+  // 日産 GT-R(R35・2017年型〜): 4710 × 1895 × 1370mm、ホイールベース 2780、トレッド 1590/1600、タイヤ 前255/40R20・後285/35R20
+  def({
+    id: "gtr", maker: "Nissan", name: "GT-R", jp: "日産 GT-R", kind: "sport", plate: "w3", L: 4.71, W: 1.895, H: 1.37, share: 1,
+    colors: [[0xb7bbc0, null, 1.2, "アルティメイトメタルシルバー"], [0xeeeeea, null, 1.2, "ブリリアントホワイトパール"], [0x141518, null, 1, "メテオフレークブラックパール"], [0x1c4c9e, null, 0.9, "ワンガンブルー"], [0xb4121c, null, 0.8, "バイブラントレッド"], [0x4b4e53, null, 0.5, "ダークメタルグレー"]],
+    make(parts, ctx) {
+      const S = {
+        L: 4.71, axle: [0.945, 3.725], track: [1.59, 1.6], tyre: { r: 0.356, w: 0.255, rim: 0.264 }, tyreR: { r: 0.354, w: 0.285, rim: 0.264 }, gap: 0.045, flare: [0.02, 0.03],
+        top: [[0, 0.62], [0.02, 0.7], [0.08, 0.76], [0.4, 0.84], [0.9, 0.92], [1.35, 0.975], [1.42, 0.995], [1.8, 1.2], [2.1, 1.325], [2.45, 1.37], [2.9, 1.345], [3.3, 1.26], [3.65, 1.13], [3.95, 1.035], [4.1, 1.012], [4.5, 0.992], [4.62, 0.975], [4.675, 0.9], [4.7, 0.7], [4.71, 0.5]],
+        belt: [[0, 0.62], [0.04, 0.7], [0.4, 0.8], [1.0, 0.88], [1.5, 0.915], [2.2, 0.94], [3.0, 0.97], [3.6, 1.0], [4.2, 1.0], [4.62, 0.97], [4.71, 0.8]],
+        bot: [[0, 0.26], [0.02, 0.2], [0.1, 0.15], [0.4, 0.12], [4.2, 0.13], [4.5, 0.2], [4.68, 0.28], [4.71, 0.34]],
+        plan: [[0, 0.66], [0.03, 0.78], [0.1, 0.86], [0.3, 0.92], [0.8, 0.9475], [1.6, 0.94], [2.5, 0.935], [3.4, 0.9475], [4.2, 0.93], [4.5, 0.88], [4.65, 0.8], [4.71, 0.68]],
+        shoulder: [[0, 0.03], [1.0, 0.05], [2.0, 0.06], [3.0, 0.09], [3.7, 0.11], [4.4, 0.07], [4.71, 0.03]], lean: [[1.4, 30], [2.2, 26], [3.2, 28], [3.9, 36]], crown: 0.02, sweep: 0.2, sweepR: 0.14, rail: 0.06, wy: 0.55,
+        zone: { cowl: 1.42, rf: 2.12, rr: 3.02, gb: 3.95 },
+        dlo: [[1.62, 2.72], [2.78, 3.12]], blackPillar: [[2.72, 2.78]], blackRail: [[1.42, 2.14]],
+      };
+      const K = kit(S, parts, ctx), { f, gl, lit, stop, em } = K, { body, trim, brake } = parts;
+      // --- 顔: 大きな六角形の黒いグリルに銀のV字・フェンダーの上へ伸びる角ばったライト ---
+      gl("front", [[-0.4, 0.7], [0.4, 0.7], [0.47, 0.52], [0.36, 0.3], [-0.36, 0.3], [-0.47, 0.52]], 0x0a0a0b);
+      f("front", path([[-0.385, 0.69], [-0.27, 0.46], [0.27, 0.46], [0.385, 0.69]], 0.03), 0x8d9399, { z: 1 });
+      for (let k = 0; k < 3; k++) f("front", rect(-0.34, 0.33 + k * 0.035, 0.34, 0.338 + k * 0.035), 0x2a2d31, { z: 1 });
+      em("front", 0, 0.615, 0.15, 0.06, ctx.EM.gtr, { tilt: 0.3, eps: 0.014 });
+      gl("front", [[0.52, 0.5], [0.8, 0.52], [0.78, 0.34], [0.5, 0.3]], 0x0a0a0b, { mirror: true });
+      f("front", seg(0.755, 0.36, 0.785, 0.5, 0.022), 0xf2f6fa, { mirror: true, z: 1 });
+      lit("front", seg(0.755, 0.36, 0.785, 0.5, 0.022), 0xfff8ea, 2.4, { mirror: true });
+      gl("wrapF", [[0.52, 0.72], [0.66, 0.7], [1.04, 0.84], [1.0, 0.885], [0.6, 0.795]], 0x101214);
+      f("wrapF", path([[0.56, 0.728], [0.7, 0.737], [0.99, 0.86]], 0.016), 0xf2f6fa, { z: 1 });
+      f("wrapF", ell(0.66, 0.763, 0.035, 0.022, 8), 0x55606c, { z: 1 });
+      f("wrapF", ell(0.78, 0.8, 0.035, 0.022, 8), 0x55606c, { z: 1 });
+      lit("wrapF", path([[0.56, 0.728], [0.7, 0.737], [0.99, 0.86]], 0.018), 0xfff8ea, 2.6);
+      lit("wrapF", ell(0.66, 0.763, 0.033, 0.02, 8), 0xfff8ea, 3);
+      gl("top", [[0.7, 0.2], [0.92, 0.22], [0.92, 0.3], [0.7, 0.25]], 0x0a0a0b, { mirror: true }); // ボンネットの空気取り
+      K.wipers(1.02, 0.1, 0.6);
+      // --- 後ろ: 丸いランプが4つ(赤い輪)・4本出しのマフラー・羽根 ---
+      for (const [z, r] of [[0.61, 0.098], [0.365, 0.08]]) {
+        gl("rear", ell(z, 0.82, r, r, 16), 0x0b0b0c, { mirror: true });
+        f("rear", ring(z, 0.82, r * 0.52, r * 0.9, 16), 0xc0141c, { mirror: true, z: 1 });
+        f("rear", ell(z, 0.82, r * 0.3, r * 0.3, 8), 0x7a0c12, { mirror: true, z: 1 });
+        lit("rear", ring(z, 0.82, r * 0.55, r * 0.88, 16), 0xff2a1c, 2, { mirror: true });
+        stop("rear", ell(z, 0.82, r * 0.5, r * 0.5, 10), { mirror: true });
+      }
+      em("rear", 0, 0.865, 0.15, 0.06, ctx.EM.gtr, { tilt: 0.5 });
+      gl("rear", [[-0.78, 0.43], [0.78, 0.43], [0.7, 0.2], [-0.7, 0.2]], 0x0b0b0c);
+      for (const z of [0.42, 0.62]) {
+        f("rear", ring(z, 0.3, 0.045, 0.062, 12), 0xb9bdc2, { mirror: true, z: 1 });
+        f("rear", ell(z, 0.3, 0.045, 0.045, 10), 0x050506, { mirror: true, z: 1 });
+      }
+      K.plates("w3", 0.385, 0.6);
+      const wy = 1.135, wx = K.X(4.47);
+      addGeo(body, box(0.24, 0.03, 1.52), M4(wx, wy, 0, 0, 0, -0.06), { slot: 0 });
+      for (const sd of [1, -1]) {
+        addGeo(body, box(0.28, 0.1, 0.02), M4(wx, wy - 0.02, sd * 0.77), { slot: 0 });
+        addGeo(body, box(0.16, 0.13, 0.04), M4(wx + 0.02, wy - 0.07, sd * 0.42), { slot: 0 });
+      }
+      addGeo(brake, box(0.012, 0.014, 0.36), M4(wx - 0.125, wy, 0), { col: rgb(0xff2a18, 3) });
+      // --- 横: 前のタイヤの後ろの空気抜き・ドアの線・銀の取っ手・すその黒 ---
+      gl("side", [[1.36, 0.6], [1.5, 0.66], [1.5, 0.79], [1.36, 0.73]], 0x0a0a0b);
+      gl("side", rect(1.38, 0.125, 3.32, 0.2), 0x0b0b0c);
+      K.vline(1.6, 0.22, 0.91);
+      K.vline(2.76, 0.22, 0.98);
+      K.handle(2.6, 0.875, { hex: 0xc9cdd1 });
+      for (const sd of [1, -1]) mirror(body, trim, K.X(1.72), 0.99, sd * 0.86, sd, { arm: 0.08, sy: 0.11, sz: 0.2 });
+      const wa = { style: "spoke", n: 15, wd: 0.05, face: "#9da3a9", dark: "#0e0f11", rim: "#8d9399", hub: 0.15 };
+      K.wheels(ctx.cell(160, 160, wheelArt(wa)), { caliper: 0xc98a1c, disc: 0x7a7e83 });
+      interior(trim, { L: S.L, x0: 1.6, x1: 3.5, w: 0.66, floor: 0.4, rows: [[2.45, 2], [3.2, 2]], dash: 1.95, roof: K.B.top }, ctx.rnd);
+    },
+  });
+
+  // トヨタ GR スープラ(A90・2019年〜): 4380 × 1865 × 1290mm、ホイールベース 2470、トレッド 1595/1590、タイヤ 前255/35R19・後275/35R19
+  def({
+    id: "supra", maker: "Toyota", name: "GR Supra", jp: "トヨタ GR スープラ", kind: "sport", plate: "w3", L: 4.38, W: 1.865, H: 1.29, share: 1,
+    colors: [[0xc2181e, null, 1, "プロミネンスレッド"], [0xeeeeea, null, 1.2, "ホワイトメタリック"], [0x6a6e73, null, 0.8, "マットストームグレーメタリック"], [0xe0be18, null, 0.7, "ライトニングイエロー"], [0x1b3d8a, null, 0.7, "ディープブルーメタリック"], [0x131416, null, 0.8, "ブラックメタリック"]],
+    make(parts, ctx) {
+      const S = {
+        L: 4.38, axle: [0.96, 3.43], track: [1.595, 1.59], tyre: { r: 0.3305, w: 0.255, rim: 0.25 }, tyreR: { r: 0.3375, w: 0.275, rim: 0.25 }, gap: 0.045, flare: [0.025, 0.045],
+        top: [[0, 0.52], [0.02, 0.57], [0.1, 0.63], [0.5, 0.745], [1.2, 0.865], [1.6, 0.918], [1.68, 0.94], [2.0, 1.12], [2.35, 1.255], [2.6, 1.29], [2.9, 1.255], [3.25, 1.15], [3.6, 1.02], [3.9, 0.965], [4.1, 0.972], [4.22, 0.995], [4.27, 0.965], [4.33, 0.85], [4.365, 0.68], [4.38, 0.52]],
+        belt: [[0, 0.52], [0.04, 0.6], [0.5, 0.74], [1.2, 0.84], [1.8, 0.89], [2.6, 0.92], [3.2, 0.97], [3.7, 0.985], [4.2, 0.975], [4.38, 0.8]],
+        bot: [[0, 0.24], [0.02, 0.19], [0.1, 0.14], [0.4, 0.12], [3.9, 0.13], [4.2, 0.2], [4.36, 0.27], [4.38, 0.32]],
+        plan: [[0, 0.42], [0.03, 0.6], [0.1, 0.74], [0.3, 0.85], [0.8, 0.915], [1.5, 0.92], [2.3, 0.905], [3.0, 0.925], [3.5, 0.9325], [4.0, 0.9], [4.25, 0.83], [4.35, 0.74], [4.38, 0.62]],
+        shoulder: [[0, 0.03], [1.0, 0.06], [2.0, 0.08], [2.8, 0.11], [3.4, 0.16], [4.0, 0.1], [4.38, 0.04]], lean: [[1.6, 34], [2.4, 30], [3.0, 32], [3.6, 40]], crown: 0.03, sweep: 0.22, sweepR: 0.16, rail: 0.055, wy: 0.55,
+        zone: { cowl: 1.66, rf: 2.37, rr: 2.95, gb: 3.62 },
+        dlo: [[1.86, 2.9], [2.95, 3.2]], blackRail: [[1.66, 2.4]],
+      };
+      const K = kit(S, parts, ctx), { f, gl, lit, stop, em } = K, { body, trim } = parts;
+      // --- 顔: とがった鼻先・真ん中と左右の3つの口・後ろへ流れるしずく形のライト ---
+      gl("front", [[-0.2, 0.47], [0.2, 0.47], [0.26, 0.27], [-0.26, 0.27]], 0x0a0a0b);
+      gl("front", [[0.31, 0.46], [0.74, 0.5], [0.78, 0.3], [0.35, 0.24]], 0x0a0a0b, { mirror: true });
+      f("front", rect(0.36, 0.36, 0.74, 0.37), 0x2a2d31, { mirror: true, z: 1 });
+      gl("wrapF", [[0.38, 0.565], [0.62, 0.56], [1.04, 0.69], [1.02, 0.735], [0.6, 0.665], [0.4, 0.615]], 0x101214);
+      for (let k = 0; k < 3; k++) f("wrapF", ell(0.5 + k * 0.105, 0.598 + k * 0.022, 0.034, 0.024, 8), 0xcfd8df, { z: 1 });
+      f("wrapF", path([[0.42, 0.578], [0.62, 0.575], [1.0, 0.692]], 0.012), 0xf2f6fa, { z: 1 });
+      lit("wrapF", path([[0.42, 0.578], [0.62, 0.575], [1.0, 0.692]], 0.016), 0xfff8ea, 2.6);
+      for (let k = 0; k < 2; k++) lit("wrapF", ell(0.5 + k * 0.105, 0.598 + k * 0.022, 0.032, 0.022, 8), 0xfff8ea, 3);
+      em("front", 0, 0.545, 0.1, 0.068, ctx.EM.toyota, { tilt: 1 });
+      K.wipers(0.965, 0.1, 0.56);
+      // --- 後ろ: 細い台形のランプ(輪の形に光る)・はね上がった後ろの端・真ん中の小さな赤い灯り・2本のマフラー ---
+      gl("wrapR", [[0.46, 0.8], [0.92, 0.845], [0.94, 0.935], [0.48, 0.9]], 0x0b0b0c);
+      const loop = [[0.5, 0.825], [0.9, 0.862], [0.915, 0.915], [0.51, 0.882], [0.5, 0.825]];
+      f("wrapR", path(loop, 0.016), 0xc5141c, { z: 1 });
+      lit("wrapR", path(loop, 0.018), 0xff2a1c, 2);
+      stop("wrapR", [[0.52, 0.84], [0.89, 0.874], [0.9, 0.902], [0.525, 0.87]]);
+      stop("rear", rect(-0.2, 0.975, 0.2, 0.988), { on: "all" });
+      gl("rear", [[-0.72, 0.45], [0.72, 0.45], [0.64, 0.2], [-0.64, 0.2]], 0x0b0b0c);
+      f("rear", rect(-0.03, 0.25, 0.03, 0.37), 0xb5121a, { z: 1 });
+      f("rear", ring(0.42, 0.3, 0.045, 0.062, 12), 0xb9bdc2, { mirror: true, z: 1 });
+      f("rear", ell(0.42, 0.3, 0.045, 0.045, 10), 0x050506, { mirror: true, z: 1 });
+      em("rear", 0, 0.87, 0.1, 0.068, ctx.EM.toyota, { tilt: 0.7 });
+      em("rear", 0.5, 0.75, 0.24, 0.045, ctx.cell(240, 45, badge("GR Supra", { it: true })), { tilt: 0.7 });
+      K.plates("w3", 0.36, 0.6);
+      // --- 横: ドアの後ろの黒い空気抜き・ドアの線・すその黒 ---
+      gl("side", [[2.96, 0.6], [3.1, 0.68], [3.08, 0.87], [2.94, 0.8]], 0x0a0a0b);
+      gl("side", rect(1.4, 0.125, 3.02, 0.2), 0x0b0b0c);
+      K.vline(1.9, 0.22, 0.89);
+      K.vline(2.92, 0.22, 0.96);
+      K.handle(2.76, 0.86);
+      for (const sd of [1, -1]) mirror(body, trim, K.X(1.95), 0.97, sd * 0.84, sd, { black: true, arm: 0.08, sy: 0.1, sz: 0.19 });
+      K.wheels(ctx.cell(160, 160, wheelArt({ style: "twin", n: 5, face: "#cfd3d7", dark: "#141517", edge: "#141517", rim: "#1a1b1e", hub: 0.18, gap: 0.2 })), { caliper: 0xc81e24, disc: 0x7a7e83 });
+      interior(trim, { L: S.L, x0: 1.8, x1: 3.2, w: 0.64, floor: 0.36, rows: [[2.6, 2]], dash: 2.08, roof: K.B.top }, ctx.rnd);
+    },
+  });
+
+  // ポルシェ 911(992 カレラ): 4519 × 1852 × 1298mm、ホイールベース 2450、トレッド 1589/1557、タイヤ 前235/40R19・後295/35R20
+  def({
+    id: "p911", maker: "Porsche", name: "911 Carrera", jp: "ポルシェ 911", kind: "sport", plate: "w3", L: 4.519, W: 1.852, H: 1.298, share: 1,
+    colors: [[0xc4141c, null, 1, "ガーズレッド"], [0xf0f0ec, null, 1.2, "ホワイト"], [0xb2b6ba, null, 1.1, "GTシルバーメタリック"], [0x121315, null, 1, "ブラック"], [0x1a3260, null, 0.7, "ゲンチアンブルーメタリック"], [0xbdbeb6, null, 0.6, "クレヨン"], [0xe6c200, null, 0.5, "レーシングイエロー"]],
+    make(parts, ctx) {
+      const S = {
+        L: 4.519, axle: [0.985, 3.435], track: [1.589, 1.557], tyre: { r: 0.335, w: 0.235, rim: 0.25 }, tyreR: { r: 0.357, w: 0.295, rim: 0.264 }, gap: 0.045, flare: [0.02, 0.05], valley: true,
+        top: [[0, 0.5], [0.02, 0.545], [0.15, 0.6], [0.6, 0.72], [1.0, 0.825], [1.3, 0.895], [1.38, 0.92], [1.7, 1.1], [2.05, 1.255], [2.4, 1.298], [2.8, 1.265], [3.2, 1.165], [3.6, 1.03], [3.95, 0.915], [4.25, 0.82], [4.4, 0.765], [4.46, 0.7], [4.5, 0.58], [4.519, 0.44]],
+        belt: [[0, 0.5], [0.03, 0.57], [0.12, 0.655], [0.35, 0.74], [0.8, 0.82], [1.3, 0.875], [1.7, 0.9], [2.4, 0.915], [3.0, 0.93], [3.5, 0.93], [4.0, 0.88], [4.35, 0.79], [4.519, 0.6]],
+        bot: [[0, 0.26], [0.02, 0.2], [0.1, 0.15], [0.4, 0.12], [4.0, 0.13], [4.3, 0.2], [4.48, 0.27], [4.519, 0.33]],
+        plan: [[0, 0.5], [0.03, 0.64], [0.12, 0.76], [0.35, 0.86], [0.9, 0.905], [1.6, 0.9], [2.4, 0.89], [3.0, 0.915], [3.5, 0.926], [4.0, 0.9], [4.3, 0.84], [4.45, 0.76], [4.519, 0.6]],
+        shoulder: [[0, 0.03], [1.0, 0.07], [1.8, 0.1], [2.6, 0.14], [3.3, 0.2], [4.0, 0.14], [4.519, 0.05]], lean: [[1.3, 34], [2.2, 30], [3.0, 34], [3.5, 42]], crown: 0.03, sweep: 0.2, sweepR: 0.16, rail: 0.055, wy: 0.55,
+        zone: { cowl: 1.36, rf: 2.07, rr: 2.78, gb: 3.45 },
+        dlo: [[1.55, 2.62], [2.68, 3.18]], blackPillar: [[2.62, 2.68]],
+      };
+      const K = kit(S, parts, ctx), { f, gl, lit, stop, em } = K, { body, trim } = parts;
+      // --- 顔: 盛り上がったフェンダーの上の丸いライト(4つの点の光)・その間の低いボンネット・下に横長の黒い口 ---
+      gl("front", ell(0.665, 0.66, 0.11, 0.095, 16), 0x15171a, { mirror: true });
+      f("front", ell(0.665, 0.66, 0.09, 0.076, 14), 0xcfd6dc, { mirror: true, z: 1 });
+      f("front", ell(0.665, 0.66, 0.056, 0.047, 10), 0x39414b, { mirror: true, z: 2 });
+      for (const [dz, dy] of [[-0.05, -0.04], [0.05, -0.04], [-0.05, 0.04], [0.05, 0.04]]) {
+        f("front", ell(0.665 + dz, 0.66 + dy, 0.015, 0.013, 6), 0xf6f9fb, { mirror: true, z: 3 });
+        lit("front", ell(0.665 + dz, 0.66 + dy, 0.02, 0.017, 6), 0xfff8ea, 3, { mirror: true });
+      }
+      gl("front", [[-0.78, 0.42], [0.78, 0.42], [0.7, 0.22], [-0.7, 0.22]], 0x0a0a0b);
+      for (let k = 0; k < 3; k++) f("front", rect(-0.72 + k * 0.01, 0.26 + k * 0.045, 0.72 - k * 0.01, 0.27 + k * 0.045), 0x2e3136, { z: 1 });
+      f("front", rect(0.42, 0.44, 0.78, 0.456), 0xf2f6fa, { mirror: true });
+      lit("front", rect(0.42, 0.44, 0.78, 0.456), 0xfff8ea, 2.2, { mirror: true });
+      em("top", 0.2, 0, 0.062, 0.08, ctx.EM.porsche, { tilt: 1, eps: 0.006 });
+      K.wipers(0.945, 0.1, 0.56);
+      // --- 後ろ: 端から端までの細い赤い光の線・その下に PORSCHE の文字・エンジンのふたのたての桟 ---
+      gl("rear", rect(-0.84, 0.69, 0.84, 0.78), 0x0a0a0b);
+      gl("wrapR", [[0.8, 0.69], [1.0, 0.685], [1.0, 0.775], [0.8, 0.78]], 0x0a0a0b);
+      f("rear", rect(-0.82, 0.75, 0.82, 0.766), 0xc5141c, { z: 1 });
+      f("wrapR", [[0.8, 0.75], [0.98, 0.745], [0.98, 0.762], [0.8, 0.766]], 0xc5141c, { z: 1 });
+      lit("rear", rect(-0.82, 0.75, 0.82, 0.766), 0xff2a1c, 2.1);
+      lit("wrapR", [[0.8, 0.75], [0.98, 0.745], [0.98, 0.762], [0.8, 0.766]], 0xff2a1c, 2.1);
+      stop("rear", rect(-0.82, 0.742, -0.42, 0.772), { mirror: true });
+      em("rear", 0, 0.718, 0.5, 0.04, ctx.cell(420, 36, badge("P O R S C H E", { w: 700 })), { tilt: 0.8, eps: 0.012 });
+      gl("top", rect(3.62, -0.36, 4.06, 0.36), 0x0a0a0b, { ny: 0.1 });
+      for (let k = -4; k <= 4; k++) if (k) f("top", rect(3.64, k * 0.075 - 0.007, 4.04, k * 0.075 + 0.007), 0x9a9fa5, { z: 1, ny: 0.1, on: "all" });
+      stop("top", rect(3.66, -0.014, 4.02, 0.014), { ny: 0.1 });
+      gl("rear", [[-0.74, 0.47], [0.74, 0.47], [0.68, 0.22], [-0.68, 0.22]], 0x0b0b0c);
+      f("rear", ring(0.3, 0.3, 0.05, 0.068, 12, 0, Math.PI * 2, 0.62), 0xb9bdc2, { mirror: true, z: 1 });
+      f("rear", ell(0.3, 0.3, 0.05, 0.031, 10), 0x050506, { mirror: true, z: 1 });
+      em("rear", 0, 0.635, 0.3, 0.04, ctx.cell(300, 40, badge("911 Carrera", { it: true, w: 600 })), { tilt: 0.8 });
+      f("rear", rect(0.5, 0.5, 0.7, 0.52), 0xb0101a, { mirror: true });
+      K.plates("w3", 0.33, 0.54);
+      // --- 横: ドアの線・取っ手・すその黒 ---
+      gl("side", rect(1.42, 0.125, 3.0, 0.19), 0x0b0b0c);
+      K.vline(1.52, 0.22, 0.88);
+      K.vline(2.66, 0.22, 0.93);
+      K.handle(2.5, 0.85);
+      for (const sd of [1, -1]) mirror(body, trim, K.X(1.62), 0.96, sd * 0.82, sd, { arm: 0.07, sy: 0.1, sz: 0.19 });
+      const wa = { style: "twin", n: 5, face: "#d0d4d8", dark: "#2c2f33", edge: "#3a3d42", rim: "#c9cdd1", hub: 0.17, gap: 0.17, cap: "#c9a23a" };
+      K.wheels(ctx.cell(160, 160, wheelArt(wa)), { caliper: 0x17181a, disc: 0x7a7e83 });
+      interior(trim, { L: S.L, x0: 1.5, x1: 3.1, w: 0.62, floor: 0.38, rows: [[2.3, 2]], dash: 1.85, roof: K.B.top }, ctx.rnd);
     },
   });
 
