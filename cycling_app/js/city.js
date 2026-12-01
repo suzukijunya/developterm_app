@@ -10411,7 +10411,7 @@ const City = (() => {
           beam.userData.beam = true;
           beam.visible = false;
           e.g.add(beam);
-          pool.push({ g: e.g, kind: e.md.kind, w: e.w });
+          pool.push({ g: e.g, kind: e.md.kind, w: e.w, parked: e.parked });
         }
       }
       const has = (k) => pool.some((p) => p.kind === k);
@@ -10433,11 +10433,12 @@ const City = (() => {
       const sum = {};
       for (const p of pool) sum[p.kind] = (sum[p.kind] || 0) + p.w;
       for (const p of pool) p.wk = (MIX[p.kind] || [1, 1, 1]).map((m) => (m * p.w) / sum[p.kind]);
-      // 駐車場に並べる車(Land が cars の先頭16個を使う): ふつうの乗用車・バン・軽トラックを、出やすい順に。タクシーやスポーツカーは後ろへ
+      // 駐車場に並べる車(Land が cars の先頭16個を使う): ふつうの乗用車・バン・軽トラックを、出やすい順に。タクシーやスポーツカーは後ろへ。
+      // 駐車場の車には、運転している人を乗せない(parked = 人のいない同じ車)
       const PARK = { kei: 1, compact: 1, sedan: 1, minivan: 1, suv: 1, van: 1, ktruck: 1 };
       const park = pool.filter((p) => PARK[p.kind]).sort((a, b) => b.wk[1] - a.wk[1]).slice(0, 16), rest = pool.filter((p) => !park.includes(p));
       tpl = {
-        cars: [...park, ...rest].map((p) => p.g),
+        cars: [...park.map((p) => (p.parked ? p.parked() : p.g)), ...rest.map((p) => p.g)],
         pool, person, blob, useBlob,
       };
       return tpl;

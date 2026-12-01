@@ -809,10 +809,11 @@ const Cars = (() => {
     addGeo(trim, tg, M4(X(d - 0.42), Math.min(fl + 0.45, dTop + 0.14), zd, 0, Math.PI / 2, 0.35), { col: rgb(0x0e0f11) });
     tg.dispose();
     const cap = new THREE.CapsuleGeometry(0.17, 0.3, 3, 8), sp = new THREE.SphereGeometry(0.105, 10, 8), hair = new THREE.SphereGeometry(0.109, 10, 6, 0, 6.3, 0, 1.7);
-    const shirt = [0x39445a, 0x5a3d3a, 0x3d4a3c, 0x6a6a6e, 0xd8d8d2, 0x23262b][Math.floor(rnd() * 6)];
+    const shirt = [0x39445a, 0x5a3d3a, 0x3d4a3c, 0x6a6a6e, 0xd8d8d2, 0x23262b][Math.floor(rnd() * 6)], v0 = trim.p.length / 3;
     addGeo(trim, cap, M4(X(d + 0.06), fl + 0.42, zd, 0, 0, 0.1), { col: rgb(I.shirt || shirt) });
     addGeo(trim, sp, M4(X(d + 0.02), fl + 0.82, zd), { col: rgb(0xd9a27e) });
     addGeo(trim, hair, M4(X(d + 0.035), fl + 0.84, zd), { col: rgb(I.cap || 0x1a1512) });
+    trim.driver = [v0, trim.p.length / 3]; // 運転している人の点の範囲(駐車場に置く車では、この分を外す)
     cap.dispose(), sp.dispose(), hair.dispose();
   }
   // ドアミラー(柄つき)。slot = 車体の色で塗るか(無ければ黒)
@@ -1664,6 +1665,20 @@ const Cars = (() => {
       const info = md.make({ body, trim, glass, lamp, brake, plate }, ctx) || {};
       // 色ちがい: 位置・向き・絵の位置は同じものを使い、色の表だけを作る
       const gT = geoOf(trim), gG = geoOf(glass, true), gL = lamp.count() ? geoOf(lamp) : null, gB = brake.count() ? geoOf(brake) : null, gP = plate.count() ? geoOf(plate) : null, g0 = geoOf(body);
+      // 駐車場に置く車の細部(運転している人のいない形)。使うときに1回だけ作る
+      const drv = trim.driver;
+      let gT0 = null;
+      const noDriver = () => {
+        if (gT0 || !drv) return gT0 || gT;
+        gT0 = new THREE.BufferGeometry();
+        for (const [k, n] of [["position", 3], ["normal", 3], ["uv", 2], ["color", 3]]) {
+          const src = gT.attributes[k].array, out = new Float32Array(src.length - (drv[1] - drv[0]) * n);
+          out.set(src.subarray(0, drv[0] * n), 0);
+          out.set(src.subarray(drv[1] * n), drv[0] * n);
+          gT0.setAttribute(k, new THREE.BufferAttribute(out, n));
+        }
+        return gT0;
+      };
       for (const v of md.colors) {
         const cb = rgb(v[0]), cr = rgb(v[1] == null ? v[0] : v[1]), ca = new Float32Array(body.c);
         for (let i = 0; i < body.s.length; i++) {
@@ -1697,7 +1712,19 @@ const Cars = (() => {
         g.add(mG);
         g.userData.size = [md.L * 1.25, md.W * 1.5];
         g.userData.model = { id: md.id, maker: md.maker, name: md.name, jp: md.jp, kind: md.kind, color: v[3] || "", L: md.L, W: md.W, H: md.H };
-        list.push({ g, md, w: (md.share || 1) * (v[2] || 1) });
+        const ent = { g, md, w: (md.share || 1) * (v[2] || 1), pg: null };
+        // 駐車場用(人が乗っていない・ライトなし)の同じ車
+        ent.parked = () => {
+          if (ent.pg) return ent.pg;
+          const pg = new THREE.Group();
+          pg.add(new THREE.Mesh(noDriver(), mats.trim), new THREE.Mesh(gb, mats.paint));
+          if (gP) pg.add(new THREE.Mesh(gP, mats.trim));
+          pg.add(new THREE.Mesh(gG, mats.glass));
+          pg.userData.size = g.userData.size;
+          pg.userData.model = g.userData.model;
+          return (ent.pg = pg);
+        };
+        list.push(ent);
       }
     }
     built = { list, mats, atlas: AT, plates: PL, models: MODELS.map((m) => ({ id: m.id, maker: m.maker, name: m.name, kind: m.kind, L: m.L, W: m.W, H: m.H })) };
