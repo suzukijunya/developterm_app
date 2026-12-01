@@ -10417,6 +10417,7 @@ const City = (() => {
           }
         // 踏切: 警報機が鳴っている間は、手前で止まる(どちら向きも)
         v = Math.min(v, Trains.limit(e.along, e.dir, v));
+        if (e.raceHold > s.t) v = 0; // レース: 選手とぶつかった車・人は、少しの間その場で止まる
         // 向こうから来る車どうしも、前の車との間をあける
         if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 7) v = 0;
         e.cv = v;
@@ -10472,6 +10473,8 @@ const City = (() => {
     const W5 = (r) => r && r.W >= 5.5;
     // 画面の真ん中に、得点の小さな文字を浮かべる
     function pop(text, pts, cls = "") {
+      // レース・モードでは、得点の表示は出さない(ヒヤリは、小さなダッシュになる)
+      if (raceOn()) return void Race.near(text);
       score += pts;
       const el = document.createElement("div");
       el.className = "ct-pop " + cls;
@@ -10496,7 +10499,12 @@ const City = (() => {
       }
       return Math.min(1.2, Math.max(0, d));
     }
-    return { update, dodge, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
+    // レース用: 車・人の横の位置(自転車の走る線から右へ何m。riderPos の side と同じ向き)
+    const sideOf = (e) => {
+      const r = Roads.ride(e.along);
+      return (r ? r.off : 0) - (laneOff(e, r) + (e.shift || 0));
+    };
+    return { update, dodge, side: sideOf, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
   })();
 
   // ---------- 信号と交差点 ----------
@@ -16265,6 +16273,12 @@ void main() {
 
   function physics(dt) {
     const s = sim;
+    // レース・モード: 自分もライバルもほかの選手も、同じ走りの式(js/race.js)で進む。ライバルの位置は Race.step が決める
+    if (raceOn()) {
+      Race.drive(s, dt);
+      s.t += dt;
+      return;
+    }
     const want = s.auto || s.pedal;
     if (s.sprint && s.stamina > 0.02 && want) s.stamina = Math.max(0, s.stamina - dt / 14);
     else s.stamina = Math.min(1, s.stamina + dt / 45);
@@ -16939,8 +16953,9 @@ void main() {
     }
     return st.a;
   }
-  function placeBiker(b, along, side, dt, v, pedaling) {
-    const p = riderPos(along, side);
+  // P: レースで自由に走るときの場所と向き({ x, z, tx, tz, kr, road })。あれば、道の線の上ではなく、そこに置く
+  function placeBiker(b, along, side, dt, v, pedaling, P) {
+    const p = P ? { x: P.x, z: P.z, y: H(P.x, P.z) + (P.road ? 0.068 : 0), tx: P.tx, tz: P.tz, kr: P.kr } : riderPos(along, side);
     b.g.position.set(p.x, p.y, p.z);
     // 実際のロードバイクらしい動き: コーナーでは速さと曲がり具合に合わせて車体を倒す、坂では前後に傾く、
     // 立ちこぎ(スプリント・きつい上り)では車体を左右に振る、下りの速い所は脚を止める、止まったら少し左へ傾けて足をつく
@@ -17145,6 +17160,14 @@ void main() {
     banner: (t, sec) => banner(t, sec),
     ticker: (t, sd) => ticker(t, sd),
     audio: () => Bgm.ctx(),
+    heat: (on) => Bgm.heat(on),
+    grip: () => A_LAT,
+    // 建物・塀: (x0,z0) から (x1,z1) へ進めるか(腰の高さの線を、左右に0.3mずらした線も調べる)。当たる所までの割合(0〜1)。当たらなければ 1
+    wall: (x0, z0, x1, z1, sx, sz) => {
+      const y = H(x0, z0) + 0.8;
+      return CamHit.clip(x0, y, z0, x1, y, z1, sx, sz, 0.3, 0);
+    },
+    turnV: (a, sd) => cornerVAt(Math.round(a / 2) * 2, sd), // その場所の角を曲がれる速さ(手前のブレーキの分は入れない)
     $: (id) => $(id),
   };
   function loop() {
@@ -17175,7 +17198,7 @@ void main() {
     // レース・モードでは、横の位置は自分のハンドル操作(js/race.js)
     if (raceOn()) s.dodge = Race.side();
     else s.dodge = (s.dodge || 0) + (Traffic.dodge(s.along) - (s.dodge || 0)) * Math.min(1, real * s.speedX * 3);
-    const p = placeBiker(me, s.along, s.dodge, real * s.speedX, s.v, (s.auto || s.pedal) && !s.brake && !s.paused);
+    const p = placeBiker(me, s.along, s.dodge, real * s.speedX, s.v, (s.auto || s.pedal) && !s.brake && !s.paused, raceOn() ? Race.pose() : null);
     placeBiker(rival, s.rAlong, raceOn() ? Race.rivalSide() : 1.1, real * s.speedX, s.rV, !s.paused);
     if (G3.on()) rival.g.position.y = G3.rivalY();
     const myPed = (s.auto || s.pedal) && !s.brake && !s.paused && !s.done;
@@ -17226,8 +17249,8 @@ void main() {
     // 当たる所の少し手前へ寄せ、寄せた分だけ少し上げる(上から肩ごしに見る)。寄せた所へも、ふだんのばねで動く
     const hx = p.x, hy = p.y + 1.45, hz = p.z, chase = vm === "close" || vm === "near";
     let pullIn = false;
+    if (chase || raceOn()) CamHit.update(p.x, p.z, real); // レースでは、建物にぶつかる判定にも使う
     if (chase) {
-      CamHit.update(p.x, p.z, real);
       const f = CamHit.clip(hx, hy, hz, want.x, want.y, want.z, cyz, -cyx, 0.3, 0.35);
       if (f < 1) {
         const g = Math.max(0.12, f);
@@ -17397,7 +17420,7 @@ void main() {
       <p>${first ? "ライバルより先にゴール" : "ライバルが先にゴール"} ・ ${m}分${sec}秒 ・ ${(route.length / 1000).toFixed(1)}km ・ 平均 ${((route.length / Math.max(1, s.t)) * KMH).toFixed(1)}km/h</p>
       ${rc ? "" : `<p>LP ${v.you} − ${v.opp}(${v.wins}勝 ${v.losses}敗 / ${v.turns}ターン)</p>`}
       <p>ライドの得点 ${Traffic.score().toLocaleString()} ・ 抜いた人 ${Traffic.passed()}</p>
-      <button class="btn start" id="ct-again">もう一度</button> <a class="btn sub" href="index.html">アプリに戻る</a></div>`;
+      <button class="btn start" id="ct-again">もう一度</button> ${rc ? '<a class="btn sub" href="city.html">シティデュエルへ</a> ' : ""}<a class="btn sub" href="index.html">アプリに戻る</a></div>`;
     $("ct-again").onclick = () => location.reload();
     Bgm.stop();
     rideSound(false);

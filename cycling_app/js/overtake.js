@@ -229,7 +229,8 @@ const Overtake = (() => {
     } else Object.assign(hist[0], { x: p.x, y: p.y, z: p.z, tx: p.tx, tz: p.tz });
     // 抜いたかどうか
     const gap = s.along - s.rAlong;
-    const live = !s.paused && !s.done && s.t > 3 && s.rAlong > 0;
+    // レース・モードでは、ライバルもほかの選手の一人(抜いた・抜かれたは js/race.js が知らせる)。デュエルの抜き去り演出は出さない
+    const live = !s.paused && !s.done && s.t > 3 && s.rAlong > 0 && !(typeof Race !== "undefined" && Race.on());
     if (live && arm.prevGap != null && Math.abs(gap - arm.prevGap) < 40) {
       if (gap <= -ARM) arm.behind = true;
       if (gap >= ARM) arm.ahead = true;

@@ -990,8 +990,9 @@
         ${tab("history", "📋", "記録")}
         <a class="tab" href="garage.html"><span>🔧</span>ガレージ</a>
         <a class="tab" href="city.html"><span>🏙️</span>シティ</a>
+        <a class="tab" href="race.html"><span>🏁</span>レース</a>
         ${tab("settings", "⚙️", "設定")}`;
-    const TABI = { ride: 0, history: 1, settings: 4 };
+    const TABI = { ride: 0, history: 1, settings: 5 };
     document.getElementById("tabink").style.setProperty("--x", TABI[view] || 0);
     renderMarquee();
     bind();
@@ -1868,6 +1869,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
 
         <h2>あそび</h2>
         <a class="btn sub" href="city.html" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">🏙️ シティデュエル(実際の街を3Dで走る・家で遊ぶ)</a>
+        <a class="btn sub" href="race.html" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">🏁 レース(実際の街で8人のロードバイクレース・家で遊ぶ)</a>
         <p class="hint"><a href="cards.html">🃏 カード図鑑(10,000枚)を見る・デッキを選ぶ</a></p>
 
         <h2>シティデュエルの設定</h2>
@@ -2322,7 +2324,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
 
   // ホーム画面に追加したアプリは古いファイルを使い続けることがあるので、
   // 起動時と画面に戻ったときに最新のバージョンを確認し、新しければ読み込み直す(走行中はしない)
-  const APP_VERSION = "2027.1.101";
+  const APP_VERSION = "2027.1.102";
   async function checkUpdate() {
     try {
       const res = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
