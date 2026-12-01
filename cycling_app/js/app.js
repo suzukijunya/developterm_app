@@ -404,7 +404,7 @@
       if (ride.placeId) Store.markUsed(ride.placeId);
     }
     if (result !== "inaccurate") updateNav();
-    if (Store.prefs.duel) duelStep();
+    if (RIDE_DUEL) duelStep();
     updateWhere(pos);
     updateEta();
     refreshWeather(pos);
@@ -412,6 +412,9 @@
     renderLive();
   }
 
+  // 走行中のライディングデュエル(サイコンの画面でのデュエル)は外した(2027.1.100 で)。サイコンは記録と案内だけ。
+  // デュエルはシティデュエル(city.html)で遊ぶ。前のライドのデュエルの結果(r.duel)は、そのまま表示する
+  const RIDE_DUEL = false;
   // デュエルモード: スピードカウンターとゴーストの読み上げ
   // いまどこを走っているか(区・町名)。250m動くか2分たったら調べ直す(地図サーバーに送りすぎないよう、20秒は空ける)
   const whereState = { t: 0, lat: 0, lon: 0, text: "", busy: false };
@@ -547,14 +550,14 @@
     resumed = false;
     resetNav();
     const navMsg = Store.prefs.nav && ride.placeId !== null ? (ride.placeId ? `${placeById(ride.placeId).name}へのナビを開始します` : "ナビを開始します") : "";
-    if (Store.prefs.duel) {
+    if (RIDE_DUEL) {
       if (navMsg) speak(navMsg, true);
     } else if (navMsg) speak(navMsg, true);
     Store.setActive(ride);
     startGps();
     updateWake();
     render();
-    if (Store.prefs.duel) {
+    if (RIDE_DUEL) {
       Duel.state(ride);
       if (typeof Cinema !== "undefined") Cinema.unlock(); // 効果音はボタンを押したときにしか鳴らせるようにならない
       if (typeof AIVoice !== "undefined" && AIVoice.enabled()) {
@@ -611,7 +614,7 @@
     Store.setPrefs({ destId: null }); // 次のライドは現在地から自動で選び直す(帰り道なら自宅に切り替わる)
     updateWake();
     render();
-    if (Store.prefs.duel && lastResult) duelEnd(lastResult);
+    if (RIDE_DUEL && lastResult) duelEnd(lastResult);
   }
 
   // 相棒(いまのバイク)の名前
@@ -1314,7 +1317,7 @@
             }
           </div>
           <div class="where-now" id="where-now">${whereState.text ? "📍 " + esc(whereState.text) : ""}</div>
-          ${Store.prefs.duel ? `<div class="duel-bar" id="duelbar"></div>` : ""}
+          ${RIDE_DUEL ? `<div class="duel-bar" id="duelbar"></div>` : ""}
           <div class="hero">
             <div class="hero-label">消費カロリー</div>
             <div class="hero-value"><span id="kcal">0</span><small>kcal</small></div>
@@ -1678,7 +1681,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
     return `
       <section class="card result sortie">
         ${duelHead(r)}
-        <div class="so-head"><span>${Store.prefs.duel || r.duel ? "TURBO DUEL END" : "MISSION COMPLETE"}</span><small>${fmt.date(r.startedAt)} ${fmt.time(r.startedAt)}・${esc(so.machine)}</small></div>
+        <div class="so-head"><span>${r.duel ? "TURBO DUEL END" : "MISSION COMPLETE"}</span><small>${fmt.date(r.startedAt)} ${fmt.time(r.startedAt)}・${esc(so.machine)}</small></div>
         <div class="so-main">
           <div class="so-rank r-${so.rank}">${so.rank}</div>
           <div><div class="so-label">SCORE</div><div class="so-score"><span class="disp" data-count="${so.score}" data-dur="1600">${so.score.toLocaleString()}</span><small>pts</small></div><div class="so-vs">${esc(so.vs)}</div></div>
@@ -1704,7 +1707,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
 
   // デュエルモードの勝敗(いつもの自分=ゴーストと比べる)
   function duelHead(r) {
-    if (!(Store.prefs.duel || r.duel)) return "";
+    if (!(r.duel)) return "";
     const res = duelOutcome(r);
     const spc = (r.duel && r.duel.spc) || 0;
     if (res && res.battle) {
@@ -1751,7 +1754,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
     g.fillRect(60, 150, 10, 70);
     g.fillStyle = "#e8edf3";
     g.font = F(800, 64);
-    const duelOn = Store.prefs.duel || r.duel;
+    const duelOn = r.duel;
     g.fillText(duelOn ? "TURBO DUEL END" : "MISSION COMPLETE", 90, 210);
     const dr = duelOn ? duelOutcome(r) : null;
     if (dr && !dr.first) {
@@ -2059,8 +2062,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
 
         <h2>あそび</h2>
         <a class="btn sub" href="city.html" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">🏙️ シティデュエル(実際の街を3Dで走る・家で遊ぶ)</a>
-        <label class="check"><input type="checkbox" name="duel" ${pr.duel ? "checked" : ""} />
-          <span>🃏 デュエルモード(5D's風)<small>走り出しの「アクセラレーション!」、1kmごとにたまるスピードカウンター、いつもの自分(ゴースト)とのLP勝負、ガレージのシンクロ召喚の演出</small></span></label>
+        <p class="hint">下の声とデュエリストの設定は、シティデュエルで使います</p>
         <p class="hint"><a href="cards.html">🃏 カード図鑑(10,000枚)を見る・デッキを選ぶ</a></p>
         <label class="field"><span>デュエルの声</span><select name="duelVoice" id="duel-voice"><option value="">おまかせ(男性の声を探す)</option></select></label>
         <button class="link" type="button" id="duel-voice-test">🔊 声を試す</button>
@@ -2576,7 +2578,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
 
   // ホーム画面に追加したアプリは古いファイルを使い続けることがあるので、
   // 起動時と画面に戻ったときに最新のバージョンを確認し、新しければ読み込み直す(走行中はしない)
-  const APP_VERSION = "2027.1.99";
+  const APP_VERSION = "2027.1.100";
   async function checkUpdate() {
     try {
       const res = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
@@ -2658,5 +2660,5 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
   // YouTube で伸びているロードバイク動画: 開いたときに裏で探し直す(ガレージの「📺 動画」で見る)
   if (typeof YT !== "undefined") YT.onOpen();
   // デュエルのモンスターの姿(ガレージで読み込んだ3Dモデルの絵)
-  if (typeof MonsterArt !== "undefined") MonsterArt.load().then(() => ride && Store.prefs.duel && renderDuel());
+  if (typeof MonsterArt !== "undefined") MonsterArt.load().then(() => ride && RIDE_DUEL && renderDuel());
 })();
