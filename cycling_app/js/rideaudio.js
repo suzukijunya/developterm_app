@@ -4,7 +4,7 @@
 //   RideAudio.start(ac)  … BGM と同じ AudioContext を渡す(同じタップで音が出せるようになる)
 //   RideAudio.stop()     … 「BGM・効果音」を切ったとき・ゴールしたとき
 //   RideAudio.update(st) … 1秒に約20回。st = { v(m/s), ped(脚を回している), sprint, paused, tod("day"/"dusk"/"night"),
-//                           fast(早送り), cars: [{ id, d(m), pan(-1〜1) }](近い順に3台まで),
+//                           fast(早送り), cars: [{ id, d(m), pan(-1〜1) }](近い順に3台まで。id.model.kind があれば、車の種類で音を変える),
 //                           xing: { d, pan } | null(いちばん近い、鳴っている踏切),
 //                           train: { d, pan, v, dj, hits: [秒…] } | null(いちばん近い電車。hits は車輪がレールの継ぎ目を通る時刻) }
 // 重くしないため: 雑音のバッファは最初に1回だけ作って使い回す。ずっと鳴る音のノードは最初に作るだけで、
@@ -355,10 +355,13 @@ const RideAudio = (() => {
         sl.id = c.id;
         sl.vr += (vr - sl.vr) * (fresh ? 1 : 0.6);
         const dop = clamp(343 / (343 + sl.vr * 2.5), 0.75, 1.3); // 少し大げさに
-        const g = 0.2 / (1 + (c.d / 9) ** 2);
+        // 車の種類で音を変える(id は街の車そのもの。車種が決まっていれば id.model.kind に種類が入っている):
+        // スポーツカーは低く太く大きく、トラックは低めで大きめ、軽は少し高い音
+        const kd = c.id && c.id.model ? c.id.model.kind : "", deep = kd === "sport" ? 0.58 : kd === "truck" ? 0.72 : kd === "kei" || kd === "ktruck" ? 1.25 : 1;
+        const g = (0.2 * (kd === "sport" ? 1.7 : kd === "truck" ? 1.35 : 1)) / (1 + (c.d / 9) ** 2);
         set(sl.g.gain, g, fresh ? 0.03 : 0.08);
-        set(sl.bp.frequency, 650 * dop, 0.06);
-        set(sl.eng.frequency, sl.base * dop, 0.06);
+        set(sl.bp.frequency, 650 * dop * (kd === "sport" ? 0.7 : 1), 0.06);
+        set(sl.eng.frequency, sl.base * dop * deep, 0.06);
         if (sl.pn) set(sl.pn.pan, clamp(c.pan, -0.9, 0.9), 0.06);
         dbg.cars.push({ d: +c.d.toFixed(1), g: +g.toFixed(4), dop: +dop.toFixed(3) });
       }
