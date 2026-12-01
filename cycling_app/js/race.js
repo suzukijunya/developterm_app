@@ -22,14 +22,19 @@ const Race = (() => {
     { name: "ソラ", acc: 0xffffff, frame: 0x173a1e, kit: 0x9be03a, css: "#9be03a", pw: 0.97, react: 0.52, aggr: 0.3, bike: "all" },
   ];
   // 強さ(はじめの画面で選ぶ。端末に覚える)。pw: こぐ力の基準(W。自分は こぐ=270W・スプリント=620W で、同じ式で走る)。
-  // ahead / behind: 自分から離れすぎないようにする加減(前にいる人は力を少し抑え、後ろの人は少し上げる。速さにして数%まで)。
-  // spr: スプリントの思い切り、wait: アイテムを使うまでの間の長さ
+  // 集団がばらけすぎないようにする加減(ペース合わせ): 選手ごとに「自分(プレイヤー)から何m前・後ろにいたいか」(tg: いちばん強い選手〜いちばん弱い選手)があり、
+  //   そこより前に出たら、こぐ力を抜く(down: 最大でどれだけ)。遅れたら、少しだけ上げる(up)。走りの式は全員同じで、変えるのは こぐ力 だけ。
+  //   やさしい = ほとんどの選手が自分の後ろ、ふつう = 自分が集団のまん中、つよい = 強い選手はどんどん前へ行き、あまり待たない
+  //   いたい場所より前にいる選手は、速さの上限も、自分の速さ(いまの速さと、最近8秒のならし vRef の、速い方)に合わせる:
+  //   いたい場所で 自分の速さ × lead、そこから 60m 前に出ると × (lead − fall)。ダッシュ(アイテム・スリップストリーム・ブーストレーン)も、この上限まで。
+  //   だから、自分が転んでも何百mも離されない。いたい場所より後ろの選手は、上限なしで(こぐ力を up まで上げて)追いついてくる
+  // spr: スプリントの思い切り、wait: アイテムを使うまでの間の長さ、err: 角で入りすぎる割合、car: 車を見落とす割合
   const DIFFS = {
-    easy: { name: "やさしい", k: 0.9, ahead: 0.2, behind: 0.08, spr: 0.45, wait: 1.7, err: 0.06 },
-    normal: { name: "ふつう", k: 0.99, ahead: 0.14, behind: 0.12, spr: 0.8, wait: 1, err: 0.035 },
-    hard: { name: "つよい", k: 1.04, ahead: 0.08, behind: 0.16, spr: 1.1, wait: 0.7, err: 0.015 },
+    easy: { name: "やさしい", k: 0.93, tg: [-15, -85], down: 0.6, up: 0.04, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.07 },
+    normal: { name: "ふつう", k: 0.99, tg: [10, -70], down: 0.5, up: 0.12, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.035 },
+    hard: { name: "つよい", k: 1.04, tg: [30, -40], down: 0.3, up: 0.2, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.008 },
   };
-  let D = DIFFS.normal, diffKey = "normal", raceT = 0;
+  let D = DIFFS.normal, diffKey = "normal", raceT = 0, vRef = 9.5;
   // バイクの型(名前と性能はこのアプリのオリジナル。メーカー・商品の名前は使わない)。性能は [最高速, 加速, ハンドリング, 重さ(当たり強さ), スタミナ](1〜6)
   const STAT = ["最高速", "加速", "ハンドリング", "重さ(当たり強さ)", "スタミナ"];
   const BIKES = {
@@ -122,7 +127,7 @@ const Race = (() => {
   let G = null;
 
   function mkRacer(kind, name, css) {
-    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
+    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
   }
   const isMe = (r) => r.kind === "me";
   const sfxOn = () => !!(C && C.$("ct-bgm") && C.$("ct-bgm").checked);
@@ -147,6 +152,7 @@ const Race = (() => {
     }
     D = DIFFS[diffKey];
     raceT = 0;
+    vRef = 9.5;
     // ライバルも、レースではほかの選手と同じように自分で走る(強い方の一人)
     Object.assign(R[1], { side: 1.1, tSide: 1.1, pw: 1.02, react: 0.23, aggr: 0.75, ix: 6, bike: "aero", bk: perfOf(BIKES.aero.st) });
     loadPick();
@@ -172,6 +178,8 @@ const Race = (() => {
       C.scene.add(r.b.g);
       R.push(r);
     }
+    // ペース合わせの「いたい場所」: 強い選手(こぐ力と思い切り)から順に、D.tg[0] 〜 D.tg[1]
+    R.slice(1).sort((a, b) => b.pw + b.aggr * 0.05 - (a.pw + a.aggr * 0.05)).forEach((r, i, arr) => (r.tgt = D.tg[0] + ((D.tg[1] - D.tg[0]) * i) / (arr.length - 1)));
     rank = R.length;
     layout();
     findBends();
@@ -757,6 +765,8 @@ const Race = (() => {
     raceT = goAt == null ? 0 : s.t - goAt;
     M.along = s.along;
     M.v = s.v;
+    // 自分の最近の速さ(ほかの選手のペース合わせに使う)。スタートから12秒と、転んでいる間は数えない
+    if (raceT > 12 && !M.crash) vRef += (Math.max(4, Math.min(16, s.v)) - vRef) * Math.min(1, dt / 8);
     for (const r of R) lims(r, dt);
     // 自分の横の動き: 入力があれば入力、なければ(自動でこぐとき)ほかの選手と同じように自分で走る線を選ぶ
     const u = Math.max(-1, Math.min(1, input.r + input.tr - input.l - input.tl + input.gx));
@@ -1280,9 +1290,10 @@ const Race = (() => {
       if (r.react < 0.3 && rnd() < 0.6 * D.spr) startDash(r);
     }
     const me = R[0], gap = me.done ? 0 : r.along - me.along;
-    let k = 1;
-    if (gap > 20) k = 1 - Math.min(1, (gap - 20) / 100) * D.ahead - Math.max(0, Math.min(1, (gap - 120) / 150)) * 0.1;
-    else if (gap < -10) k = 1 + Math.min(1, (-gap - 10) / 80) * D.behind + Math.max(0, Math.min(1, (-gap - 90) / 160)) * 0.2;
+    // いたい場所(r.tgt。ゆっくり ±8m ゆれる)より何m前にいるか = e。前なら力を抜き、後ろなら少し上げる
+    const e = gap - (r.tgt + 8 * Math.sin(s.t / (23 + r.ix * 5) + r.ix * 2.1));
+    r.eT = e;
+    const k = e > 0 ? 1 - D.down * Math.min(1, e / 40) - Math.max(0, Math.min(1, (e - 80) / 150)) * 0.12 : 1 + D.up * Math.min(1, -e / 40) + Math.max(0, Math.min(1, (-e - 120) / 200)) * 0.15;
     r.pwK = D.k * r.pw * k * (1 + 0.04 * Math.sin(s.t / (19 + r.ix * 4) + r.ix * 1.7));
     if (!r.crash) aiSprint(r, dt, L, gap);
     const inC = r.cv < 90;
@@ -1302,6 +1313,11 @@ const Race = (() => {
       const d = o.along - r.along;
       if (d > 0 && d < 2.1 && Math.abs(o.side - r.side) < 0.5) vmax = Math.min(vmax, Math.max(0, o.v + (d - 1.7) * 2));
     }
+    // 速さの上限(ペース合わせ): いたい場所より前にいる間だけ。後ろにいる間は、上限なし(自分の力で追いつく)。ゴール前 400m は、少しゆるめる
+    if (!me.done && e > 0) {
+      const vr = Math.max(6.5, vRef, s.v), lead = D.lead + (L - r.along < 400 ? 0.05 : 0);
+      vmax = Math.min(vmax, Math.max(5, vr * (lead - D.fall * Math.min(1, e / 60))));
+    }
     CTL.vmax = vmax;
     ride(r, dt, CTL, s);
     if (r.along >= L - 0.5) (r.done = true), (r.ft = s.t);
@@ -1319,15 +1335,16 @@ const Race = (() => {
     r.sprCD = 0.5;
     if (r.wobT > 0 || r.cv < r.v + 1.5) return;
     if (rem < 380) {
-      if (r.st > 0.1) (r.sprOn = true), (r.sprT = 99);
+      // ゴール前: 思い切りのいい選手(強さの設定で変わる)だけが、残りのスタミナを全部使う
+      if (r.st > 0.1 && r.aggr * D.spr > 0.5) (r.sprOn = true), (r.sprT = 99);
       return;
     }
-    if (gap > 60) return;
+    if (r.eT > 20) return; // いたい場所よりずっと前にいる間は、スプリントしない
     let p = 0;
     const a = aheadOf(r, 22), b = behindOf(r, 9);
     if (a && r.st > 0.6 - 0.25 * r.aggr) p = 0.1 + 0.2 * r.aggr;
     if (b && b.v > r.v + 0.4 && r.st > 0.65) p = Math.max(p, 0.08 + 0.14 * r.aggr);
-    if (gap < -40 && r.st > 0.5) p = Math.max(p * 1.6, 0.12);
+    if (r.eT < -30 && r.st > 0.5) p = Math.max(p * 1.6, 0.12);
     if (p > 0 && rnd() < p * D.spr) (r.sprOn = true), (r.sprT = 2.5 + rnd() * 3.5 * (0.6 + r.aggr));
   }
   // 走る線を選ぶ: ふだんは左寄りの好きな線。アイテムがなければカプセル、ときどきブーストレーン。
@@ -2996,6 +3013,7 @@ body.rc .bd{display:none!important}
       R[0].free = false;
       started = false;
       goAt = null;
+      vRef = 9.5;
     },
     ITEMS,
   };
