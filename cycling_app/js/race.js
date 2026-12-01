@@ -28,11 +28,12 @@ const Race = (() => {
   //   いたい場所より前にいる選手は、速さの上限も、自分の速さ(いまの速さと、最近8秒のならし vRef の、速い方)に合わせる:
   //   いたい場所で 自分の速さ × lead、そこから 60m 前に出ると × (lead − fall)。ダッシュ(アイテム・スリップストリーム・ブーストレーン)も、この上限まで。
   //   だから、自分が転んでも何百mも離されない。いたい場所より後ろの選手は、上限なしで(こぐ力を up まで上げて)追いついてくる
-  // spr: スプリントの思い切り、wait: アイテムを使うまでの間の長さ、err: 角で入りすぎる割合、car: 車を見落とす割合
+  // spr: スプリントの思い切り、wait: アイテムを使うまでの間の長さ、err: 角で入りすぎる割合、
+  // car: 車を見落とす割合(見落とした車には、よけずにぶつかる)、save: 見えている車にぶつかりそうなとき、落車せずに持ちこたえる割合
   const DIFFS = {
-    easy: { name: "やさしい", k: 0.93, tg: [-15, -85], down: 0.6, up: 0.04, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.07 },
-    normal: { name: "ふつう", k: 0.99, tg: [10, -70], down: 0.5, up: 0.12, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.035 },
-    hard: { name: "つよい", k: 1.04, tg: [30, -40], down: 0.3, up: 0.2, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.008 },
+    easy: { name: "やさしい", k: 0.93, tg: [5, -70], down: 0.6, up: 0.1, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.018, save: 0.2 },
+    normal: { name: "ふつう", k: 0.99, tg: [36, -40], down: 0.5, up: 0.25, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.009, save: 0.5 },
+    hard: { name: "つよい", k: 1.04, tg: [60, -20], down: 0.3, up: 0.3, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.0012, save: 0.9 },
   };
   let D = DIFFS.normal, diffKey = "normal", raceT = 0, vRef = 9.5;
   // バイクの型(名前と性能はこのアプリのオリジナル。メーカー・商品の名前は使わない)。性能は [最高速, 加速, ハンドリング, 重さ(当たり強さ), スタミナ](1〜6)
@@ -101,8 +102,8 @@ const Race = (() => {
         let bd = 9;
         for (let i = 0; i < COGS.length; i++) if (Math.abs(RINGS[wantF] / COGS[i] - ratio) < bd) (bd = Math.abs(RINGS[wantF] / COGS[i] - ratio)), (r = i);
         f = wantF;
-      } else if (cad > hi && r > 0) r--;
-      else if (cad < lo && r < 10) r++;
+      } else if (cad > hi && r > 0) r -= cad > hi + 22 && r > 1 ? 2 : 1; // 急に速くなったとき(ダッシュ)は、2枚ずつ
+      else if (cad < lo && r < 10) r += cad < lo - 22 && r < 9 ? 2 : 1;
       if (f !== g.f || r !== g.r) {
         const front = f !== g.f;
         (g.f = f), (g.r = r), (g.shT = front ? 0.35 : 0.18), (g.cd = front ? 0.9 : 0.42);
@@ -143,7 +144,7 @@ const Race = (() => {
   let G = null;
 
   function mkRacer(kind, name, css) {
-    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
+    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, curbT: 0, curbS: 0, inC: false, shCD: 0, duelT: 0, duelHit: 0, loseT: 0, hitT: 0, pushV: 0, touch: null, leanT: 0, leanCD: 3, leanO: null, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
   }
   const isMe = (r) => r.kind === "me";
   const sfxOn = () => !!(C && C.$("ct-bgm") && C.$("ct-bgm").checked);
@@ -555,6 +556,14 @@ const Race = (() => {
     ]);
     const posts = new THREE.InstancedMesh(postG, edgeM, 48);
     (posts.count = 0), (posts.frustumCulled = false), posts.instanceMatrix.setUsage(THREE.DynamicDrawUsage), (posts.castShadow = true), root.add(posts);
+    // 競り合いのメーター: 押し合っている選手の頭の上に出る小さな棒(その選手のスタミナ。なくなった方が負け)。8人分を2回で描く
+    const dmG = new THREE.PlaneGeometry(1, 1);
+    const dmBg = new THREE.InstancedMesh(dmG, new THREE.MeshBasicMaterial({ color: 0x0a0e18, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, toneMapped: false }), 8);
+    const dmFill = new THREE.InstancedMesh(dmG, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }), 8);
+    for (const m of [dmBg, dmFill]) (m.count = 0), (m.frustumCulled = false), m.instanceMatrix.setUsage(THREE.DynamicDrawUsage), root.add(m);
+    (dmBg.renderOrder = 30), (dmFill.renderOrder = 31);
+    const dmC = new THREE.Color(1, 1, 1);
+    for (let i = 0; i < 8; i++) dmFill.setColorAt(i, dmC);
     // 紙吹雪コーン: しま模様の円すい+てっぺんの金の玉(8個まで)
     const coneG = new THREE.ConeGeometry(0.24, 0.6, 14);
     coneG.translate(0, 0.3, 0);
@@ -608,7 +617,7 @@ const Race = (() => {
     root.add(pts);
     C.scene.add(root);
     G = {
-      root, cBody, cLid, cSeamB, cSeamL, dRoot, dLid, dGear, halo, beam, gear, ring, trM, boardR, boardL, posts,
+      root, cBody, cLid, cSeamB, cSeamL, dRoot, dLid, dGear, halo, beam, gear, ring, trM, boardR, boardL, posts, dmBg, dmFill,
       stars, NS, sPos, sCol, sv: new Float32Array(NS * 3), sl: new Float32Array(NS), sAlive: 0, sNext: 0, waves, wNext: 0, TN, th: new Float32Array(TN * 5), thN: 0, chev, strip, conesM, bots, shields, pts, NP, pPos, pCol,
       pv: new Float32Array(NP * 3), pl: new Float32Array(NP), alive: 0, pNext: 0,
       cA: new THREE.Color(0xff2d95).convertSRGBToLinear(), cB: new THREE.Color(0xffd23d).convertSRGBToLinear(),
@@ -791,6 +800,7 @@ const Race = (() => {
     // 自分の横の動き: 入力があれば入力、なければ(自動でこぐとき)ほかの選手と同じように自分で走る線を選ぶ
     const u = Math.max(-1, Math.min(1, input.r + input.tr - input.l - input.tl + input.gx));
     if (u !== 0) input.lastT = s.t;
+    curU = u;
     const manual = s.t - input.lastT < 4;
     autoMe = !!s.auto && !manual;
     M.drift = !!(input.d || input.gd) && !assist && !autoMe && !M.crash && s.v > 4;
@@ -850,6 +860,7 @@ const Race = (() => {
       if (r.dropT > 0) r.dropT -= dt;
       if (r.shoveT > 0) r.shoveT -= dt;
       if (r.stumT > 0) r.stumT -= dt;
+      if (r.curbT > 0) r.curbT -= dt;
       if (r.hopT > 0) r.hopT -= dt;
       if (r.crash && (r.crash.t += dt) >= r.crash.T) crashEnd(r);
       if (r.shieldT > 0) r.shieldT -= dt;
@@ -1210,6 +1221,8 @@ const Race = (() => {
       return false;
     }
     const back = kind === "car" || kind === "wall";
+    if (kind === "car") r.nCar++;
+    else if (kind === "out") r.nOut++;
     r.crash = { kind, t: 0, T: kind === "out" ? 2.3 : kind === "lift" ? 2.0 : 2.8, dir, spin: rnd() < 0.5 ? -1 : 1, bv: back ? -Math.min(5, 2 + r.v * 0.35) : 0 };
     setV(r, back || kind === "lift" ? 0 : r.v * 0.6);
     r.sideV = dir * (kind === "out" ? 1.6 : 2.4);
@@ -1228,7 +1241,9 @@ const Race = (() => {
       snd("crash");
     } else if (near(r)) {
       snd("crash", 0.45);
-      feed(`${r.name} ${kind === "out" ? "コースアウト" : "落車"}`, r.css);
+      const nm = r.kind === "rival" ? short(r.name) : r.name;
+      feed(kind === "car" ? `${nm}が車に接触! 落車` : `${nm} ${kind === "out" ? "コースアウト" : "落車"}`, r.css);
+      if (kind === "car" && Math.abs(r.along - C.sim.along) < 45) pop(`${nm}が車に接触!`, r.css);
       rowFx(r, kind === "out" ? "↷" : "✕");
     }
     return true;
@@ -1314,7 +1329,7 @@ const Race = (() => {
     // いたい場所(r.tgt。ゆっくり ±8m ゆれる)より何m前にいるか = e。前なら力を抜き、後ろなら少し上げる
     const e = gap - (r.tgt + 8 * Math.sin(s.t / (23 + r.ix * 5) + r.ix * 2.1));
     r.eT = e;
-    const k = e > 0 ? 1 - D.down * Math.min(1, e / 40) - Math.max(0, Math.min(1, (e - 80) / 150)) * 0.12 : 1 + D.up * Math.min(1, -e / 40) + Math.max(0, Math.min(1, (-e - 120) / 200)) * 0.15;
+    const k = e > 0 ? 1 - D.down * Math.min(1, e / 40) - Math.max(0, Math.min(1, (e - 80) / 150)) * 0.12 : 1 + D.up * Math.min(1, -e / 50) + Math.max(0, Math.min(1, (-e - 120) / 200)) * 0.15;
     r.pwK = D.k * r.pw * k * (1 + 0.04 * Math.sin(s.t / (19 + r.ix * 4) + r.ix * 1.7));
     if (!r.crash) aiSprint(r, dt, L, gap), aiPos(r, dt, L);
     const inC = r.cv < 90;
@@ -1358,7 +1373,7 @@ const Race = (() => {
     const rem = L - r.along;
     if (r.sprOn) {
       r.sprT -= dt;
-      if (r.st < 0.04 || (r.sprT <= 0 && rem > 380)) r.sprOn = false;
+      if (r.st < 0.04 || (r.sprT <= 0 && rem > 380) || (r.eT > 12 && rem > 380)) r.sprOn = false;
       return;
     }
     if ((r.sprCD -= dt) > 0) return;
@@ -1375,7 +1390,10 @@ const Race = (() => {
     if (a && r.st > 0.6 - 0.25 * r.aggr) p = 0.1 + 0.2 * r.aggr;
     if (b && b.v > r.v + 0.4 && r.st > 0.65) p = Math.max(p, 0.08 + 0.14 * r.aggr);
     if (r.eT < -30 && r.st > 0.5) p = Math.max(p * 1.6, 0.12);
-    if (p > 0 && rnd() < p * D.spr) (r.sprOn = true), (r.sprT = 2.5 + rnd() * 3.5 * (0.6 + r.aggr));
+    // いたい場所より後ろにいて、スタミナが8割あれば、スプリントして追いつく(自分と同じ決まり: 約14秒で空・戻るまで待つ。回復はブラケットで)
+    const chase = r.eT < -6 && r.st > 0.8;
+    if (chase) p = Math.max(p, 0.5);
+    if (p > 0 && rnd() < p * D.spr) (r.sprOn = true), (r.sprT = chase ? 11 : 2.5 + rnd() * 3.5 * (0.6 + r.aggr));
   }
   // 走る線を選ぶ: ふだんは左寄りの好きな線。アイテムがなければカプセル、ときどきブーストレーン。
   // 人や自転車はよけ、車が近いときは左端へ寄る。置かれたコーンもよける
@@ -1419,6 +1437,22 @@ const Race = (() => {
         }
       } else r.passDir = 0;
     }
+    // 競り合い: 強気な選手は、横にならんだ相手へ自分から寄せていく(ときどき。1.6秒)。弱気な選手・スタミナのない選手は、ふれたら離れる
+    if (!aim && (r.leanCD -= dt) <= 0) {
+      r.leanCD = 1;
+      if (r.aggr >= 0.6 && r.st > 0.45 && r.loseT <= 0 && r.eT < 15)
+        for (const o of R) {
+          if (o === r || o.done || o.crash || Math.abs(o.along - r.along) > 1.5 || Math.abs(o.side - r.side) > 1.7) continue;
+          if (rnd() < 0.3 * r.aggr * (isMe(o) ? D.spr : 0.6)) (r.leanO = o), (r.leanT = 1.6), (r.leanCD = 18 + rnd() * 22);
+          break;
+        }
+    }
+    if (r.leanT > 0) {
+      r.leanT -= dt;
+      const o = r.leanO;
+      if (o && !o.crash && !o.done && Math.abs(o.along - r.along) < 2.2) t = o.side + (r.side >= o.side ? 0.5 : -0.5);
+      else r.leanT = 0;
+    } else if (r.touch && (r.aggr < 0.42 || r.st < 0.15)) t = r.touch.side + (r.side >= r.touch.side ? 1.15 : -1.15);
     // 車: 前(32m以内)の車の横をすり抜ける。向こうから来る車は左へ、同じ向きの車は近い側(空いていれば)へ。どちらも無理なら、後ろで待つ
     r.blockV = 99;
     let carL = null, carD = 99;
@@ -1428,12 +1462,27 @@ const Race = (() => {
       if (d < -2.5 || d > (e.dir < 0 ? 75 : 32)) continue;
       const cs = C.Traffic.side(e), half = carHalf(e) + 0.8;
       if (Math.abs(t - cs) >= half && Math.abs(r.side - cs) >= half) continue;
+      // 見落とし: ほかの選手は、ときどき車に気づかない(強さの設定 D.car × 性格)。気づかなかった車はよけないので、本当にぶつかる(落車)。
+      // 車ごと・選手ごとに、よける必要が出たときに1回だけ決める
+      if (!isMe(r)) {
+        const bit = 1 << r.ix;
+        if (!((e.rcSeen || 0) & bit)) {
+          e.rcSeen = (e.rcSeen || 0) | bit;
+          r.nSee = (r.nSee || 0) + 1;
+          if (rnd() < D.car * (0.6 + 0.8 * r.aggr)) e.rcBlind = (e.rcBlind || 0) | bit;
+        }
+        if ((e.rcBlind || 0) & bit) continue;
+      }
       const l = cs - half, rt = cs + half, okL = l >= r.lo - 0.15, okR = rt <= r.hi;
       if (okL && (e.dir < 0 || !okR || Math.abs(r.side - l) <= Math.abs(r.side - rt))) (t = Math.min(t, l)), (carL = carL == null ? l : Math.min(carL, l)), (carD = Math.min(carD, Math.abs(d)));
       else if (okR && e.dir > 0) t = rt;
-      else {
+      else if (e.dir < 0) {
+        // 向こうから来る車で、車道の中によける場所がない(狭い道): 車道の端のさらに外(縁石の上)へよけて、ゆっくりすれ違う。車をすり抜けない
+        (r.curbT = 0.5), (r.curbS = l), (t = l);
+        r.blockV = Math.min(r.blockV, 4.5);
+      } else {
         t = r.lo;
-        if (d > 0) r.blockV = Math.min(r.blockV, Math.max(0, (e.dir > 0 ? e.cv || 0 : 0) + (d - 4.5) * 0.9));
+        if (d > 0) r.blockV = Math.min(r.blockV, Math.max(0, (e.cv || 0) + (d - 4.5) * 0.9));
       }
     }
     // 人をよける(右へ)。車の左をすり抜けている間で、人と車の間が足りないときだけ、速さを落として待つ
@@ -1446,7 +1495,7 @@ const Race = (() => {
       const d = c.along - r.along;
       if (d > 0 && d < 25 && Math.abs(c.side - t) < 0.8) t = c.side + (t >= c.side ? 0.95 : -0.95);
     }
-    r.tSide = Math.max(r.lo, Math.min(r.hi, t));
+    r.tSide = Math.max(r.curbT > 0 ? Math.min(r.lo, r.curbS) : r.lo, Math.min(r.hi, t));
   }
   // 横に動く(慣性つき)。u: 入力(-1〜1)、null なら tSide へ向かう。
   // free(ハンドル補助なしの自分・ほかの選手): 角で速すぎると、グリップをこえた分だけ外へふくらむ(内側へ切る・ドリフトでグリップが増える)。
@@ -1479,27 +1528,109 @@ const Race = (() => {
       return;
     }
     r.warn = 0;
-    if (r.side < r.lo) (r.side = r.lo), (r.sideV = Math.max(0, r.sideV));
+    // 縁石の上へよけている間(curbT)は、車道の端より外まで行ける
+    const lo = r.curbT > 0 ? Math.min(r.lo, r.curbS) : r.lo;
+    if (r.side < lo) (r.side = lo), (r.sideV = Math.max(0, r.sideV));
     if (r.side > r.hi) (r.side = Math.max(r.hi, r.side - 4 * dt)), (r.sideV = Math.min(0, r.sideV));
   }
-  // 選手どうしが横に重なったら、肩で押し合って左右に分かれる。重いバイクほど弾かれにくい
+  // ---------- 肩と肩の競り合い ----------
+  // 選手どうしが横に重なったら、肩で押し合って左右に分かれる(重いバイクほど弾かれにくい)。
+  // 横にならんで触れている間に、相手の方へハンドルを切ると「肩で押す」。押すたびに、二人ともスタミナを使う(軽いバイクほど多く、押された方が少し多く)。
+  // スタミナが先になくなった方が「競り負け」: 横へ押し出されて、1.5秒ふらついて遅れる(転ばない。道の外や壁まで押し出されたときだけ、コースアウト)。
+  // ほかの選手も、性格(思い切り aggr)で使う: 強気な選手は自分から寄せて押し、ふつうの選手は押されたら押し返し、弱気な選手はよける
+  let curU = 0;
+  const addSt = (r, d) => ((r.st = Math.max(0, Math.min(1, r.st + d))), isMe(r) && (C.sim.stamina = r.st));
+  function shove(a, b, dir) {
+    addSt(a, -0.1 * Math.pow(80 / a.bk.mass, 2));
+    addSt(b, -0.13 * Math.pow(80 / b.bk.mass, 2));
+    a.shCD = isMe(a) ? 0.5 : 0.75 + rnd() * 0.45;
+    b.hitT = 2.2;
+    const ka = (2 * a.bk.mass) / (a.bk.mass + b.bk.mass);
+    (b.pushV += dir * 1.5 * ka), (a.pushV -= dir * 0.45 * (2 - ka));
+    (a.duelT = b.duelT = 2.4), (a.duelHit = 0.2), (b.duelHit = 0.35);
+    a.nShove = (a.nShove || 0) + 1;
+    const mine = isMe(a) || isMe(b);
+    if (near(a) && G) {
+      // 肩が当たった所に火花
+      posOf(a, G.v3);
+      const ax = G.v3.x, ay = G.v3.y, az = G.v3.z;
+      posOf(b, G.v3);
+      starBurst((ax + G.v3.x) / 2, (ay + G.v3.y) / 2 + 1.15, (az + G.v3.z) / 2, PAL.spark, 9, 2.6);
+      snd("shove", mine ? 1 : 0.4);
+    }
+    if (mine) shakeT = Math.max(shakeT, 0.28);
+    if (isMe(a)) b.shoveT = 0.9; // 自分に押された選手は、道の外まで押し出されることがある
+    if (b.st <= 0.001) duelEnd(a, b, dir);
+  }
+  function duelEnd(w, l, dir) {
+    l.pushV += dir * 2.8;
+    l.wobT = Math.max(l.wobT, 1.5);
+    l.loseT = 1.8;
+    l.shoveT = 1.6;
+    l.sprOn = false;
+    mulV(l, 0.86);
+    w.boostT = Math.max(w.boostT, 0.6);
+    w.duelT = l.duelT = 1.2;
+    w.nWin = (w.nWin || 0) + 1;
+    const sn = (x) => (x.kind === "rival" ? short(x.name) : x.name);
+    if (isMe(w)) shout("競り勝ち!", `${sn(l)}を押しのけた`, "#ffd23d"), snd("rank"), rowFx(l, "▶");
+    else if (isMe(l)) shout("競り負け…", `${sn(w)}に押し出された`, "#ff9a8a"), snd("down"), (shakeT = 0.5);
+    if (near(l)) feed(`${sn(w)} が ${sn(l)} に競り勝ち`, w.css), burst(l, "dust");
+  }
   function contacts(dt) {
     const M = R[0];
+    for (const r of R) {
+      if (r.shCD > 0) r.shCD -= dt;
+      if (r.duelT > 0) r.duelT -= dt;
+      if (r.duelHit > 0) r.duelHit -= dt;
+      if (r.loseT > 0) r.loseT -= dt;
+      if (r.hitT > 0) r.hitT -= dt;
+      if (r.pushV) {
+        r.side += r.pushV * dt;
+        r.pushV *= Math.max(0, 1 - dt * 5);
+        if (Math.abs(r.pushV) < 0.05) r.pushV = 0;
+      }
+      r.touch = null;
+    }
     for (let i = 0; i < R.length; i++)
       for (let j = i + 1; j < R.length; j++) {
         const a = R[i], b = R[j];
         if (a.done || b.done || a.crash || b.crash || a.invT > 0 || b.invT > 0) continue;
         const da = b.along - a.along;
         if (da > 1.8 || da < -1.8) continue;
-        const ds = b.side - a.side;
-        if (Math.abs(ds) > 0.62) continue;
+        const ds = b.side - a.side, ad = Math.abs(ds);
+        if (ad > 0.85) continue;
+        // 肩がふれる近さ: いちばん近い相手を覚える
+        if (!a.touch || Math.abs(a.touch.side - a.side) > ad) a.touch = b;
+        if (!b.touch || Math.abs(b.touch.side - b.side) > ad) b.touch = a;
+        if (ad > 0.62) continue;
         const push = (ds >= 0 ? 1 : -1) * 2.2 * dt * 2, ka = (2 * b.bk.mass) / (a.bk.mass + b.bk.mass), kb = 2 - ka;
         (a.sideV -= push * 3 * ka), (a.side -= push * 0.3 * ka);
         (b.sideV += push * 3 * kb), (b.side += push * 0.3 * kb);
         if (a === M || b === M) {
-          (a === M ? b : a).shoveT = 0.7; // 自分に押された選手は、道の外まで押し出されることがある
+          (a === M ? b : a).shoveT = Math.max((a === M ? b : a).shoveT, 0.7); // 自分に押された選手は、道の外まで押し出されることがある
           if (bumpCD <= 0) (bumpCD = 0.8), snd("rub");
         }
+      }
+    // 肩で押す(自分: 相手の方へハンドル。ほかの選手: 性格で決める)
+    if (cdT <= 0)
+      for (const r of R) {
+        const o = r.touch;
+        if (!o || r.shCD > 0 || r.loseT > 0 || r.crash || r.done || r.st <= 0.02) continue;
+        const dir = o.side >= r.side ? 1 : -1;
+        let go;
+        if (isMe(r) && !autoMe) {
+          // 自分: 肩がふれる近さ(0.76m)で、相手の方へ 0.1秒以上ハンドルを切ったとき(よけているだけでは押さない)
+          r.shHold = curU * dir > 0.5 && Math.abs(o.side - r.side) < 0.76 ? (r.shHold || 0) + dt : 0;
+          go = r.shHold > 0.1;
+        } else {
+          // ほかの選手: 自分から寄せたとき(強気な選手だけ・ときどき)か、押されたので押し返すとき(弱気な選手は押し返さない)
+          go = r.leanT > 0 && r.leanO === o ? r.st > 0.25 : r.hitT > 0 && r.aggr >= 0.42 && r.st > 0.2;
+          if (go && r.wobT > 0) go = false;
+          // 自分(プレイヤー)に対しては、強さの設定で加減する(やさしい: あまり押してこない)
+          if (go && isMe(o) && rnd() > D.spr * 0.9) (go = false), (r.shCD = 0.9);
+        }
+        if (go) shove(r, o, dir);
       }
     if (bumpCD > 0) bumpCD -= dt;
   }
@@ -1643,6 +1774,7 @@ const Race = (() => {
     drawCones(s, t);
     drawShots(s);
     drawShields(s, t);
+    drawDuel();
     // 止まっている間(見せ場の演出など)は、粒や画面の効果も止めておく
     const fr = s.paused ? 0 : real;
     stepParticles(fr);
@@ -1780,11 +1912,16 @@ const Race = (() => {
       // 後ろから来た物(車は自分をよけて追い越す)とは、ぶつけない。前か横で重なったときだけ
       if (fw > LF || fw < (car ? -1.2 : -0.3) || Math.abs(lat) > LW) continue;
       // 向こうから来る車: 左によける場所がない狭い道では、ぶつけない(よけようがない事故はなし)
-      if (car && e.dir < 0 && r.side - lat - carHalf(e) - 0.35 < r.lo) continue;
+      if (car && e.dir < 0 && r.side - lat - carHalf(e) - 0.35 < r.lo && (me || !((e.rcBlind || 0) & (1 << r.ix)))) {
+        if (!r.ghT || s.t - r.ghT > 3) r.nGhost = (r.nGhost || 0) + 1; // 試験用: よけきれずに重なった回数
+        r.ghT = s.t;
+        continue;
+      }
       r.hitCD = 1.2;
       const dir = lat > 0 ? 1 : -1; // ぶつかった物と反対へはじかれる
       const close = r.v - (e.dir || 1) * (e.cv || 0);
-      if (car && close > 2.5) {
+      // ほかの選手は、見えている車なら、強さの設定の割合で持ちこたえる(落車せず、ゴツンとふらつく)。見落とした車には、必ず落車
+      if (car && close > 2.5 && (me || (e.rcBlind || 0) & (1 << r.ix) || rnd() >= D.save)) {
         if (crashStart(r, "car", dir)) {
           e.raceHold = C.sim.t + 2.6;
           e.rfx = { t: 0, kind: rnd() < 0.5 ? "tip" : "spin", dir: -dir };
@@ -2110,6 +2247,37 @@ const Race = (() => {
       // 切れる前は点滅
       g.children[0].material.opacity = r.shieldT < 2 ? 0.08 + 0.1 * (Math.sin(t * 20) > 0 ? 1 : 0) : 0.16;
     }
+  }
+  // 競り合いのメーター(カメラの方を向く板)。緑 → 黄 → 赤。押された瞬間は白く光って少し大きくなる
+  function drawDuel() {
+    let n = 0;
+    const q = C.camera.quaternion;
+    G.v3.set(1, 0, 0).applyQuaternion(q);
+    const rx = G.v3.x, ry = G.v3.y, rz = G.v3.z;
+    for (const r of R) {
+      if (!(r.duelT > 0) || !near(r) || n >= 8) continue;
+      const b = bikeOf(r);
+      if (!b || !b.g.visible) continue;
+      const p = b.g.position, y = p.y + 2.02, st = Math.max(0.03, r.st), k = (r.duelHit > 0 ? 1.25 : 1) * Math.min(1, r.duelT * 4), w = 0.95 * k;
+      G.s3.set(w + 0.08, 0.17 * k, 1);
+      G.v3.set(p.x, y, p.z);
+      G.m4.compose(G.v3, q, G.s3);
+      G.dmBg.setMatrixAt(n, G.m4);
+      const off = (-w * (1 - st)) / 2;
+      G.s3.set(w * st, 0.1 * k, 1);
+      G.v3.set(p.x + rx * off, y + ry * off, p.z + rz * off);
+      G.m4.compose(G.v3, q, G.s3);
+      G.dmFill.setMatrixAt(n, G.m4);
+      if (r.duelHit > 0) G.col.setRGB(1.6, 1.6, 1.6);
+      else if (st > 0.5) G.col.setRGB(0.35, 1.2, 0.6);
+      else if (st > 0.25) G.col.setRGB(1.3, 0.95, 0.2);
+      else G.col.setRGB(1.4, 0.3, 0.25);
+      G.dmFill.setColorAt(n, G.col);
+      n++;
+    }
+    G.s3.set(1, 1, 1);
+    (G.dmBg.count = n), (G.dmFill.count = n);
+    if (n) (G.dmBg.instanceMatrix.needsUpdate = G.dmFill.instanceMatrix.needsUpdate = true), (G.dmFill.instanceColor.needsUpdate = true);
   }
   // 粒: 水しぶき(青白)・紙吹雪(いろいろな色)・カプセルを取ったとき(水色と金)・ベストが防いだ(緑)
   const PAL = {
@@ -2694,7 +2862,7 @@ body.rc .bd{display:none!important}
       }
       if (L.off !== sig4) (L.off = sig4), (el.off.hidden = !show);
     }
-    const st = (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
+    const st = (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
     if (L.st !== st) (el.st.textContent = st), (L.st = st);
   }
   // 画面のまん中上の大きな文字(CRASH! / コースアウト! / HIT! / ラスト1km!)
@@ -3018,6 +3186,10 @@ body.rc .bd{display:none!important}
         case "pos": // 持ちかえる: 手がハンドルに当たる軽い音
           noise(a, t, 0.05, "bandpass", 900, 600, 0.3 * v, 2);
           noise(a, t + 0.09, 0.05, "bandpass", 1100, 700, 0.25 * v, 2);
+          break;
+        case "shove": // 肩で押す: ドスッ
+          tone(a, t, 190, 70, 0.13, "sine", 0.42 * v);
+          noise(a, t, 0.09, "bandpass", 900, 380, 0.35 * v, 1.4);
           break;
         case "shift": // 変速: カチッ
           noise(a, t, 0.035, "bandpass", 3400, 2200, 0.3 * v, 4);
