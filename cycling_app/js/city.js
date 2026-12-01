@@ -2318,10 +2318,66 @@ const City = (() => {
     return out;
   }
   // ---------- 店や施設の形 ----------
-  // 実在のチェーンの名前・ロゴは使わない(色の帯と、種類を表すふつうの言葉だけ。帯の色の系統は実際の店に近づける)
+  // 看板には、地図にある実在の店の名前を書く。よく知られたチェーン(コンビニ・スーパー・ガソリンスタンド・銀行・郵便局)は、
+  // その店の色づかいと、マークを自前で描いた絵にする(js/brands.js。公式の画像は使わない)。交番はそのまま
   const Shops = (() => {
     const seen = new Set(), all = []; // all: [敷地の中心x, z, 半径]
     let M = null;
+    // 看板の絵: 名前ごとに1枚だけ作って使い回す(SIGN_MAX 枚まで。あふれたら、もう街に無い店の分から捨てる)。スマホでは半分の細かさ
+    const signs = new Map(), tones = new Map(), SIGN_MAX = 72;
+    const smallSign = typeof innerWidth === "number" && innerWidth < 900;
+    const inScene = (o) => {
+      while (o.parent) o = o.parent;
+      return !!o.isScene;
+    };
+    function signMat(type, kind, name, aspect, g) {
+      if (typeof Brands === "undefined") return null;
+      const THREE = T(), info = Brands.find(kind, name), now = performance.now();
+      const keyOf = (br) => type + "|" + kind + "|" + info.id + "|" + info.label + "|" + br + "|" + aspect.toFixed(1);
+      let br = info.branch, e = signs.get(keyOf(br));
+      if (!e && signs.size >= SIGN_MAX) {
+        for (const [k, v] of signs) {
+          v.users = v.users.filter(inScene);
+          if (!v.users.length && now - v.t > 30000) (v.mat.map.dispose(), v.mat.dispose(), signs.delete(k));
+        }
+        // まだいっぱいなら、支店名なしの絵(チェーンで1枚)で間に合わせる。それも無理なら、種類だけの看板
+        if (signs.size >= SIGN_MAX && br) (br = ""), (e = signs.get(keyOf(br)));
+        if (!e && signs.size >= SIGN_MAX + 12) return null;
+      }
+      if (!e) {
+        const t = new THREE.CanvasTexture(Brands.paint(type, kind, name, aspect, { branch: !(br === "" && info.branch), small: smallSign }).canvas);
+        t.encoding = THREE.sRGBEncoding;
+        t.anisotropy = 8;
+        const mat = new THREE.MeshBasicMaterial({ map: t });
+        mat.color.setScalar(signK);
+        mat.userData.noPv = true;
+        mat.userData.brand = true;
+        signs.set(keyOf(br), (e = { mat, users: [], t: now }));
+      }
+      e.t = now;
+      e.users.push(g);
+      return e.mat;
+    }
+    // 看板は自分で光って見える(昼も夜も同じ明るさの絵)。夜は、白い地の看板が光のにじみで真っ白にとばないように、少し暗くする
+    // (時間帯が変わったときだけ、色の倍率を書きかえる)
+    let signK = 1, signTod = "";
+    function signTime() {
+      if (signTod === timeMode) return;
+      signTod = timeMode;
+      signK = timeMode === "night" ? 0.62 : timeMode === "dusk" ? 0.74 : 1;
+      for (const v of signs.values()) v.mat.color.setScalar(signK);
+    }
+    // 看板の地の色だけの材質(給油機の帯など)
+    function toneMat(kind, name) {
+      if (typeof Brands === "undefined") return null;
+      const c = Brands.tone(kind, name);
+      if (!tones.has(c)) {
+        const mt = new (T().MeshLambertMaterial)({ color: c });
+        mt.userData.noPv = true;
+        tones.set(c, mt);
+      }
+      return tones.get(c);
+    }
     // 自分に近い16か所を、建物を消す場所として渡す
     function update(px, pz) {
       const THREE = T();
@@ -2391,9 +2447,9 @@ const City = (() => {
       })();
       M = {
         wall: L(0xeeede8), dark: L(0x3c4046), grey: L(0x9a9da0), white: L(0xfafaf8), asph: L(0x55585c), line: L(0xf2f2ee), red: new THREE.MeshBasicMaterial({ color: 0xff3828 }), gold: L(0xc9a23a), pump: L(0xd8dadc), glass: new THREE.MeshStandardMaterial({ color: 0x7f97aa, metalness: 0.85, roughness: 0.08 }), inside,
-        conv: sign("#2f8f55", "#d8eef0", "コンビニ  24"), convA: sign("#f6f6f3", "#e0782c", "コンビニ  A", "#2c3a48"), convC: sign("#2f6fc4", "#ffffff", "コンビニ  C"), convD: sign("#6a4a30", "#f0e0c0", "コンビニ"),
-        poleA: sign("#f6f6f3", "#e0782c", "A", "#2c3a48", 128, 128), poleCc: sign("#2f6fc4", "#ffffff", "C", "#fff", 128, 128), poleD: sign("#6a4a30", "#f0e0c0", "24", "#fff", 128, 128), wood: L(0x7a5a3a), sup: sign("#c8362c", "#ffffff", "スーパーマーケット"), gas: sign("#1c8c8a", "#ffffff", "GS  セルフ"), koban: sign("#f4f4f0", "#2c4a8c", "交番  KOBAN", "#1c2c58"), post: sign("#d8402c", "#ffffff", "〒  郵便局"), bank: sign("#1f5f9e", "#d8c070", "銀行  ATM"),
-        poleC: sign("#2f8f55", "#d8eef0", "24", "#fff", 128, 128), poleG: sign("#1c8c8a", "#ffffff", "GS", "#fff", 128, 128), poleS: sign("#c8362c", "#ffffff", "P", "#fff", 128, 128),
+        // 種類だけの看板(看板の絵のプログラム js/brands.js が無いとき・絵の枚数がいっぱいのときの代わり)
+        conv: sign("#6a4a30", "#f0e0c0", "コンビニ"), poleConv: sign("#6a4a30", "#f0e0c0", "24", "#fff", 128, 128), wood: L(0x7a5a3a), super: sign("#c8362c", "#ffffff", "スーパーマーケット"), gas: sign("#1c8c8a", "#ffffff", "GS  セルフ"), koban: sign("#f4f4f0", "#2c4a8c", "交番  KOBAN", "#1c2c58"), post: sign("#d8402c", "#ffffff", "〒  郵便局"), bank: sign("#1f5f9e", "#d8c070", "銀行  ATM"),
+        poleGas: sign("#1c8c8a", "#ffffff", "GS", "#fff", 128, 128), poleSuper: sign("#c8362c", "#ffffff", "P", "#fff", 128, 128), tone: L(0x1c8c8a),
       };
       // 店は地図の点から作った形で、写真(写真の街)には同じ形が写っていない。写真を貼ると、道ばたに浮いた板に
       // まわりの景色が貼りついて見えるので、店には写真を貼らない(作った形のまま見せる)
@@ -2418,20 +2474,34 @@ const City = (() => {
       };
       const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
       const C = (r0, h, n = 10) => new THREE.CylinderGeometry(r0, r0, h, n);
+      // 看板の箱: 絵は正面(both なら裏にも)だけに出し、横と上下の面は地の色(絵の左端の色)にする
+      const signBox = (w, h, d, mat, x, y, z, ry = 0, both = false) => {
+        const geo = B(w, h, d), uv = geo.attributes.uv;
+        if (mat.userData.brand) for (let i = 0; i < 24; i++) if (i < 16 || (i >= 20 && !both)) uv.setXY(i, 0.001, 0.5);
+        return add(geo, mat, x, y, z, ry);
+      };
+      // 看板の絵の材質(実在の名前とチェーンの色)。作れないときは、種類だけの看板
+      const sgn = (type, aspect, fb) => signMat(type, kind, name, aspect, g) || fb;
       // 店の箱: 正面(+z)にガラス、上に看板の帯。w 幅・d 奥行き・h 高さ・gh ガラスの高さ
-      const shop = (w, d, h, sg, gh = 2.5, lot = 0) => {
+      const shop = (w, d, h, fb, gh = 2.5, lot = 0) => {
         add(B(w, h, d), m.wall, 0, h / 2, -lot - d / 2);
         add(B(w + 0.1, 0.25, d + 0.1), m.grey, 0, h + 0.12, -lot - d / 2); // 屋根のふち
         add(new THREE.PlaneGeometry(w - 0.6, gh), m.inside, 0, 0.35 + gh / 2, -lot + 0.02).material.map.repeat.set(Math.max(1, Math.round(w / 7)), 1);
         add(B(w - 0.6, 0.35, 0.08), m.grey, 0, 0.17, -lot + 0.03); // 腰
-        add(B(w + 0.3, 0.85, 0.3), sg, 0, 0.35 + gh + 0.5, -lot + 0.1); // 看板の帯
+        signBox(w + 0.3, 0.85, 0.3, sgn("fascia", (w + 0.3) / 0.85, fb), 0, 0.35 + gh + 0.5, -lot + 0.1); // 看板の帯
         add(B(1.9, gh, 0.06), m.glass, w * 0.18, 0.35 + gh / 2, -lot + 0.05); // 自動ドア
         add(B(0.05, gh, 0.08), m.dark, w * 0.18, 0.35 + gh / 2, -lot + 0.07);
         add(B(2.4, 0.03, 1.2), m.dark, w * 0.18, 0.02, -lot + 0.65); // 入口のマット
       };
-      const poleSign = (x, z, mat, hgt = 6) => {
+      // 立て看板: 板の面を、道を走って来る向き(前と後ろ)へ向ける(近づきながら読める)
+      const poleSign = (x, z, fb, hgt = 6) => {
         add(C(0.09, hgt), m.grey, x, hgt / 2, z);
-        add(B(1.5, 1.5, 0.22), mat, x, hgt - 0.2, z);
+        signBox(1.5, 1.5, 0.22, sgn("pole", 1, fb), x, hgt - 0.2, z, Math.PI / 2, true);
+      };
+      // そで看板(壁から道へ突き出した小さな板)
+      const sideSign = (x, y, z, fb) => {
+        add(B(0.08, 0.08, 1.1), m.grey, x, y + 0.5, z);
+        signBox(0.95, 0.95, 0.14, sgn("pole", 1, fb), x, y, z + 0.1, Math.PI / 2, true);
       };
       const lot = (w, d, n) => {
         // 駐車場: アスファルトと白線・車止め
@@ -2441,43 +2511,44 @@ const City = (() => {
       };
       let depth = 0;
       if (kind === "conv") {
-        // チェーンごとに、ちがう見た目にする(3つの大きなチェーンと、それ以外)。実在の看板やロゴ・色づかいは使わず、
-        // 名前・ロゴ・柄は使わず、帯の色の系統だけを実際の店に近づける(一目でどの店かわかるように):
-        // A=白に橙の線・角ばった庇 / B=緑に淡い線 / C=青に白の線・丸い柱 / ほか=茶
-        const v = /セブン|7-?eleven|seven/i.test(name) ? 0 : /ファミリーマート|family ?mart/i.test(name) ? 1 : /ローソン|lawson/i.test(name) ? 2 : 3;
-        const sg = [m.convA, m.conv, m.convC, m.convD][v], pl = [m.poleA, m.poleC, m.poleCc, m.poleD][v];
+        // チェーンごとの看板(名前・色・マーク)は signMat が作る。建物の細部も少し変える:
+        // セブン-イレブン=平らな庇 / ローソン=丸い柱 / 知らない店=木の帯
+        const id = typeof Brands !== "undefined" ? Brands.find(kind, name).id : "other";
         lot(14, 6.5, 4);
-        shop(14, 9, 3.6, sg, 2.5, 6.5);
-        if (v === 0) add(B(14.6, 0.14, 1.3), m.dark, 0, 2.95, -5.9); // A: 平らな庇
-        if (v === 2) for (const px of [-6.6, 6.6]) add(C(0.16, 3.6), m.white, px, 1.8, -6.3); // C: 丸い柱
-        if (v === 3) add(B(14.2, 0.5, 0.2), m.wood, 0, 2.6, -6.38); // ほか: 木の帯
+        shop(14, 9, 3.6, m.conv, 2.5, 6.5);
+        if (id === "seven") add(B(14.6, 0.14, 1.3), m.dark, 0, 2.95, -5.9);
+        if (/^lawson/.test(id)) for (const px of [-6.6, 6.6]) add(C(0.16, 3.6), m.white, px, 1.8, -6.3);
+        if (id === "other") add(B(14.2, 0.5, 0.2), m.wood, 0, 2.6, -6.38);
         add(B(0.7, 1.0, 0.6), m.dark, -5.2, 0.5, -5.9); // ごみ箱
         add(B(0.7, 1.0, 0.6), m.grey, -4.4, 0.5, -5.9);
         add(B(1.2, 1.6, 0.5), m.white, 5.4, 0.8, -6.1); // のぼり・ATMの案内
-        poleSign(6.3, -0.6, pl);
+        poleSign(6.3, -0.6, m.poleConv);
         depth = 15.5;
       } else if (kind === "super") {
         lot(24, 8, 8);
-        shop(24, 16, 7, m.sup, 3.2, 8);
+        shop(24, 16, 7, m.super, 3.2, 8);
+        signBox(9, 2.25, 0.14, sgn("board", 4, m.super), -6, 5.75, -7.94); // 壁の大きな看板(店の名前)
         add(B(10, 0.25, 3), m.grey, 4, 3.9, -6.6); // 入口の庇
         for (const x of [-0.6, 8.6]) add(C(0.1, 3.9), m.grey, x, 1.95, -5.3);
         for (let k = 0; k < 6; k++) add(B(0.06, 0.9, 1.4), m.grey, -9 + k * 0.7, 0.45, -7.2); // 駐輪場のラック
         for (let k = 0; k < 4; k++) add(B(0.6, 0.9, 0.9), m.pump, 9.5, 0.45, -7.4 + k * 0.0 - k * 0.001, 0); // カート置き場
-        poleSign(11, -0.6, m.poleS, 7);
+        poleSign(11, -0.6, m.poleSuper, 7);
         depth = 24;
       } else if (kind === "gas") {
+        const tn = toneMat(kind, name) || m.tone;
         add(B(22, 0.04, 14), m.asph, 0, 0.02, -7);
         add(B(16, 0.5, 9), m.white, 0, 5.2, -6); // 大きな屋根(キャノピー)
-        add(B(16.1, 0.75, 0.12), m.gas, 0, 5.2, -1.48);
+        signBox(16.1, 0.75, 0.12, sgn("fascia", 16.1 / 0.75, m.gas), 0, 5.2, -1.48); // 屋根のふちの帯(道の側)
+        for (const sx of [-1, 1]) signBox(7.32, 0.75, 0.12, sgn("fascia", 8.3 / 0.85, m.gas), sx * 8.05, 5.2, -6, (sx * Math.PI) / 2); // 屋根の両わき(走って来る向きから見える。絵は店の帯と同じもの)
         for (const [x, z] of [[-6, -3], [6, -3], [-6, -9], [6, -9]]) add(C(0.22, 5), m.grey, x, 2.5, z);
         for (const x of [-4, 0, 4]) {
           add(B(2.6, 0.18, 1.1), m.grey, x, 0.09, -6); // 給油機の島
           add(B(0.9, 1.7, 0.6), m.pump, x, 1.0, -6);
           add(B(0.7, 0.45, 0.62), m.dark, x, 1.5, -6);
-          add(B(0.92, 0.25, 0.62), m.gas, x, 1.98, -6);
+          add(B(0.92, 0.25, 0.62), tn, x, 1.98, -6);
         }
         shop(8, 5, 3.2, m.gas, 2.2, 12.5);
-        poleSign(-10, -0.8, m.poleG, 7);
+        poleSign(-10, -0.8, m.poleGas, 7);
         depth = 17.5;
       } else if (kind === "koban") {
         add(B(5, 3.4, 4.5), m.wall, 0, 1.7, -2.25);
@@ -2494,6 +2565,7 @@ const City = (() => {
       } else {
         const pm = kind === "post";
         shop(pm ? 9 : 11, 8, pm ? 3.8 : 6.5, pm ? m.post : m.bank, 2.4, 0);
+        if (typeof Brands !== "undefined") sideSign(pm ? -4.2 : -5.2, pm ? 3.05 : 4.6, 0.6, pm ? m.post : m.bank);
         if (pm) {
           add(B(0.5, 1.1, 0.45), m.red, -3.6, 0.75, 0.9); // ポスト
           add(C(0.06, 0.4), m.grey, -3.6, 0.2, 0.9);
@@ -2538,7 +2610,7 @@ const City = (() => {
         else if (Roads.covered(f.p.x + f.nx * f.edge, f.p.z + f.nz * f.edge)) (refit(f), fits.splice(i, 1));
       }
     }
-    return { kindOf, place, seen, update: (px, pz) => (refitAll(), update(px, pz)) };
+    return { kindOf, place, seen, update: (px, pz) => (refitAll(), signTime(), update(px, pz)), _signs: () => signs.size };
   })();
 
   // 施設の名前の看板(空に浮かべる。建物の向こうでも見える)
