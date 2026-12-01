@@ -80,7 +80,7 @@ const Race = (() => {
 
   // ---------- 状態 ----------
   let R = []; // 走る人: [0]=自分, [1]=ライバル, [2..]=ほかの選手
-  let rows = [], pads = [], cones = [], shots = [];
+  let rows = [], pads = [], cones = [], shots = [], bends = [];
   let rollT = 0, rollPick = null, rollIx = 0;
   let input = { l: 0, r: 0, tl: 0, tr: 0, gx: 0, d: 0, lastT: -99 };
   let draftT = 0, draftCD = 0, draftOn = false, padFlash = 0, hitFlash = 0, kickFov = 0, passCD = 0, bumpCD = 0;
@@ -89,12 +89,13 @@ const Race = (() => {
   // スタート: cdT = GO までの秒(4→0)。GO のあと0.3秒以内に こぐ を押し始めるとスタートダッシュ
   let cdT = 0, goAt = null, pedPrev = false, pedAt = null, grid = [0, 0], shakeT = 0, arch = null;
   let seed = 7, rig = null; // rig: 試験用に、次のルーレットの結果を決めておく
+  const dbg = []; // 試験用: コース復帰の記録(いつ・どこで・なぜ)
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   // 3Dの物(作るのは start のときだけ)
   let G = null;
 
   function mkRacer(kind, name, css) {
-    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
+    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
   }
   const isMe = (r) => r.kind === "me";
   const sfxOn = () => !!(C && C.$("ct-bgm") && C.$("ct-bgm").checked);
@@ -146,6 +147,7 @@ const Race = (() => {
     }
     rank = R.length;
     layout();
+    findBends();
     build3D();
     buildHud();
     started = false;
@@ -221,10 +223,11 @@ const Race = (() => {
     pads = [];
     cones = [];
     shots = [];
+    bends = [];
     rollT = 0;
     rollPick = null;
     draftT = 0;
-    for (const id of ["rc-hud", "rc-prog", "rc-slotw", "rc-list", "rc-gauge", "rc-cd", "rc-shout", "rc-turn", "rc-edgeL", "rc-edgeR", "rc-feed"]) {
+    for (const id of ["rc-hud", "rc-prog", "rc-slotw", "rc-list", "rc-gauge", "rc-cd", "rc-shout", "rc-turn", "rc-edgeL", "rc-edgeR", "rc-feed", "rc-off"]) {
       const h = document.getElementById(id);
       if (h) h.remove();
     }
@@ -254,10 +257,28 @@ const Race = (() => {
       k++;
     }
   }
+  // コースの曲がる所・分かれ道(24m の間に向きが 20度以上変わる所)を、はじめに全部ひろっておく。そこに「コースはこちら」の矢印板を立てる
+  function findBends() {
+    const L = C.routeLen();
+    let last = -99;
+    for (let a = 30; a < L - 25; a += 4) {
+      const p = C.riderPos(a - 12, 0), q = C.riderPos(a + 12, 0);
+      const ang = Math.atan2(p.tx * q.tz - p.tz * q.tx, p.tx * q.tx + p.tz * q.tz); // 右へ曲がるとき正
+      if (Math.abs(ang) < 0.35) continue;
+      if (a - last < 30) {
+        const b = bends[bends.length - 1];
+        if (Math.abs(ang) > Math.abs(b.ang) && ang * b.ang > 0) (b.along = a), (b.ang = ang);
+        if (ang * b.ang > 0) continue;
+      }
+      bends.push({ along: a, ang, dir: ang > 0 ? 1 : -1, posT: -99, pts: [0, 1, 2].map(() => ({ x: 0, y: 0, z: 0, yaw: 0 })) });
+      last = a;
+    }
+  }
   // 横の範囲: 車道の左端(走る線から左へ0.9m)の少し内側から、右端の少し内側まで。広い道でも7.5mまで
   function lims(r, dt) {
     const q = C.Roads.ride(Math.max(0, r.along)), W = q ? q.W : 4;
     const hi = Math.max(0.5, Math.min(W - 1.5, 7.5));
+    r.W = W;
     r.hi = dt > 0 ? r.hi + (hi - r.hi) * Math.min(1, dt * 2) : hi;
     r.lo = -0.55;
     r.eR = W - 1.5 > 7.5 ? 99 : r.hi + 0.6; // 車道の右の端(とても広い道は、端まで行かせない)
@@ -404,6 +425,61 @@ const Race = (() => {
     chev.renderOrder = 4;
     const c0 = new THREE.Color();
     for (let i = 0; i < MAXP; i++) chev.setColorAt(i, c0.set(0xff3d9a));
+    // コースの矢印板: 曲がる所・分かれ道の外側に、車の屋根より高く立てる(2本の柱 + 光る矢じるしの板。矢じるしは曲がる向きへ流れる)。
+    // 右向きと左向きで、絵を1枚ずつ(このアプリのオリジナルの絵。文字は「COURSE」だけ)
+    const arrowTex = (dir) => {
+      const cvs = document.createElement("canvas");
+      cvs.width = 512;
+      cvs.height = 160;
+      const g = cvs.getContext("2d");
+      const bg = g.createLinearGradient(0, 0, 0, 160);
+      bg.addColorStop(0, "#1a1030");
+      bg.addColorStop(1, "#0a0a18");
+      g.fillStyle = bg;
+      g.fillRect(0, 0, 512, 160);
+      g.lineJoin = "round";
+      for (let i = 0; i < 4; i++) {
+        const x = dir > 0 ? 12 + i * 128 : 500 - i * 128, d = dir > 0 ? 1 : -1;
+        g.beginPath();
+        g.moveTo(x, 22);
+        g.lineTo(x + 46 * d, 22);
+        g.lineTo(x + 104 * d, 80);
+        g.lineTo(x + 46 * d, 138);
+        g.lineTo(x, 138);
+        g.lineTo(x + 58 * d, 80);
+        g.closePath();
+        g.fillStyle = i % 2 ? "#ffd23d" : "#ff5fa8";
+        g.fill();
+      }
+      g.fillStyle = "rgba(255,255,255,.9)";
+      g.fillRect(0, 0, 512, 6);
+      g.fillRect(0, 154, 512, 6);
+      const tex = new THREE.CanvasTexture(cvs);
+      tex.encoding = THREE.sRGBEncoding;
+      tex.anisotropy = 4;
+      tex.wrapS = THREE.RepeatWrapping;
+      return tex;
+    };
+    const BW = 2.6, BH = 0.82, BY = 3.05;
+    const edgeM = new THREE.MeshStandardMaterial({ color: 0x20242e, roughness: 0.4, metalness: 0.7 });
+    const mkBoard = (dir) => {
+      const tex = arrowTex(dir);
+      const face = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.85, roughness: 0.45, metalness: 0.1 });
+      const m = new THREE.InstancedMesh(new THREE.BoxGeometry(BW, BH, 0.07).translate(0, BY, 0), [edgeM, edgeM, edgeM, edgeM, face, face], 24);
+      (m.count = 0), (m.frustumCulled = false), m.instanceMatrix.setUsage(THREE.DynamicDrawUsage), (m.castShadow = true), root.add(m);
+      return { m, face };
+    };
+    const boardR = mkBoard(1), boardL = mkBoard(-1);
+    // 柱(2本)・足・板の上の細い灯り
+    const postG = mergeG([
+      new THREE.CylinderGeometry(0.045, 0.055, BY + BH / 2, 10).translate(-BW / 2 + 0.12, (BY + BH / 2) / 2, 0),
+      new THREE.CylinderGeometry(0.045, 0.055, BY + BH / 2, 10).translate(BW / 2 - 0.12, (BY + BH / 2) / 2, 0),
+      new THREE.CylinderGeometry(0.2, 0.26, 0.1, 12).translate(-BW / 2 + 0.12, 0.05, 0),
+      new THREE.CylinderGeometry(0.2, 0.26, 0.1, 12).translate(BW / 2 - 0.12, 0.05, 0),
+      new THREE.BoxGeometry(BW + 0.12, 0.06, 0.12).translate(0, BY + BH / 2 + 0.03, 0),
+    ]);
+    const posts = new THREE.InstancedMesh(postG, edgeM, 48);
+    (posts.count = 0), (posts.frustumCulled = false), posts.instanceMatrix.setUsage(THREE.DynamicDrawUsage), (posts.castShadow = true), root.add(posts);
     // 紙吹雪コーン: しま模様の円すい+てっぺんの金の玉(8個まで)
     const coneG = new THREE.ConeGeometry(0.24, 0.6, 14);
     coneG.translate(0, 0.3, 0);
@@ -457,7 +533,7 @@ const Race = (() => {
     root.add(pts);
     C.scene.add(root);
     G = {
-      root, cBody, cLid, cSeamB, cSeamL, dRoot, dLid, dGear, halo, beam, gear, ring, trM,
+      root, cBody, cLid, cSeamB, cSeamL, dRoot, dLid, dGear, halo, beam, gear, ring, trM, boardR, boardL, posts,
       stars, NS, sPos, sCol, sv: new Float32Array(NS * 3), sl: new Float32Array(NS), sAlive: 0, sNext: 0, waves, wNext: 0, TN, th: new Float32Array(TN * 5), thN: 0, chev, strip, conesM, bots, shields, pts, NP, pPos, pCol,
       pv: new Float32Array(NP * 3), pl: new Float32Array(NP), alive: 0, pNext: 0,
       cA: new THREE.Color(0xff2d95).convertSRGBToLinear(), cB: new THREE.Color(0xffd23d).convertSRGBToLinear(),
@@ -852,9 +928,9 @@ const Race = (() => {
     const B = M.bk, L = C.routeLen();
     if (!M.free) {
       const q = C.riderPos(M.along, M.side);
-      Object.assign(M, { fx: q.x, fz: q.z, fyaw: Math.atan2(q.tz, q.tx), fom: 0, uS: 0, free: true, wrongT: 0, stuckT: 0, farT: 0, rtx: q.tx, rtz: q.tz, scrT: 0 });
+      Object.assign(M, { fx: q.x, fz: q.z, fyaw: Math.atan2(q.tz, q.tx), fom: 0, uS: 0, free: true, wrongT: 0, wrongA: 0, wrongSaid: false, stuckT: 0, farT: 0, rescCD: 0, offD2: 0, outBy: 0, rtx: q.tx, rtz: q.tz, scrT: 0 });
     }
-    const cy = Math.cos(M.fyaw), sy = Math.sin(M.fyaw);
+    const cy = Math.cos(M.fyaw), sy = Math.sin(M.fyaw), px0 = M.fx, pz0 = M.fz;
     if (M.crash) {
       // 転んでいる間: 向いている方へすべって止まる(壁・車に当たったときは、はね返る)
       const d = (M.v + M.crash.bv) * dt;
@@ -870,7 +946,11 @@ const Race = (() => {
       let step = M.v * dt, hit = false;
       if (M.v > 0.3 && C.wall) {
         const c2 = Math.cos(M.fyaw), s2 = Math.sin(M.fyaw);
-        if (C.wall(M.fx, M.fz, M.fx + c2 * (step + 0.7), M.fz + s2 * (step + 0.7), -s2, c2) < 1) {
+        // 車道の中は、いつでも通れる(高架・歩道橋・道にかぶった建物の箱で、道そのものがふさがって動けなくならないように)。
+        // 壁に当たるのは、車道の外(歩道・敷地)にいるか、これから出るときだけ
+        const sdEnd = M.side + (step + 0.7) * (c2 * -M.rtz + s2 * M.rtx), rdR = (M.W || 4) - 0.6;
+        const inRoad = M.side > -1.2 && M.side < rdR && sdEnd > -1.2 && sdEnd < rdR;
+        if (!inRoad && C.wall(M.fx, M.fz, M.fx + c2 * (step + 0.7), M.fz + s2 * (step + 0.7), -s2, c2) < 1) {
           // 建物・塀: 左右35度の先が空いていれば、こすりながらそちらへそれる。どちらもふさがっていて速ければ、落車
           hit = true;
           const Lr = step + 1.8;
@@ -879,7 +959,15 @@ const Race = (() => {
           if (fl < 1 && fr < 1 && M.v > 7.5) {
             crashStart(M, "wall", fr >= fl ? 1 : -1);
           } else {
-            M.fyaw += (fr >= fl ? 1 : -1) * 2.6 * dt;
+            // それる向き: 空いている側。どちらも同じなら、コースの道がある側(左の外にいるなら右へ)。こすっている間は、向きを変えない(左右にふれて動けなくならない)
+            let sd = fr >= 1 && fl < 1 ? 1 : fl >= 1 && fr < 1 ? -1 : M.scrT > 0 && M.scrDir ? M.scrDir : M.side < 0 ? 1 : M.side > rdR ? -1 : fr >= fl ? 1 : -1;
+            // 道の向きから大きくそれていて(80度以上)、それる先もふさがっているときは、道の向きへ戻す(壁に後ろ向きにされない)
+            if (c2 * M.rtx + s2 * M.rtz < 0.2 && (sd > 0 ? fr : fl) < 1) sd = c2 * M.rtz - s2 * M.rtx >= 0 ? 1 : -1;
+            M.scrDir = sd;
+            if (M.fom * sd < 0) M.fyaw -= M.fom * dt; // 壁の方へ切っていても、壁に押されて向きが変わる(押し付けたまま動けなくならない)
+            // こすりながら、空いている側へすべって進む(その場で止まったままにならない)
+            if ((sd > 0 ? fr : fl) >= 1) (M.fx += Math.cos(M.fyaw + sd * 0.6) * step * 0.7), (M.fz += Math.sin(M.fyaw + sd * 0.6) * step * 0.7);
+            M.fyaw += sd * 2.6 * dt;
             if (M.scrT <= 0) {
               setV(M, M.v * 0.82);
               shakeT = Math.max(shakeT, 0.25);
@@ -894,17 +982,11 @@ const Race = (() => {
       if (M.scrT > 0 && !hit) M.scrT -= dt;
       if (!M.crash) (M.fx += Math.cos(M.fyaw) * step), (M.fz += Math.sin(M.fyaw) * step);
     }
-    // 道の線の上の、いちばん近い点(いまの along のまわりだけを探すので、道が近くを2回通っても飛ばない)
-    let a = M.along, q = null;
-    for (let i = 0; i < 3; i++) {
-      q = C.riderPos(a, 0);
-      const d = (M.fx - q.x) * q.tx + (M.fz - q.z) * q.tz;
-      a = Math.max(0, Math.min(L, a + Math.max(-12, Math.min(12, d))));
-      if (Math.abs(d) < 0.05) break;
-    }
-    q = C.riderPos(a, 0);
+    // 道の線の上の、いまいる所(project: 近くの点を全部くらべて決める)
+    const q = project(M, L), a = q.a;
     M.along = s.along = a;
     M.side = (M.fx - q.x) * -q.tz + (M.fz - q.z) * q.tx;
+    M.offD2 = Math.hypot(M.fx - q.x, M.fz - q.z);
     (M.rtx = q.tx), (M.rtz = q.tz);
     M.sideV = 0;
     M.kr = M.fom / Math.max(M.v, 2);
@@ -923,12 +1005,98 @@ const Race = (() => {
       if (M.offT > 0.8 && gain > 2.5 && M.v > 3) pop(`ショートカット! −${(gain / Math.max(5, M.v)).toFixed(1)}秒`, "#7dffb0"), snd("rank");
       M.offT = 0;
     }
-    // 助け舟: 逆走が3秒・道から40m以上・動けないまま3秒 → 道のまん中へ戻す(約2秒の損)
+    // 助け舟(道のまん中へ戻す。約2秒の損): 次のどれかのときだけ。1回戻したら、8秒は戻さない(続けて何度も戻さない)
+    //   逆走: 道の向きと反対を向いて走り、道の上の位置も実際に 4m 以上戻った(向きだけでは数えない。3秒)
+    //   道から 40m 以上はなれたまま 1.5秒 / こいでいるのに動けないまま 3秒
     const head = Math.cos(M.fyaw) * q.tx + Math.sin(M.fyaw) * q.tz;
-    M.wrongT = head < -0.25 && M.v > 1.5 ? M.wrongT + dt : 0;
-    M.stuckT = M.v < 0.7 && CTL.ped && raceT > 3 ? M.stuckT + dt : 0;
-    if (M.wrongT > 1 && M.wrongT - dt <= 1) shout("逆走!", "道の向きへ戻ろう", "#ff6a5a");
-    if (Math.abs(M.side) > 40 || M.wrongT > 3 || M.stuckT > 3) crashStart(M, "lift", 0);
+    if (head < -0.25 && M.v > 1.5) {
+      if (!(M.wrongT > 0)) M.wrongA = a;
+      M.wrongT += dt;
+      if (a > M.wrongA + 1) (M.wrongT = 0), (M.wrongSaid = false); // 進んでいる: 逆走ではない
+    } else (M.wrongT = 0), (M.wrongSaid = false);
+    const back = M.wrongT > 0 ? M.wrongA - a : 0;
+    // コースの道(車道の幅)から、外へ何m出ているか。広い道の反対側を走っているだけなら 0
+    M.outBy = Math.max(0, -1.2 - M.side, M.side - ((M.W || 4) - 0.6));
+    M.farT = M.outBy > 40 ? (M.farT || 0) + dt : 0;
+    // 動けない: こいでいるのに、実際の場所がほとんど動いていない(壁をこすり続けている間は、速さの数字は0にならないので、場所で見る)
+    M.stuckT = Math.hypot(M.fx - px0, M.fz - pz0) < 0.7 * dt && (s.pedal || s.auto) && !s.brake && raceT > 3 ? M.stuckT + dt : 0;
+    if (M.rescCD > 0) return void (M.rescCD -= dt);
+    if (M.wrongT > 1 && back > 2 && !M.wrongSaid) (M.wrongSaid = true), shout("逆走!", "道の向きへ戻ろう", "#ff6a5a");
+    const why = M.farT > 1.5 ? "far" : M.wrongT > 3 && back > 4 ? "wrong" : M.stuckT > 3 ? "stuck" : null;
+    if (why) {
+      dbg.push({ t: +raceT.toFixed(1), a: Math.round(a), why, side: +M.side.toFixed(1), head: +head.toFixed(2), v: +M.v.toFixed(1), back: +back.toFixed(1) });
+      M.rescWhy = why;
+      crashStart(M, "lift", 0);
+    }
+  }
+  // ---------- 道の線の上の、いまいる所(自由に走る自分) ----------
+  // 道の線の点を 2m ごとに覚えておき(道の形はあとから届くので、3秒ごとに取り直す)、いまの along の手前14m〜先34m(+速さ)の点を全部くらべる。
+  // 前は「いまの点から、道の向きに沿って少しずつ寄せる」だけだったので、角の内側を回ると(線の曲がりの中心より内側)、
+  // 角の手前の直線に引っかかったままになり、正しく進んでいても「道から離れた」「逆走」になっていた。
+  // 選び方: 近さ + 向きの合い方(進んでいる向きと、線の向きが合う点をえらぶ。折り返しの道で、反対向きの線へ飛ばない) + いまの所からの遠さ(少し)。
+  // 6m以上はなれた点へ移るのは、1m以上はっきり近いときだけ(道が近くを2回通っても、行ったり来たりしない)
+  const LSTEP = 2, PJ = { a: 0, x: 0, z: 0, tx: 1, tz: 0 };
+  let lineC = null;
+  function project(M, L) {
+    if (!lineC || lineC.L !== L) {
+      const n = Math.ceil(L / LSTEP) + 2;
+      lineC = { L, n, x: new Float32Array(n), z: new Float32Array(n), tx: new Float32Array(n), tz: new Float32Array(n), at: new Float64Array(n).fill(-1e9) };
+    }
+    const c = lineC, now = C.sim.t, mov = M.v > 1.5 && !M.crash;
+    const hx = Math.cos(M.fyaw), hz = Math.sin(M.fyaw);
+    const g0 = Math.max(0, Math.floor((M.along - 14) / LSTEP)), g1 = Math.min(c.n - 1, Math.ceil(Math.min(L, M.along + 34 + M.v * 0.6) / LSTEP));
+    let best = g0, bc = 1e9, bd = 0, nearG = -1, nc = 1e9, nd = 0;
+    for (let g = g0; g <= g1; g++) {
+      if (!(now - c.at[g] < 3)) {
+        const p = C.riderPos(Math.min(L, g * LSTEP), 0);
+        (c.x[g] = p.x), (c.z[g] = p.z), (c.tx[g] = p.tx), (c.tz[g] = p.tz), (c.at[g] = now + (g % 8) * 0.1);
+      }
+      const d = Math.hypot(M.fx - c.x[g], M.fz - c.z[g]), da = Math.abs(g * LSTEP - M.along);
+      const cost = d + (mov ? 2.5 * (1 - (hx * c.tx[g] + hz * c.tz[g])) : 0) + da * 0.02;
+      if (cost < bc) (bc = cost), (best = g), (bd = d);
+      if (da <= 5 && cost < nc) (nc = cost), (nearG = g), (nd = d);
+    }
+    if (nearG >= 0 && Math.abs(best * LSTEP - M.along) > 6 && bc + 1 > nc) (best = nearG), (bd = nd);
+    // 点と点の間は、線の向きに沿って寄せる(±1.5m まで)。寄せて遠くなるとき(角の内側の奥)は、点のまま
+    const t = (M.fx - c.x[best]) * c.tx[best] + (M.fz - c.z[best]) * c.tz[best];
+    const a = Math.max(0, Math.min(L, best * LSTEP + Math.max(-1.5, Math.min(1.5, t))));
+    const p = C.riderPos(a, 0);
+    if (Math.hypot(M.fx - p.x, M.fz - p.z) <= bd + 0.05) return (PJ.a = a), (PJ.x = p.x), (PJ.z = p.z), (PJ.tx = p.tx), (PJ.tz = p.tz), PJ;
+    return (PJ.a = Math.min(L, best * LSTEP)), (PJ.x = c.x[best]), (PJ.z = c.z[best]), (PJ.tx = c.tx[best]), (PJ.tz = c.tz[best]), PJ;
+  }
+  // 戻す場所: 道の上で、車・人・自転車がいない所(横の位置を変えて探し、なければ少し先・手前)。向きは、いつも道の進む向き
+  function safeSpot(r, shift) {
+    const L = C.routeLen(), list = C.Traffic.list();
+    let fb = null;
+    for (const da of shift ? [0, 7, -7, 14, 21] : [0]) {
+      const a = Math.max(2, Math.min(L - 2, r.along + da));
+      const q = C.Roads.ride(a), W = q ? q.W : 4, hi = Math.max(0.5, Math.min(W - 1.5, 7.5));
+      for (const sd0 of [0.9, 0.3, 1.7, 2.6, -0.2]) {
+        const sd = Math.max(-0.25, Math.min(hi - 0.3, sd0));
+        let ok = true;
+        for (const e of list) {
+          const fw = e.along - a;
+          if (fw < -7 || fw > 10) continue;
+          if (Math.abs(C.Traffic.side(e) - sd) < (e.kind === "car" ? carHalf(e) + 1.0 : 1.0)) {
+            ok = false;
+            break;
+          }
+        }
+        for (const o of R) if (o !== r && !o.done && Math.abs(o.along - a) < 2.5 && Math.abs(o.side - sd) < 0.8) ok = false;
+        if (!fb) fb = { a, sd };
+        if (ok) return { a, sd };
+      }
+    }
+    return fb;
+  }
+  // 自分で「コースへ戻る」(R を短く押す): 迷ったとき・はさまったとき。補助なしで走っている間だけ(約2秒の損)
+  function rescueMe() {
+    const M = R[0], s = C && C.sim;
+    if (!on || !M || !s || s.paused || s.done || !M.free || M.crash || cdT > 0) return;
+    dbg.push({ t: +raceT.toFixed(1), a: Math.round(M.along), why: "manual", side: +M.side.toFixed(1) });
+    M.rescWhy = "manual";
+    M.invT = 0;
+    crashStart(M, "lift", 0);
   }
   // 自分の場所と向き(city.js が、自転車とカメラを置くのに使う)。道の線に沿って走っているときは null
   const POSE = { x: 0, z: 0, tx: 1, tz: 0, kr: 0, road: true };
@@ -963,8 +1131,9 @@ const Race = (() => {
     r.sideV = dir * (kind === "out" ? 1.6 : 2.4);
     if (kind === "lift") {
       // 助け舟(転ばない): 持ち上げて、道のまん中へ運ぶ
-      Object.assign(r, { boostT: 0, magT: 0, mag: null, drift: false, driftT: 0, under: 0, wrongT: 0, stuckT: 0 });
-      if (isMe(r)) shout("コース復帰", "道のまん中へ戻ります", "#7fe0ff"), snd("rescue");
+      Object.assign(r, { boostT: 0, magT: 0, mag: null, drift: false, driftT: 0, under: 0, wrongT: 0, stuckT: 0, farT: 0 });
+      if (isMe(r)) shout("コース復帰", r.rescWhy === "wrong" ? "逆走していたので、コースへ戻します" : r.rescWhy === "far" ? "コースの道から40m以上はなれたので、戻します" : r.rescWhy === "stuck" ? "動けないので、コースへ戻します" : "コースのまん中へ戻ります", "#7fe0ff"), snd("rescue");
+      r.rescWhy = null;
       return true;
     }
     Object.assign(r, { boostT: 0, magT: 0, mag: null, wobT: 0, sprOn: false, draftT: 0, drift: false, driftT: 0, under: 0 });
@@ -987,12 +1156,17 @@ const Race = (() => {
     r.sideV = 0;
     r.kr = 0;
     if (cr.kind === "out" || cr.kind === "lift") {
-      r.side = Math.max(r.lo + 0.3, Math.min(r.hi - 0.3, 0.9)); // 道のまん中あたりへ降ろす
+      // 道のまん中あたりの、車・人・ほかの選手がいない所へ降ろす。向きは、いつも道の進む向き
+      const sp = safeSpot(r, !!r.free);
+      r.side = sp ? sp.sd : Math.max(r.lo + 0.3, Math.min(r.hi - 0.3, 0.9));
+      if (sp && r.free) (r.along = sp.a), isMe(r) && (C.sim.along = sp.a);
       r.dropT = 0.7;
       setV(r, 3);
+      r.rescCD = 8;
       if (r.free) {
         const q = C.riderPos(r.along, r.side);
-        (r.fx = q.x), (r.fz = q.z), (r.fyaw = Math.atan2(q.tz, q.tx)), (r.wrongT = r.stuckT = 0);
+        (r.fx = q.x), (r.fz = q.z), (r.fyaw = Math.atan2(q.tz, q.tx)), (r.wrongT = r.stuckT = r.farT = 0), (r.wrongSaid = false);
+        (r.rtx = q.tx), (r.rtz = q.tz), (r.onRoad = true), (r.offT = 0);
       }
       if (isMe(r) && cr.kind === "out") pop("コース復帰", "#7fe0ff"), snd("rescue");
     } else {
@@ -1357,6 +1531,7 @@ const Race = (() => {
       }
     }
     drawCaps(s, t);
+    drawBends(s, t);
     drawPads(s, t);
     drawCones(s, t);
     drawShots(s);
@@ -1702,6 +1877,39 @@ const Race = (() => {
       }
     }
     for (const m of [G.cBody, G.cLid, G.cSeamB, G.cSeamL, G.halo, G.beam, G.gear, G.ring]) (m.count = n), (m.instanceMatrix.needsUpdate = true);
+  }
+  // コースの矢印板(近くの曲がり角だけ)。場所は、道幅が届いてから決め直す(2秒ごと)。曲がる外側の、車道のすぐ外に3枚ならべる
+  function drawBends(s, t) {
+    let nR = 0, nL = 0, nP = 0;
+    for (const b of bends) {
+      const d = b.along - s.along;
+      if (d < -30 || d > 260) continue;
+      if (s.t - b.posT > 2) {
+        b.posT = s.t;
+        const rd = C.Roads.ride(b.along), W = rd ? rd.W : 5;
+        const sd = b.dir > 0 ? -1.9 : Math.min(W, 14) - 0.9 + 1.0; // 右へ曲がるなら左の外、左へ曲がるなら右の外
+        const eye = C.riderPos(Math.max(0, b.along - 16), 0.6);
+        for (let k = 0; k < 3; k++) {
+          const q = C.riderPos(b.along - 5 + k * 5.5, sd), pt = b.pts[k];
+          (pt.x = q.x), (pt.y = q.y - 0.07), (pt.z = q.z);
+          pt.yaw = Math.atan2(eye.x - q.x, eye.z - q.z); // 手前から来る選手の方を向く
+        }
+      }
+      const B = b.dir > 0 ? G.boardR : G.boardL;
+      for (let k = 0; k < 3; k++) {
+        const pt = b.pts[k], n = b.dir > 0 ? nR : nL;
+        if (n >= 24 || nP >= 48) break;
+        setM(B.m, n, pt.x, pt.y, pt.z, pt.yaw, 0, 1);
+        setM(G.posts, nP++, pt.x, pt.y, pt.z, pt.yaw, 0, 1);
+        b.dir > 0 ? nR++ : nL++;
+      }
+    }
+    (G.boardR.m.count = nR), (G.boardL.m.count = nL), (G.posts.count = nP);
+    G.boardR.m.instanceMatrix.needsUpdate = G.boardL.m.instanceMatrix.needsUpdate = G.posts.instanceMatrix.needsUpdate = true;
+    // 矢じるしが、曲がる向きへ流れる
+    G.boardR.face.map.offset.x = -((t * 0.55) % 1);
+    G.boardL.face.map.offset.x = (t * 0.55) % 1;
+    G.boardR.face.emissiveIntensity = G.boardL.face.emissiveIntensity = 0.75 + 0.25 * Math.sin(t * 6);
   }
   function drawPads(s, t) {
     let n = 0;
@@ -2085,6 +2293,12 @@ body.rc .bd{display:none!important}
 .rc-turn.hot em{color:#ffe08a;font-weight:900}
 @keyframes rc-tn{to{transform:translateX(3px)}}
 @keyframes rc-hot{50%{box-shadow:0 0 22px #ff3030}}
+.rc-off{left:50%;top:34%;transform:translateX(-50%);display:grid;grid-template-columns:auto auto;align-items:center;gap:2px 12px;padding:8px 18px 8px 14px;border-radius:16px;background:rgba(8,12,22,.82);border:2px solid #7fe0ff;color:#7fe0ff;pointer-events:none;white-space:nowrap;z-index:7}
+.rc-off b{grid-row:1/4;font-size:2.6rem;line-height:1;transition:transform .15s;text-shadow:0 0 14px currentColor}
+.rc-off span{font-size:1.05rem;font-weight:900;color:#fff}
+.rc-off em{font-style:normal;font-size:.8rem;font-weight:700}
+.rc-off small{font-size:.7rem;color:#fff;opacity:.85}
+.rc-off.hot{border-color:#ffb020;color:#ffb020;animation:rc-hot .5s steps(2) infinite}
 .rc-edge{top:0;bottom:0;width:22vw;opacity:0;pointer-events:none;transition:opacity .08s}
 .rc-edge.l{left:0;background:linear-gradient(90deg,rgba(255,70,40,.75),rgba(255,160,40,.25) 45%,transparent)}
 .rc-edge.r{right:0;background:linear-gradient(270deg,rgba(255,70,40,.75),rgba(255,160,40,.25) 45%,transparent)}
@@ -2146,13 +2360,15 @@ body.rc .bd{display:none!important}
     const shoutEl = mk("rc-shout", "rc-shout", "");
     const turnEl = mk("rc-turn", "rc-turn", "");
     turnEl.hidden = true;
+    const offEl = mk("rc-off", "rc-off", "");
+    offEl.hidden = true;
     const edge = [mk("rc-edgeL", "rc-edge l", ""), mk("rc-edgeR", "rc-edge r", "")];
     list.style.height = R.length * 27 + "px";
     if (!right) (list.style.position = "absolute"), (list.style.right = "8px"), (list.style.top = "330px");
     mk("rc-gauge", "rc-gauge", `<div class="rc-gw"><svg viewBox="0 0 132 110"><defs><linearGradient id="rc-gg" x1="0" x2="1"><stop offset="0" stop-color="#4fd8ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient><linearGradient id="rc-gb" x1="0" x2="1"><stop offset="0" stop-color="#ffd23d"/><stop offset="1" stop-color="#ff4f6a"/></linearGradient></defs><path d="M16 96 A54 54 0 1 1 116 96" fill="none" stroke="rgba(10,14,24,.7)" stroke-width="15" stroke-linecap="round"/><path id="rc-arc" d="M16 96 A54 54 0 1 1 116 96" fill="none" stroke="url(#rc-gg)" stroke-width="11" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/></svg><div class="v" id="rc-kmh">0</div><div class="u">km/h</div><div class="sm" title="スタミナ"><u id="rc-stb"></u></div><div class="dr" id="rc-draft"><u id="rc-dbar"></u></div></div><div class="rc-big" id="rc-big"><b id="rc-pos">${R.length}</b><small>位</small><span class="of">/ ${R.length}人</span></div><div class="rc-st" id="rc-st"></div>`);
     const cd = mk("rc-cd", "rc-cd", `<div class="lights"><i></i><i></i><i></i></div><div class="n" id="rc-cdn"></div>`);
     cd.hidden = true;
-    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, edge, feed: fd, stb: hud.querySelector("#rc-stb") };
+    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, edge, feed: fd, stb: hud.querySelector("#rc-stb") };
     for (const row of el.rows) (row._em = row.querySelector("em")), (row._fx = row.querySelector(".fx"));
     // ◀ ▶ とアイテムのボタン(こぐ・ブレーキの上の段。タッチの端末だけ出る)
     const ctrl = hud.querySelector(".ct-ctrl");
@@ -2265,6 +2481,22 @@ body.rc .bd{display:none!important}
           el.turn.innerHTML = `<b>${dir > 0 ? "▶▶" : "◀◀"}</b><span>${dir > 0 ? "右" : "左"}カーブ ${dist}m</span><em>${hot ? "ブレーキ! / ドリフト" : "目安 " + Math.round(vOk * 3.6) + "km/h"}</em>`;
         }
       }
+    }
+    // コースの道から外れているとき: コースの向き(矢じるし)と、あと何mで戻されるかを出す(分かれ道で、知らないうちに外れないように)
+    {
+      const off = M.free && !M.crash && cdT <= 0 ? M.outBy || 0 : 0, show = off > 5;
+      let sig4 = "";
+      if (show) {
+        // 少し先(20m)のコースの点が、自分から見てどちらにあるか
+        const q = C.riderPos(Math.min(RL, M.along + 20), 0.5), dx = q.x - M.fx, dz = q.z - M.fz, hx = Math.cos(M.fyaw), hz = Math.sin(M.fyaw);
+        const ang = Math.round((Math.atan2(hx * dz - hz * dx, hx * dx + hz * dz) * 180) / Math.PI / 10) * 10;
+        sig4 = ang + ":" + Math.round(off / 2) + (off > 25 ? "!" : "");
+        if (L.off !== sig4) {
+          el.off.className = "rc-off rc-b" + (off > 25 ? " hot" : "");
+          el.off.innerHTML = `<b style="transform:rotate(${ang}deg)">▲</b><span>コースは こちら</span><em>${off > 25 ? `あと${Math.max(0, 40 - off).toFixed(0)}mはなれると、コースへ戻します` : `コースの道から ${off.toFixed(0)}m`}</em>`;
+        }
+      }
+      if (L.off !== sig4) (L.off = sig4), (el.off.hidden = !show);
     }
     const st = (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
     if (L.st !== st) (el.st.textContent = st), (L.st = st);
@@ -2609,7 +2841,7 @@ body.rc .bd{display:none!important}
       }
     },
     // 試験・開発用
-    _st: () => ({ R, rows, pads, cones, shots, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick }),
+    _st: () => ({ R, rows, pads, cones, shots, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg }),
     _assist: (v) => (assist = !!v),
     _pos: (a, sd) => C.riderPos(a, sd),
     _bike: (k) => BIKES[k] && R.length && ((R[0].bike = k), (R[0].bk = perfOf(BIKES[k].st))),
