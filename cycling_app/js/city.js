@@ -10366,21 +10366,94 @@ const City = (() => {
         g.userData.size = [0.75, 0.75];
         return g;
       };
+      // 車の形: 実在の車種(js/cars.js。実際の寸法から作った形・エンブレム・車名・ナンバー)。
+      // cars.js が読めなかったときだけ、上の「名前のない形」(sedan・hatch など)で間に合わせる
+      const pool = []; // { g 形, kind 種類, w 出やすさ }
+      let real = null;
+      try {
+        if (typeof Cars !== "undefined") real = Cars.build(THREE, { small: typeof innerWidth === "number" && innerWidth < 900 });
+      } catch (e) {
+        console.error(e);
+        real = null;
+      }
+      if (real)
+        for (const e of real.list) {
+          // ヘッドライトが路面を照らす光(夕方と夜)
+          const beam = new THREE.Mesh(beamG, beamM);
+          beam.position.set(e.md.L / 2 + 4.2, 0.06, 0);
+          beam.userData.beam = true;
+          beam.visible = false;
+          e.g.add(beam);
+          pool.push({ g: e.g, kind: e.md.kind, w: e.w });
+        }
+      const has = (k) => pool.some((p) => p.kind === k);
+      const gen = (kind, mk) => {
+        if (has(kind) || (real && kind === "suv")) return;
+        for (const g of mk()) pool.push({ g, kind, w: 1 });
+      };
+      gen("sedan", () => [sedan(0xf2f2ee), sedan(0x24272c), sedan(0x9aa3ab), sedan(0x7a1c22)]);
+      gen("compact", () => [hatch(0xe8e9e6), hatch(0x2c5f9e), hatch(0xb9bfc4)]);
+      gen("kei", () => [kei(0xdfe7ee), kei(0xf0d9a8), kei(0x8fb7a8)]);
+      gen("minivan", () => [van(0xf4f4f1), van(0x30343a)]);
+      gen("suv", () => [suv(0x1e2226), suv(0xe6e6e2)]);
+      gen("ktruck", () => [ktruck(0xf1f1ee)]);
+      gen("truck", () => [box2t(0x3a6ea8)]);
+      gen("taxi", () => [sedan(0x16181b, 0x3ec46a), sedan(0xe9c43a, 0xffffff), sedan(0x1d4f3c, 0xffe27a)]);
+      // 道の広さで、出やすい種類を変える: [狭い道(5.5m未満), 2車線, 広い道(9m以上)]。
+      // 軽・小型車は住宅地の道、タクシー・バン・トラックは広い道。スポーツカーはめったに出ない(広い道で少し)
+      const MIX = { kei: [4, 2.5, 1.6], compact: [2.5, 2.2, 1.8], sedan: [1.2, 1.8, 2], minivan: [0.8, 1.5, 1.8], suv: [0.8, 1.2, 1.4], taxi: [0.4, 1.4, 2.2], van: [0.6, 1.2, 1.5], ktruck: [1.2, 0.5, 0.25], truck: [0.15, 0.8, 1.5], sport: [0.03, 0.12, 0.3] };
+      const sum = {};
+      for (const p of pool) sum[p.kind] = (sum[p.kind] || 0) + p.w;
+      for (const p of pool) p.wk = (MIX[p.kind] || [1, 1, 1]).map((m) => (m * p.w) / sum[p.kind]);
+      // 駐車場に並べる車(Land が cars の先頭16個を使う): ふつうの乗用車・バン・軽トラックを、出やすい順に。タクシーやスポーツカーは後ろへ
+      const PARK = { kei: 1, compact: 1, sedan: 1, minivan: 1, suv: 1, van: 1, ktruck: 1 };
+      const park = pool.filter((p) => PARK[p.kind]).sort((a, b) => b.wk[1] - a.wk[1]).slice(0, 16), rest = pool.filter((p) => !park.includes(p));
       tpl = {
-        cars: [sedan(0xf2f2ee), sedan(0x24272c), sedan(0x9aa3ab), sedan(0x7a1c22), hatch(0xe8e9e6), hatch(0x2c5f9e), hatch(0xb9bfc4), kei(0xdfe7ee), kei(0xf0d9a8), kei(0x8fb7a8), van(0xf4f4f1), van(0x30343a), suv(0x1e2226), suv(0xe6e6e2), ktruck(0xf1f1ee), box2t(0x3a6ea8),
-          sedan(0x16181b, 0x3ec46a), sedan(0xe9c43a, 0xffffff), sedan(0x1d4f3c, 0xffe27a)],
-        person, blob, useBlob,
+        cars: [...park, ...rest].map((p) => p.g),
+        pool, person, blob, useBlob,
       };
       return tpl;
+    }
+    // 道の幅 W(m)に合わせて、車を1台えらぶ
+    function pickCar(W) {
+      const pool = templates().pool, c = W < 5.5 ? 0 : W < 9 ? 1 : 2;
+      let tot = 0;
+      for (const p of pool) tot += p.wk[c];
+      let r = rnd() * tot;
+      for (const p of pool) if ((r -= p.wk[c]) <= 0) return p;
+      return pool[pool.length - 1];
+    }
+    // ハザードランプ(4すみのオレンジの灯り)。レースで選手とぶつかった車が点滅させる(js/race.js が userData.rcHaz の visible を切りかえる)。
+    // 車種ごとの大きさに合わせて、1台につき1つの形で用意しておく(ふだんは見えない)
+    const hazG = new Map();
+    let hazM = null;
+    function hazard(obj) {
+      const THREE = T(), md = obj.userData.model;
+      if (!md) return;
+      if (!hazG.has(md.id)) {
+        const parts = [], b = new THREE.BoxGeometry(0.1, 0.09, 0.26);
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push({ geo: b, m: new THREE.Matrix4().makeTranslation(sx * (md.L / 2 - 0.03), md.kind === "sport" ? 0.62 : 0.78, sz * (md.W / 2 - 0.2)), c: 0xffffff });
+        hazG.set(md.id, merge(parts));
+      }
+      if (!hazM) hazM = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.9, 0.1), toneMapped: false });
+      const hz = new THREE.Mesh(hazG.get(md.id), hazM);
+      hz.visible = false;
+      obj.add(hz);
+      obj.userData.rcHaz = hz;
     }
     function spawn(kind, along, dir) {
       const THREE = T();
       const t = templates();
       let obj, v, w;
+      let model = null;
       if (kind === "car") {
-        obj = t.cars[Math.floor(rnd() * t.cars.length)].clone();
-        v = (dir > 0 ? 34 + rnd() * 12 : 30 + rnd() * 12) * KM;
-        w = 1.75;
+        // 走っている道の広さに合った車種を出す。ナンバーは1台ごとにちがう番号
+        const rr = Roads.ride(along), pk = pickCar(rr ? rr.W : 4);
+        obj = pk.g.clone();
+        model = obj.userData.model || { id: "", maker: "", name: "", kind: pk.kind };
+        if (obj.userData.model) (Cars.newPlate(obj, rnd), hazard(obj));
+        v = (dir > 0 ? 34 + rnd() * 12 : 30 + rnd() * 12) * KM * (pk.kind === "truck" || pk.kind === "ktruck" ? 0.92 : pk.kind === "sport" ? 1.06 : 1);
+        w = model.W || 1.75;
       } else if (kind === "ped") {
         const cp = Crowd.ped(rnd);
         let vk = 1;
@@ -10410,6 +10483,7 @@ const City = (() => {
       }
       scene.add(obj);
       const e = { kind, dir, along, v, w, obj, lane: rnd(), rel0: null, seen: false };
+      if (model) e.model = model; // 車種(メーカー・車名・種類)。ほかの所が名前を出すときに使える
       list.push(e);
       return e;
     }
