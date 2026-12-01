@@ -780,14 +780,16 @@ const Cars = (() => {
       l2.dispose();
     }
   }
-  // 室内: 床(暗い箱)・座席・ダッシュボード・ハンドル(右)・運転している人
+  // 室内: 床(暗い箱)・座席・ダッシュボード・ハンドル(右)・運転している人。
+  // I.B(車体)を渡すと、屋根・ガラス・壁から物が突き出ないように、高さ・幅・前後の位置を車体に合わせる
   function interior(trim, I, rnd) {
-    const dk = rgb(0x1b1c1f), seat = rgb(I.seat || 0x34363b), seat2 = rgb(I.seat2 || 0x2a2c30);
+    const dk = rgb(0x1b1c1f), seat = rgb(I.seat || 0x34363b), seat2 = rgb(I.seat2 || 0x2a2c30), B = I.B, roof = B ? B.top : null;
     const X = (xf) => I.L / 2 - xf;
     addGeo(trim, box(I.x1 - I.x0, I.floor - 0.2, I.w * 2), M4(X((I.x0 + I.x1) / 2), (I.floor + 0.2) / 2, 0), { col: dk });
-    for (const [xf, n] of I.rows) {
+    const rows = I.rows.map(([xf, n]) => [Math.min(xf, I.x1 - 0.44), n]); // 背もたれが、室内の後ろの壁から出ないように
+    for (const [xf, n] of rows) {
       // 屋根やガラスから座席が突き出ないように、屋根の低い所では背もたれを低くする(ヘッドレストは入るときだけ)
-      const room = I.roof ? I.roof(xf + 0.36) - 0.1 - I.floor : 9, hb = Math.max(0.16, Math.min(0.56, room - 0.02));
+      const room = roof ? roof(xf + 0.36) - 0.1 - I.floor : 9, hb = Math.max(0.16, Math.min(0.56, room - 0.02));
       for (let k = 0; k < n; k++) {
         const z = n === 1 ? I.w * 0.48 : n === 2 ? (k ? -1 : 1) * I.w * 0.48 : (k - 1) * I.w * 0.62;
         addGeo(trim, box(0.46, 0.13, n === 3 ? 0.4 : 0.44), M4(X(xf), I.floor + 0.06, z), { col: seat2 });
@@ -795,12 +797,15 @@ const Cars = (() => {
         if (room > 0.8) addGeo(trim, box(0.09, 0.16, 0.22), M4(X(xf + 0.33), I.floor + 0.73, z), { col: seat2 });
       }
     }
-    const d = I.rows[0][0], zd = I.w * 0.48;
+    const d = rows[0][0], zd = I.w * 0.48;
     // 運転している人の頭が屋根から出ないように、屋根の低い車では体を低くする
-    const fl = I.roof ? Math.min(I.floor, I.roof(d + 0.02) - 0.16 - 0.82) : I.floor;
-    addGeo(trim, box(0.32, 0.2, I.w * 1.9), M4(X(I.dash), I.floor + 0.34, 0), { col: rgb(0x202226) });
+    const fl = roof ? Math.min(I.floor, roof(d + 0.02) - 0.16 - 0.82) : I.floor;
+    // ダッシュボード: 上の面は窓の下の線より少し下・幅は車体の内側まで(前のガラスや横の窓から出ないように)
+    const dTop = B ? Math.min(I.floor + 0.44, B.belt(I.dash) - 0.02) : I.floor + 0.44;
+    const dHalf = B ? Math.min(I.w * 0.95, B.sideZ(I.dash - 0.12, dTop - 0.04) - 0.07) : I.w * 0.95;
+    addGeo(trim, box(0.32, 0.2, dHalf * 2), M4(X(I.dash), dTop - 0.1, 0), { col: rgb(0x202226) });
     const tg = new THREE.TorusGeometry(0.17, 0.02, 5, 14);
-    addGeo(trim, tg, M4(X(d - 0.42), I.floor + 0.45, zd, 0, Math.PI / 2, 0.35), { col: rgb(0x0e0f11) });
+    addGeo(trim, tg, M4(X(d - 0.42), Math.min(fl + 0.45, dTop + 0.14), zd, 0, Math.PI / 2, 0.35), { col: rgb(0x0e0f11) });
     tg.dispose();
     const cap = new THREE.CapsuleGeometry(0.17, 0.3, 3, 8), sp = new THREE.SphereGeometry(0.105, 10, 8), hair = new THREE.SphereGeometry(0.109, 10, 6, 0, 6.3, 0, 1.7);
     const shirt = [0x39445a, 0x5a3d3a, 0x3d4a3c, 0x6a6a6e, 0xd8d8d2, 0x23262b][Math.floor(rnd() * 6)];
@@ -931,7 +936,7 @@ const Cars = (() => {
       K.hline(0.7, 3.3, 0.975, { z: 0 }); // 窓の下のふち
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(0.93), 1.06, sd * 0.74, sd, { arm: 0.05 });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "cap", n: 9, slot: true, face: "#c2c7cc", dark: "#3b3f45", hub: 0.2 })));
-      interior(parts.trim, { L: S.L, x0: 0.78, x1: 3.3, w: 0.6, floor: 0.6, rows: [[1.38, 2], [2.4, 2]], dash: 0.98, roof: K.B.top }, ctx.rnd);
+      interior(parts.trim, { L: S.L, x0: 0.78, x1: 3.3, w: 0.6, floor: 0.6, rows: [[1.38, 2], [2.4, 2]], dash: 0.98, B: K.B }, ctx.rnd);
       const cg = new THREE.ConeGeometry(0.014, 0.12, 6);
       addGeo(parts.trim, cg, M4(K.X(3.0), 1.82, 0, 0, 0, 0.5), { col: rgb(0x101113) });
       cg.dispose();
@@ -995,7 +1000,7 @@ const Cars = (() => {
       K.handle(2.28, 0.88);
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(1.5), 1.0, sd * 0.86, sd, { arm: 0.06 });
       K.wheels(ctx.cell(160, 160, wheelArt({ style: "slant", n: 10, face: "#c5cacf", dark: "#141517", rim: "#1c1d20", hub: 0.2, wd: 0.085 })), { disc: 0x6a6e73 });
-      interior(parts.trim, { L: S.L, x0: 1.3, x1: 3.75, w: 0.68, floor: 0.44, rows: [[2.25, 2], [3.12, 2]], dash: 1.78, roof: K.B.top }, ctx.rnd);
+      interior(parts.trim, { L: S.L, x0: 1.3, x1: 3.75, w: 0.68, floor: 0.44, rows: [[2.25, 2], [3.12, 2]], dash: 1.78, B: K.B }, ctx.rnd);
     },
   });
 
@@ -1049,7 +1054,7 @@ const Cars = (() => {
       K.handle(2.95, 0.93);
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(1.44), 1.0, sd * 0.825, sd, { arm: 0.06 });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "cap", n: 7, slot: true, face: "#bcc1c6", dark: "#2c2f34", hub: 0.22 })));
-      interior(parts.trim, { L: S.L, x0: 1.2, x1: 3.62, w: 0.64, floor: 0.47, rows: [[2.0, 2], [2.88, 2]], dash: 1.55, roof: K.B.top }, ctx.rnd);
+      interior(parts.trim, { L: S.L, x0: 1.2, x1: 3.62, w: 0.64, floor: 0.47, rows: [[2.0, 2], [2.88, 2]], dash: 1.55, B: K.B }, ctx.rnd);
     },
   });
 
@@ -1115,7 +1120,7 @@ const Cars = (() => {
       f("side", [[2.2, 1.22], [2.34, 1.22], [2.3, 1.62], [2.24, 1.62]], 0x8d9399, { z: 1 }); // 柱の銀の飾り
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(1.33), 1.3, sd * 0.905, sd, { arm: 0.06, sy: 0.15, sz: 0.22 });
       K.wheels(ctx.cell(160, 160, wheelArt({ style: "twin", n: 10, face: "#cfd3d7", dark: "#17181a", rim: "#b9bec3", hub: 0.2, gap: 0.085 })));
-      interior(parts.trim, { L: S.L, x0: 1.05, x1: 4.85, w: 0.76, floor: 0.82, rows: [[1.8, 2], [2.9, 2], [3.9, 3]], dash: 1.34, roof: K.B.top }, ctx.rnd);
+      interior(parts.trim, { L: S.L, x0: 1.05, x1: 4.85, w: 0.76, floor: 0.82, rows: [[1.8, 2], [2.9, 2], [3.9, 3]], dash: 1.34, B: K.B }, ctx.rnd);
     },
   });
 
@@ -1185,7 +1190,7 @@ const Cars = (() => {
       addGeo(parts.trim, box(0.05, 0.03, 0.2), M4(lx, ly - 0.075, 0), { col: rgb(0x101113) });
       for (const s of [1, -1]) quadAt(parts.trim, [lx + s * 0.068, ly, 0], [s, 0, 0], 0.26, 0.105, tx);
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "cap", n: 10, slot: true, face: "#c4c9ce", dark: "#3b3f45", hub: 0.24 })));
-      interior(parts.trim, { L: S.L, x0: 1.1, x1: 4.2, w: 0.64, floor: 0.66, rows: [[1.9, 2], [3.0, 2]], dash: 1.45, roof: K.B.top, shirt: 0xeeeeea, cap: 0x23252a }, ctx.rnd);
+      interior(parts.trim, { L: S.L, x0: 1.1, x1: 4.2, w: 0.64, floor: 0.66, rows: [[1.9, 2], [3.0, 2]], dash: 1.45, B: K.B, shirt: 0xeeeeea, cap: 0x23252a }, ctx.rnd);
     },
   });
 
@@ -1243,7 +1248,7 @@ const Cars = (() => {
       K.handle(2.0, 0.98, { hex: 0x101113, side: -1 });
       for (const sd of [1, -1]) mirror(parts.body, parts.trim, K.X(0.74), 1.24, sd * 0.84, sd, { black: true, arm: 0.06, sy: 0.2, sz: 0.2, sx: 0.1 });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "steel", n: 8, face: "#b3b8bd", dark: "#1c1d20", rim: "#b3b8bd", hub: 0.3, hubCol: "#17181a", hole: 0.075, holeL: 0.075, nuts: 6 })));
-      interior(parts.trim, { L: S.L, x0: 0.6, x1: 4.6, w: 0.7, floor: 0.9, rows: [[1.3, 2], [2.4, 3]], dash: 0.8, roof: K.B.top }, ctx.rnd);
+      interior(parts.trim, { L: S.L, x0: 0.6, x1: 4.6, w: 0.7, floor: 0.9, rows: [[1.3, 2], [2.4, 3]], dash: 0.8, B: K.B }, ctx.rnd);
     },
   });
 
@@ -1328,7 +1333,7 @@ const Cars = (() => {
       truckTail(K, 3.385, 0.55, 0.5, 0.22);
       K.plates("y4", 0.48, 0, { rearAt: [K.X(3.396), 0.44, 0] });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "steel", n: 6, face: "#1c1d20", dark: "#08080a", rim: "#1c1d20", hub: 0.26, hubCol: "#b9bdc2", hole: 0.07, holeL: 0.08, nuts: 4 })));
-      interior(trim, { L: S.L, x0: 0.25, x1: 1.22, w: 0.6, floor: 0.76, rows: [[0.95, 2]], dash: 0.4, roof: K.B.top }, ctx.rnd);
+      interior(trim, { L: S.L, x0: 0.25, x1: 1.22, w: 0.6, floor: 0.76, rows: [[0.95, 2]], dash: 0.4, B: K.B }, ctx.rnd);
     },
   });
 
@@ -1400,7 +1405,7 @@ const Cars = (() => {
       }
       K.plates(o.plate || "g4", 0.57, 0, { rearAt: [K.X(4.685), 0.6, -0.3] });
       K.wheels(ctx.cell(128, 128, wheelArt({ style: "steel", n: 6, face: "#d6d8da", dark: "#1c1d20", rim: "#d6d8da", hub: 0.36, hubCol: "#c2c5c8", hole: 0.085, holeL: 0.1, nuts: 6 })), { dual: true, inset: 0.05 });
-      interior(trim, { L: S.L, x0: 0.25, x1: 1.56, w: 0.66, floor: 1.0, rows: [[1.0, 2]], dash: 0.42, roof: K.B.top }, ctx.rnd);
+      interior(trim, { L: S.L, x0: 0.25, x1: 1.56, w: 0.66, floor: 1.0, rows: [[1.0, 2]], dash: 0.42, B: K.B }, ctx.rnd);
     },
   });
   def(elf({ id: "elf", box: 0xeeeeea, colors: [[0xf3f3ef, null, 3, "ホワイト(白い箱)"]], share: 0.55 }));
@@ -1481,7 +1486,7 @@ const Cars = (() => {
       for (const sd of [1, -1]) mirror(body, trim, K.X(1.72), 0.99, sd * 0.86, sd, { arm: 0.08, sy: 0.11, sz: 0.2 });
       const wa = { style: "spoke", n: 15, wd: 0.05, face: "#9da3a9", dark: "#0e0f11", rim: "#8d9399", hub: 0.15 };
       K.wheels(ctx.cell(160, 160, wheelArt(wa)), { caliper: 0xc98a1c, disc: 0x7a7e83 });
-      interior(trim, { L: S.L, x0: 1.6, x1: 3.5, w: 0.66, floor: 0.4, rows: [[2.45, 2], [3.2, 2]], dash: 1.95, roof: K.B.top }, ctx.rnd);
+      interior(trim, { L: S.L, x0: 1.6, x1: 3.5, w: 0.66, floor: 0.4, rows: [[2.45, 2], [3.2, 2]], dash: 1.95, B: K.B }, ctx.rnd);
     },
   });
 
@@ -1534,7 +1539,7 @@ const Cars = (() => {
       K.handle(2.76, 0.86);
       for (const sd of [1, -1]) mirror(body, trim, K.X(1.95), 0.97, sd * 0.84, sd, { black: true, arm: 0.08, sy: 0.1, sz: 0.19 });
       K.wheels(ctx.cell(160, 160, wheelArt({ style: "twin", n: 5, face: "#cfd3d7", dark: "#141517", edge: "#141517", rim: "#1a1b1e", hub: 0.18, gap: 0.2 })), { caliper: 0xc81e24, disc: 0x7a7e83 });
-      interior(trim, { L: S.L, x0: 1.8, x1: 3.2, w: 0.64, floor: 0.36, rows: [[2.6, 2]], dash: 2.08, roof: K.B.top }, ctx.rnd);
+      interior(trim, { L: S.L, x0: 1.8, x1: 3.2, w: 0.64, floor: 0.36, rows: [[2.6, 2]], dash: 2.08, B: K.B }, ctx.rnd);
     },
   });
 
@@ -1594,7 +1599,7 @@ const Cars = (() => {
       for (const sd of [1, -1]) mirror(body, trim, K.X(1.62), 0.96, sd * 0.82, sd, { arm: 0.07, sy: 0.1, sz: 0.19 });
       const wa = { style: "twin", n: 5, face: "#d0d4d8", dark: "#2c2f33", edge: "#3a3d42", rim: "#c9cdd1", hub: 0.17, gap: 0.17, cap: "#c9a23a" };
       K.wheels(ctx.cell(160, 160, wheelArt(wa)), { caliper: 0x17181a, disc: 0x7a7e83 });
-      interior(trim, { L: S.L, x0: 1.5, x1: 3.1, w: 0.62, floor: 0.38, rows: [[2.3, 2]], dash: 1.85, roof: K.B.top }, ctx.rnd);
+      interior(trim, { L: S.L, x0: 1.5, x1: 3.1, w: 0.62, floor: 0.38, rows: [[2.3, 2]], dash: 1.85, B: K.B }, ctx.rnd);
     },
   });
 
