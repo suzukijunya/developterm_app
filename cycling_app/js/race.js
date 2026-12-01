@@ -68,6 +68,22 @@ const Race = (() => {
     };
   }
   const CTL = { ped: 0, brake: false, sprint: false, auto: false, free: false, vmax: 99 };
+  // ハンドルを持つ位置(本物のロードバイクと同じ考え方)。走っている間、いつでも切りかえられる(Q・画面のボタン)。全員同じ決まり:
+  //   下ハン(pos = 1): 体を低くして空気の抵抗を減らす(−10% → 平地で約 +3.5% 速い)。体がきゅうくつなので、スタミナの戻りは遅い(×0.45)。ハンドルは少し重い
+  //   ブラケット(pos = 0): 体を起こす。空気の抵抗が増えて(+6%)最高速は落ちるが、スタミナがはっきり速く戻る(×1.8)。ハンドルは軽く、前も見やすい
+  // 攻めるとき・下り・人の後ろにつくときは下ハン、回復したいときはブラケット。スプリントはどちらでもできる(下ハンの方が伸びる)
+  const POS = [
+    { name: "ブラケット", cda: 1.06, rec: 1.8, steer: 1.05, note: "回復 ×1.8 ・ 空気抵抗 +6%" },
+    { name: "下ハン", cda: 0.9, rec: 0.45, steer: 0.9, note: "空気抵抗 −10% ・ 回復 ×0.45" },
+  ];
+  let myPos = 0;
+  function togglePos() {
+    const M = R[0], s = C && C.sim;
+    if (!on || !M || !s || s.paused || s.done) return;
+    M.pos = myPos = M.pos ? 0 : 1;
+    snd("pos");
+    pop(`${POS[M.pos].name}: ${POS[M.pos].note}`, M.pos ? "#7fe0ff" : "#7dffb0");
+  }
   // ギア(前2枚 × 後ろ11枚の、よくある組み合わせ)。ケイデンス(1分間の回転数)が 80〜100 におさまるように、自動で変速する(スプリント中は 92〜112)。
   // ケイデンス = 速さ ÷ (タイヤの外周 × ギア比) × 60。変速の一瞬(後ろ0.18秒・前0.35秒)は、こぐ力が少し抜ける。自分のバイクだけ(計器に出す)
   const RINGS = [50, 34], COGS = [11, 12, 13, 14, 15, 17, 19, 21, 23, 25, 28], CIRC = 2.105;
@@ -127,7 +143,7 @@ const Race = (() => {
   let G = null;
 
   function mkRacer(kind, name, css) {
-    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
+    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, inC: false, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
   }
   const isMe = (r) => r.kind === "me";
   const sfxOn = () => !!(C && C.$("ct-bgm") && C.$("ct-bgm").checked);
@@ -160,6 +176,7 @@ const Race = (() => {
     R[0].bk = perfOf(statsOf(pick));
     lastKm = false;
     R[0].side = 0.15;
+    R[0].pos = myPos; // 持つ位置は、やり直しても覚えている
     for (let i = 0; i < N_AI; i++) {
       const d = AI_DEF[i], r = mkRacer("ai", d.name, d.css);
       (r.pw = d.pw), (r.react = d.react), (r.aggr = d.aggr), (r.bike = d.bike), (r.bk = perfOf(BIKES[d.bike].st));
@@ -200,6 +217,8 @@ const Race = (() => {
   // ジャージの柄(胸と腰の2本の帯・肩の色)とヘルメットの色を、選手ごとに(このアプリのオリジナルの柄。ロゴは描かない)
   function kit(b, d) {
     const THREE = C.THREE;
+    // 上半身の物(帯・ヘルメット)は、腰を軸に倒れる入れ物(b.up)に入れる
+    const hp = b.up && b.up.userData.hip, addU = (m) => (hp ? ((m.position.x -= hp[0]), (m.position.y -= hp[1]), b.up.add(m)) : b.g.add(m));
     const accM = new THREE.MeshStandardMaterial({ color: d.acc, roughness: 0.5, metalness: 0.1 });
     const kitM = new THREE.MeshStandardMaterial({ color: d.kit, roughness: 0.35, metalness: 0.25 });
     const A = new THREE.Vector3(-0.16, 0.98, 0), B = new THREE.Vector3(0.3, 1.33, 0), ax = B.clone().sub(A), L = ax.length();
@@ -210,7 +229,7 @@ const Race = (() => {
       band.position.copy(A).addScaledVector(ax, L * u);
       band.quaternion.copy(q);
       band.scale.z = 1.26;
-      b.g.add(band);
+      addU(band);
     }
     // ヘルメット: 選手の色の殻に、まん中の1本線
     const shell = new THREE.Mesh(new THREE.SphereGeometry(0.121, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), kitM);
@@ -219,7 +238,7 @@ const Race = (() => {
     const stripe = new THREE.Mesh(new THREE.SphereGeometry(0.124, 14, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), accM);
     stripe.position.copy(shell.position);
     stripe.scale.set(1.27, 1, 0.22);
-    b.g.add(shell, stripe);
+    addU(shell), addU(stripe);
   }
   // 乗り手の形(約55個の部品)のうち、こぐ動きで動かない部品を、同じ材質ごとに1つにまとめる(描く命令を約55→約17に)。
   // 動く部品は、pose を1回動かして位置が変わったもので見分ける(脚・クランク)。車輪は回るので、車輪ごとにまとめる
@@ -690,6 +709,7 @@ const Race = (() => {
       if (isMe(r)) snd("boost"), pop("追い風!", "#7fe0ff");
     } else if (k === "gel") {
       r.boostT = Math.max(r.boostT, 1.2);
+      r.st = 1;
       if (isMe(r)) (s.stamina = 1), snd("gel"), pop("エナジージェル! スタミナ満タン", "#ffb84d");
     } else if (k === "draft") {
       const t = aheadOf(r, 140);
@@ -954,8 +974,9 @@ const Race = (() => {
     }
     const g = isMe(r) ? s.grade : C.Terrain.grade(r.along);
     const spr = c.sprint && c.ped && !c.brake && r.st > 0.02;
-    r.stRate = spr ? -1 / B.drainT : r.st < 1 ? 1 / B.recT : 0; // スタミナの増え方(1秒あたり。計器に出す)
-    r.st = spr ? Math.max(0, r.st - dt / B.drainT) : Math.min(1, r.st + dt / B.recT);
+    const ps = POS[r.pos ? 1 : 0], rec = ps.rec / B.recT;
+    r.stRate = spr ? -1 / B.drainT : r.st < 1 ? rec : 0; // スタミナの増え方(1秒あたり。計器に出す)
+    r.st = spr ? Math.max(0, r.st - dt / B.drainT) : Math.min(1, r.st + dt * rec);
     r.sprNow = spr;
     let P = c.brake || !c.ped ? 0 : (spr ? B.sprP : 270) * r.pwK;
     if (isMe(r)) {
@@ -964,7 +985,7 @@ const Race = (() => {
     }
     r.P = P;
     const slip = r.drafting && r.draftCD <= 0;
-    let a = (P * (1 + B.low * Math.max(0, 1 - r.v / 11))) / Math.max(r.v, 1.2) / B.mass - (0.6 * B.cda * (slip ? 0.8 : 1) * r.v * r.v) / B.mass - (r.v > 0.05 ? 0.049 : 0) - 9.81 * (g / 100);
+    let a = (P * (1 + B.low * Math.max(0, 1 - r.v / 11))) / Math.max(r.v, 1.2) / B.mass - (0.6 * B.cda * ps.cda * (slip ? 0.8 : 1) * r.v * r.v) / B.mass - (r.v > 0.05 ? 0.049 : 0) - 9.81 * (g / 100);
     if (c.brake) a -= 4.5;
     if ((r.cvT -= dt) <= 0) (r.cvT = 0.1), (r.cv = C.cornerV(r.along, r.side) * B.gripV);
     // 自動でブレーキをかける人(ハンドル補助あり・ほかの選手)は、曲がれる速さをこえてまでダッシュしない
@@ -1001,7 +1022,7 @@ const Race = (() => {
       M.fom = 0;
     } else {
       M.uS += (u - M.uS) * Math.min(1, dt * 9);
-      const wmax = Math.min(2.3 * B.steer, (GRIP * 0.75 * B.grip * (M.drift ? 1.35 : 1) * (M.wobT > 0 ? 0.8 : 1)) / Math.max(M.v, 0.5));
+      const wmax = Math.min(2.3 * B.steer * POS[M.pos ? 1 : 0].steer, (GRIP * 0.75 * B.grip * (M.drift ? 1.35 : 1) * (M.wobT > 0 ? 0.8 : 1)) / Math.max(M.v, 0.5));
       M.fom = M.uS * wmax;
       M.fyaw += M.fom * dt;
       // グリップいっぱいで曲がっている間は、タイヤが鳴って、砂ぼこりが出る
@@ -1295,7 +1316,7 @@ const Race = (() => {
     r.eT = e;
     const k = e > 0 ? 1 - D.down * Math.min(1, e / 40) - Math.max(0, Math.min(1, (e - 80) / 150)) * 0.12 : 1 + D.up * Math.min(1, -e / 40) + Math.max(0, Math.min(1, (-e - 120) / 200)) * 0.15;
     r.pwK = D.k * r.pw * k * (1 + 0.04 * Math.sin(s.t / (19 + r.ix * 4) + r.ix * 1.7));
-    if (!r.crash) aiSprint(r, dt, L, gap);
+    if (!r.crash) aiSprint(r, dt, L, gap), aiPos(r, dt, L);
     const inC = r.cv < 90;
     if (inC && !r.inC) r.mist = rnd() < D.err * (0.4 + r.aggr) ? 1.1 + rnd() * 0.16 : 1;
     r.inC = inC;
@@ -1321,6 +1342,15 @@ const Race = (() => {
     CTL.vmax = vmax;
     ride(r, dt, CTL, s);
     if (r.along >= L - 0.5) (r.done = true), (r.ft = s.t);
+  }
+  // ほかの選手の、ハンドルを持つ位置: 攻める(スプリント・ダッシュ・前を追う)・下り・人の後ろ・ゴール前は下ハン。スタミナが半分を切ったら、ブラケットで回復(9割まで)
+  function aiPos(r, dt, L) {
+    if ((r.posT -= dt) > 0) return;
+    r.posT = 0.5;
+    const attack = r.sprOn || r.boostT > 0 || r.drafting || L - r.along < 500 || C.Terrain.grade(r.along) < -2 || r.eT < -25;
+    if (attack) r.pos = 1;
+    else if (r.pos && r.st < 0.55) r.pos = 0;
+    else if (!r.pos && r.st > 0.9) r.pos = 1;
   }
   // ほかの選手のスプリント: 前の選手を追うとき・後ろから迫られたとき・ゴール前。スタミナ(自分と同じ: 約14秒で空・約45秒で戻る)がある間だけ。
   // 自分よりずっと前にいる選手は、スプリントしない(離れすぎない)
@@ -1423,7 +1453,7 @@ const Race = (() => {
   // 車道の外へ出たらコースアウト。free でなければ、道の中におさまる(やさしい動き)
   function steer(r, dt, u, free) {
     const B = r.bk;
-    const vmax = (1.5 + Math.min(1.5, r.v * 0.12)) * B.steer * (r.drift ? 1.2 : 1);
+    const vmax = (1.5 + Math.min(1.5, r.v * 0.12)) * B.steer * POS[r.pos ? 1 : 0].steer * (r.drift ? 1.2 : 1);
     let want = u != null ? u * vmax : Math.max(-vmax * 0.8, Math.min(vmax * 0.8, (r.tSide - r.side) * 2.6));
     r.under = 0;
     if ((r.krT -= dt) <= 0) (r.krT = isMe(r) ? 0.06 : 0.2), (r.kr = C.riderPos(r.along, r.side).kr || 0);
@@ -1581,6 +1611,13 @@ const Race = (() => {
       r.b.sp = r.boostT > 0 || (r.sprOn && r.st > 0.02);
       leanAdd(r, r.b, real, s.paused ? 0 : r.v);
     }
+    // 持つ位置の見た目: 0.3秒ほどで持ちかえる(b.grip = 0 ブラケット 〜 1 下ハン。city.js の乗り手の姿勢が使う)
+    for (const r of R) {
+      r.posK += ((r.pos ? 1 : 0) - r.posK) * Math.min(1, real * 6);
+      const b = bikeOf(r);
+      if (b) b.grip = r.posK;
+    }
+    C.me.cadO = GEAR.cad * 0.10472; // 自分の脚は、ギアから計算したケイデンスで回す(rad/秒)
     leanAdd(M, C.me, real, s.v);
     leanAdd(R[1], C.rival, real, s.paused ? 0 : R[1].v);
     C.rival.sp = R[1].boostT > 0 || (R[1].sprOn && R[1].st > 0.02);
@@ -1680,6 +1717,8 @@ const Race = (() => {
       cam.rotateZ(-camRoll);
       cam.position.y -= Math.min(0.3, Math.abs(camRoll) * 1.6) * Math.min(1, s.v / 9);
     }
+    // 持つ位置: ブラケットは目線が少し高く(前が見やすい)、下ハンは低い(速く感じる)
+    if (!reduce()) cam.position.y += 0.05 - 0.15 * M.posK;
   }
   let camRoll = 0;
   function leanAdd(r, b, real, v) {
@@ -2340,6 +2379,17 @@ body.rc .bd{display:none!important}
 .rc-stm .bar{grid-column:1/3;position:relative;height:.72em;border-radius:.36em;background:rgba(255,255,255,.13);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.5)}
 .rc-stm .bar u{display:block;height:100%;width:100%;border-radius:.36em;background:linear-gradient(90deg,#ffd23d,#7dffb0);transition:width .15s linear}
 .rc-stm .bar:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1.5px),rgba(6,9,16,.75) calc(10% - 1.5px) 10%)}
+.rc-posr{grid-column:1/3;display:flex;align-items:center;gap:.5em;margin-top:.15em;white-space:nowrap}
+.rc-posr svg{width:3.1em;height:2.9em;overflow:visible;fill:none;stroke:#9fb0c8;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rc-posr svg .bd{stroke:#7dffb0;stroke-width:3.2}
+.rc-posr svg .hd{fill:#7dffb0;stroke:none}
+.rc-posr #rc-posg{transition:transform .25s;transform-origin:18px 20px;transform-box:view-box}
+.rc-posr b{font-size:1.15em;font-weight:900;color:#7dffb0}
+.rc-posr em{font-style:normal;font-size:.8em;font-weight:700;opacity:.8;flex:1}
+.rc-posr .rc-key{font-size:.75em;min-width:1.7em;height:1.6em;padding:0 .4em}
+.rc-posr.dr b{color:#7fe0ff}
+.rc-posr.dr svg .bd{stroke:#7fe0ff}
+.rc-posr.dr svg .hd{fill:#7fe0ff}
 .rc-big{position:relative;display:flex;align-items:flex-end;gap:.25em;padding:0 .5em .1em .3em;font-weight:900;font-style:italic;line-height:.86;white-space:nowrap;transform-origin:100% 100%;paint-order:stroke fill;filter:drop-shadow(0 .25em .5em rgba(0,0,0,.55))}
 .rc-big b{font-size:clamp(64px,7.6em,260px);font-variant-numeric:tabular-nums;-webkit-text-stroke:.045em rgba(8,10,18,.8);paint-order:stroke fill;letter-spacing:-.03em}
 .rc-big .un{display:grid;justify-items:start;gap:.3em;padding-bottom:.55em;font-style:normal}
@@ -2363,7 +2413,9 @@ body.rc .bd{display:none!important}
 @keyframes rc-got{0%{transform:scale(1.35)}100%{transform:scale(1)}}
 /* 操作ガイド(左下)は、右下の計器にかからない幅で折り返す */
 .ct-hud.rc-on .kg{flex-wrap:wrap;row-gap:4px;max-width:calc(100vw - 46 * var(--rcu) - 26px)}
-.ct-hud.rc-on .ct-ctrl .rc-row{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 1.5fr;gap:8px}
+.ct-hud.rc-on .ct-ctrl .rc-row{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 1.2fr 1.3fr;gap:6px}
+.ct-hud.rc-on .rc-posb{background:rgba(20,60,70,.85);border-color:#7fe0ff;font-size:.92rem!important}
+.ct-hud.rc-on .rc-posb small,.ct-hud.rc-on .rc-use small{display:block;font-size:.58rem;opacity:.8}
 .ct-hud.rc-on .ct-ctrl .rc-row .ct-btn{height:52px;font-size:1.25rem}
 .ct-hud.rc-on .rc-use{background:rgba(60,30,90,.85);border-color:#c58bff;font-size:1rem!important}
 .ct-hud.rc-on .rc-use.has{background:rgba(120,60,200,.9);box-shadow:0 0 12px #c58bff}
@@ -2372,7 +2424,7 @@ body.rc .bd{display:none!important}
 .ct-hud.rc-on.kb .ct-banner{bottom:150px!important}
 @media (max-width:899px){.rc-slot{width:64px;height:64px;border-radius:16px}.rc-slot .rc-ic{width:40px;height:40px}.rc-slotw{top:calc(58px + env(safe-area-inset-top))}.rc-list{width:150px}.rc-pbox{min-width:130px}.rc-pbox .d{font-size:1.1rem}}
 /* せまい画面(スマホ・大きく拡大したとき): 計器は速さとスタミナだけにして、順位は大きいまま */
-@media (max-width:760px){.rc-ins{display:none}.rc-cl{grid-template-columns:auto;padding:.5em .6em}.rc-gw{grid-row:auto;width:9.6em;height:7.8em}.rc-gw .v b{font-size:3em}.rc-stm{min-width:0}.rc-big b{font-size:clamp(58px,6.4em,120px)}}
+@media (max-width:760px){.rc-posr em,.rc-posr .rc-key{display:none}.rc-ins{display:none}.rc-cl{grid-template-columns:auto;padding:.5em .6em}.rc-gw{grid-row:auto;width:9.6em;height:7.8em}.rc-gw .v b{font-size:3em}.rc-stm{min-width:0}.rc-big b{font-size:clamp(58px,6.4em,120px)}}
 .rc-list .row s{text-decoration:none;font-size:.56rem;font-weight:700;opacity:.62;letter-spacing:.02em}
 .rc-list .row .fx{position:absolute;right:-22px;top:1px;width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:#ff4f7a;color:#fff;font-size:.74rem;font-weight:900;text-decoration:none;opacity:0;box-shadow:0 0 10px #ff4f7a}
 .rc-list .row.hitfx{animation:rc-rowhit 1.5s ease-out}
@@ -2479,7 +2531,7 @@ body.rc .bd{display:none!important}
       return `<path d="M${(66 + c * r0).toFixed(1)} ${(62 - sn * r0).toFixed(1)}L${(66 + c * r1).toFixed(1)} ${(62 - sn * r1).toFixed(1)}" stroke="rgba(255,255,255,${k % 2 ? 0.28 : 0.6})" stroke-width="${k % 2 ? 1 : 1.6}"/>`;
     }).join("");
     const ARC = "M27.8 100.2 A54 54 0 1 1 104.2 100.2";
-    mk("rc-gauge", "rc-gauge", `<div class="rc-cl"><div class="rc-gw"><svg viewBox="0 0 132 110"><defs><linearGradient id="rc-gg" x1="0" x2="1"><stop offset="0" stop-color="#4fd8ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient><linearGradient id="rc-gb" x1="0" x2="1"><stop offset="0" stop-color="#ffd23d"/><stop offset="1" stop-color="#ff4f6a"/></linearGradient></defs><path d="${ARC}" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="9" stroke-linecap="round"/><path id="rc-arc" d="${ARC}" fill="none" stroke="url(#rc-gg)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>${ticks}</svg><div class="v"><b id="rc-kmh">0</b><small>km/h</small></div><div class="dr" id="rc-draft" title="スリップストリーム"><u id="rc-dbar"></u></div></div><div class="rc-ins"><div class="i"><small>CADENCE</small><b><span id="rc-cad">0</span><em>rpm</em></b></div><div class="i" id="rc-gearb"><small>GEAR</small><b id="rc-gear">50×17</b></div><div class="i"><small>POWER</small><b><span id="rc-pw">0</span><em>W</em></b></div></div><div class="rc-stm"><span class="lb">STAMINA</span><span class="rt" id="rc-strate">+0.0%/秒</span><div class="bar" title="スタミナ"><u id="rc-stb"></u></div></div></div><div class="rc-big" id="rc-big"><b id="rc-pos">${R.length}</b><span class="un"><small>位</small><span class="of">/ ${R.length}人</span></span></div><div class="rc-st" id="rc-st"></div>`);
+    mk("rc-gauge", "rc-gauge", `<div class="rc-cl"><div class="rc-gw"><svg viewBox="0 0 132 110"><defs><linearGradient id="rc-gg" x1="0" x2="1"><stop offset="0" stop-color="#4fd8ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient><linearGradient id="rc-gb" x1="0" x2="1"><stop offset="0" stop-color="#ffd23d"/><stop offset="1" stop-color="#ff4f6a"/></linearGradient></defs><path d="${ARC}" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="9" stroke-linecap="round"/><path id="rc-arc" d="${ARC}" fill="none" stroke="url(#rc-gg)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>${ticks}</svg><div class="v"><b id="rc-kmh">0</b><small>km/h</small></div><div class="dr" id="rc-draft" title="スリップストリーム"><u id="rc-dbar"></u></div></div><div class="rc-ins"><div class="i"><small>CADENCE</small><b><span id="rc-cad">0</span><em>rpm</em></b></div><div class="i" id="rc-gearb"><small>GEAR</small><b id="rc-gear">50×17</b></div><div class="i"><small>POWER</small><b><span id="rc-pw">0</span><em>W</em></b></div></div><div class="rc-stm"><span class="lb">STAMINA</span><span class="rt" id="rc-strate">+0.0%/秒</span><div class="bar" title="スタミナ"><u id="rc-stb"></u></div><div class="rc-posr" id="rc-posr"><svg viewBox="0 0 44 41"><circle cx="9" cy="33" r="6.2"/><circle cx="35" cy="33" r="6.2"/><path d="M9 33L17 22L30 22L35 33M17 22L22 33L30 22M15 19.5h5" class="fr"/><g id="rc-posg"><path d="M18 20L27 8L33 17" class="bd"/><circle cx="30.5" cy="4.5" r="3.4" class="hd"/></g></svg><b id="rc-posn">ブラケット</b><em id="rc-post"></em><span class="rc-key">Q</span></div></div></div><div class="rc-big" id="rc-big"><b id="rc-pos">${R.length}</b><span class="un"><small>位</small><span class="of">/ ${R.length}人</span></span></div><div class="rc-st" id="rc-st"></div>`);
     const cd = mk("rc-cd", "rc-cd", `<div class="lights"><i></i><i></i><i></i></div><div class="n" id="rc-cdn"></div>`);
     cd.hidden = true;
     // やり直しの知らせ(R を押している間、まん中に出る)と、⚙ の中のボタン
@@ -2495,7 +2547,7 @@ body.rc .bd{display:none!important}
       ob.querySelector(".rs").addEventListener("click", restart);
       ob.querySelector(".rb").addEventListener("click", () => location.reload());
     }
-    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, edge, feed: fd, rst, rstBar: rst.querySelector("u"), stb: hud.querySelector("#rc-stb"), cad: hud.querySelector("#rc-cad"), gear: hud.querySelector("#rc-gear"), gearb: hud.querySelector("#rc-gearb"), pw: hud.querySelector("#rc-pw"), strate: hud.querySelector("#rc-strate") };
+    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, edge, feed: fd, rst, rstBar: rst.querySelector("u"), stb: hud.querySelector("#rc-stb"), cad: hud.querySelector("#rc-cad"), gear: hud.querySelector("#rc-gear"), gearb: hud.querySelector("#rc-gearb"), pw: hud.querySelector("#rc-pw"), strate: hud.querySelector("#rc-strate"), posr: hud.querySelector("#rc-posr"), posn: hud.querySelector("#rc-posn"), post: hud.querySelector("#rc-post"), posg: hud.querySelector("#rc-posg") };
     for (const row of el.rows) (row._em = row.querySelector("em")), (row._fx = row.querySelector(".fx"));
     // ◀ ▶ とアイテムのボタン(こぐ・ブレーキの上の段。タッチの端末だけ出る)
     const ctrl = hud.querySelector(".ct-ctrl");
@@ -2503,7 +2555,8 @@ body.rc .bd{display:none!important}
       const row = document.createElement("div");
       row.id = "rc-row";
       row.className = "rc-row";
-      row.innerHTML = `<button class="ct-btn rc-l" type="button" aria-label="左へ">◀</button><button class="ct-btn rc-r" type="button" aria-label="右へ">▶</button><button class="ct-btn rc-use" type="button">アイテム<small>E / Enter</small></button>`;
+      row.innerHTML = `<button class="ct-btn rc-l" type="button" aria-label="左へ">◀</button><button class="ct-btn rc-r" type="button" aria-label="右へ">▶</button><button class="ct-btn rc-posb" type="button">持ち方<small>下ハン ⇄ ブラケット</small></button><button class="ct-btn rc-use" type="button">アイテム<small>E / Enter</small></button>`;
+      row.querySelector(".rc-posb").addEventListener("pointerdown", (e) => (e.preventDefault(), togglePos()));
       ctrl.prepend(row);
       const hold = (b, k) => {
         const dn = (e) => (e.preventDefault(), (input[k] = 1));
@@ -2594,6 +2647,13 @@ body.rc .bd{display:none!important}
     const shifting = GEAR.shT > 0;
     if (L.shf !== shifting) (L.shf = shifting), el.gearb.classList.toggle("sh", shifting);
     if (L.pw !== pw) (L.pw = pw), (el.pw.textContent = pw);
+    if (L.pos !== M.pos) {
+      L.pos = M.pos;
+      el.posn.textContent = POS[M.pos ? 1 : 0].name;
+      el.post.textContent = POS[M.pos ? 1 : 0].note;
+      el.posr.classList.toggle("dr", !!M.pos);
+      el.posg.style.transform = M.pos ? "rotate(24deg) translate(1.5px,1px)" : "none";
+    }
     const rate = Math.round(M.stRate * 1000) / 10, rtx = (rate >= 0 ? "+" : "−") + Math.abs(rate).toFixed(1) + "%/秒";
     if (L.rtx !== rtx) (L.rtx = rtx), (el.strate.textContent = rtx), el.strate.classList.toggle("dn", rate < 0);
     // 次の角: 向きと、曲がれる速さの目安。補助なしで、いまの速さでは曲がりきれないときは「ブレーキ!」
@@ -2713,6 +2773,7 @@ body.rc .bd{display:none!important}
       else if ((k === "e" || k === "E" || k === "Enter") && !e.repeat) useMine(), e.preventDefault();
       else if (k === "x" || k === "X" || k === "c" || k === "C" || k === "/") (input.d = 1), e.preventDefault();
       else if ((k === "r" || k === "R") && !e.repeat && !e.ctrlKey && !e.metaKey) rstAt = performance.now();
+      else if ((k === "q" || k === "Q") && !e.repeat) togglePos(), e.preventDefault();
     });
     window.addEventListener("keyup", (e) => {
       const k = e.key;
@@ -2801,7 +2862,7 @@ body.rc .bd{display:none!important}
     upd();
   }
   // ゲームパッド: 左スティックでハンドル、A(下のボタン)でアイテム
-  let padSeen = false, padA = false, padD = false;
+  let padSeen = false, padA = false, padD = false, padY = false;
   if (typeof window !== "undefined") window.addEventListener("gamepadconnected", () => (padSeen = true));
   function pollPad() {
     if (!padSeen || !navigator.getGamepads) return;
@@ -2813,6 +2874,9 @@ body.rc .bd{display:none!important}
     const a = !!(gp.buttons[0] && gp.buttons[0].pressed);
     if (a && !padA) useMine();
     padA = a;
+    const y = !!(gp.buttons[3] && gp.buttons[3].pressed);
+    if (y && !padY) togglePos();
+    padY = y;
   }
 
   // ---------- 音(その場で作る。「BGM・効果音」がオンのときだけ) ----------
@@ -2950,6 +3014,10 @@ body.rc .bd{display:none!important}
         case "last": // ラスト1km: 3連のファンファーレ
           [784, 784, 1046, 1318].forEach((f, i) => tone(a, t + i * 0.11, f, f, i === 3 ? 0.5 : 0.1, "square", 0.08 * v));
           [392, 523, 659].forEach((f) => tone(a, t + 0.33, f, f, 0.5, "triangle", 0.08 * v));
+          break;
+        case "pos": // 持ちかえる: 手がハンドルに当たる軽い音
+          noise(a, t, 0.05, "bandpass", 900, 600, 0.3 * v, 2);
+          noise(a, t + 0.09, 0.05, "bandpass", 1100, 700, 0.25 * v, 2);
           break;
         case "shift": // 変速: カチッ
           noise(a, t, 0.035, "bandpass", 3400, 2200, 0.3 * v, 4);

@@ -4097,7 +4097,8 @@ const View3D = (() => {
   }
   // クランクの角度(度)と車輪の回転角(ラジアン)を指定して、その瞬間の姿勢にする(ライバルなど、同じモデルを別の姿勢で使うとき)
   // drops: 0=ブラケット(ふだん) 〜 1=ドロップの下(スプリント)。間は手の位置をなめらかにつなぎ、スプリント中は車体を左右に振る
-  function poseAt(crankDeg, wheelAng, drops = 0) {
+  // stand: 腰を浮かせて車体を振る度合い(0〜1)。言わなければ drops と同じ(シティデュエルのスプリント)。レースの下ハンは、手だけ下へ(stand = 0)
+  function poseAt(crankDeg, wheelAng, drops = 0, stand = drops) {
     if (!state || !bikeGroup) return;
     anim.crank = crankDeg;
     const bk = state.fit.bike, g = bk.grips;
@@ -4111,7 +4112,7 @@ const View3D = (() => {
     }
     // スプリントのダンシング: サドルから腰を浮かせ(p.stand)、ペダルを踏み下ろす足と反対側へ車体を傾ける(最大 約10°)。
     // 右足が踏み下ろす間(0〜180°)は左(-z)へ。傾ける軸はタイヤの接地点を通る線(BBのまわりで回すと、タイヤが横へすべって見える)
-    const kd = Math.max(0, Math.min(1, drops));
+    const kd = Math.max(0, Math.min(1, stand));
     bk.p.stand = kd;
     const phi = -Math.sin((crankDeg * Math.PI) / 180) * 0.175 * kd, hBB = bk.R - bk.g.bbDrop;
     root.rotation.x = phi;

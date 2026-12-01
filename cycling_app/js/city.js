@@ -11600,18 +11600,24 @@ const City = (() => {
     for (const s of [-1, 1]) g.add(cyl([0.5, 0.93, s * 0.2], [0.57, 0.84, s * 0.2], 0.012, black));
     // 体
     const hip = [-0.16, 0.98, 0], sh = [0.3, 1.33, 0];
+    // 上半身(胴・頭・腕)は、腰を軸に前へ倒せるように、ひとまとめにする(b.grip: 0 = ブラケット 〜 1 = 下ハン。placeBiker が倒す)
+    const up = new THREE.Group();
+    up.position.set(hip[0], hip[1], 0);
+    up.userData.hip = hip;
+    g.add(up);
+    const addUp = (m) => (m.position.x -= hip[0], m.position.y -= hip[1], up.add(m));
     const torso = cyl(hip, sh, 0.12, kit);
     torso.scale.z = 1.25;
-    g.add(torso);
+    addUp(torso);
     const hd = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 10), skin);
     hd.position.set(0.4, 1.47, 0);
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), white);
     helmet.position.set(0.39, 1.49, 0);
     helmet.scale.set(1.25, 1, 1);
-    g.add(hd, helmet);
+    addUp(hd), addUp(helmet);
     for (const s of [-1, 1]) {
-      g.add(cyl([sh[0], sh[1], s * 0.17], [0.42, 1.08, s * 0.2], 0.04, skin));
-      g.add(cyl([0.42, 1.08, s * 0.2], [0.55, 0.9, s * 0.2], 0.035, skin));
+      addUp(cyl([sh[0], sh[1], s * 0.17], [0.42, 1.08, s * 0.2], 0.04, skin));
+      addUp(cyl([0.42, 1.08, s * 0.2], [0.55, 0.9, s * 0.2], 0.035, skin));
     }
     // 脚(クランクに合わせて動く)
     const legs = [];
@@ -11653,7 +11659,7 @@ const City = (() => {
       }
     };
     pose(0, 0);
-    return { g, pose };
+    return { g, pose, up };
   }
   // ---------- ガレージと同じ3Dのバイクとライダー ----------
   // 自分: ガレージで組んだ「いま選んでいる構成」。ライバル: 同じモデルを複製して、フレームを赤に塗る
@@ -11892,15 +11898,18 @@ const City = (() => {
       // mySp / rvSp: スプリント中か。手はドロップの下へ(0.25秒ほどで持ち替え)、回転も上がる(約85→110rpm)
       update(dt, myPed, myV, rvPed, rvV, mySp, rvSp) {
         const ease = Math.min(1, dt * 4);
-        st.drop += ((mySp ? 1 : 0) - st.drop) * ease;
-        st.rDrop += ((rvSp ? 1 : 0) - st.rDrop) * ease;
-        if (myPed) st.crank = (st.crank + dt * 510 * (1 + 0.3 * st.drop)) % 360;
+        // 手の位置(drop): スプリント中か、レースで下ハンを持っているとき(me.grip / rival.grip)。腰を浮かせるの(stand)は、スプリント中だけ
+        st.stand = (st.stand || 0) + ((mySp ? 1 : 0) - (st.stand || 0)) * ease;
+        st.rStand = (st.rStand || 0) + ((rvSp ? 1 : 0) - (st.rStand || 0)) * ease;
+        st.drop += (Math.max(mySp ? 1 : 0, me.grip || 0) - st.drop) * ease;
+        st.rDrop += (Math.max(rvSp ? 1 : 0, rival.grip || 0) - st.rDrop) * ease;
+        if (myPed) st.crank = (st.crank + dt * (me.cadO > 0 ? me.cadO * 57.2958 : 510 * (1 + 0.3 * st.stand))) % 360;
         st.wheel += (myV * dt) / R;
-        if (rvPed) st.rCrank = (st.rCrank + dt * 510 * (1 + 0.3 * st.rDrop)) % 360;
+        if (rvPed) st.rCrank = (st.rCrank + dt * 510 * (1 + 0.3 * st.rStand)) % 360;
         st.rWheel += (rvV * dt) / R;
         if (!st.clone && !st.busy && View3D.hasRig() && (st.tries = (st.tries || 0) + 1) < 4) makeRival();
         if (st.clone) {
-          View3D.poseAt(st.rCrank, st.rWheel, st.rDrop);
+          View3D.poseAt(st.rCrank, st.rWheel, st.rDrop, st.rStand);
           const a = st.src, b = st.dst;
           for (let i = 0; i < a.length; i++) {
             b[i].position.copy(a[i].position);
@@ -11910,7 +11919,7 @@ const City = (() => {
             b[i].visible = imp && a[i] === bikeG ? true : imp && a[i] === imp.mesh ? false : a[i].visible;
           }
         }
-        View3D.poseAt(st.crank, st.wheel, st.drop);
+        View3D.poseAt(st.crank, st.wheel, st.drop, st.stand);
         if (imp) imp.face(camera);
       },
     };
@@ -17142,7 +17151,8 @@ void main() {
     const cl = v < 0.4 ? -0.06 : Math.max(-0.52, Math.min(0.52, Math.atan((v * v * p.kr) / 9.8)));
     angSpring(d.cl || (d.cl = {}), cl, 7, dt);
     const coast = gr < -0.035 && v > 9.5;
-    const cadW = !pedaling || coast ? 0 : Math.max(5.5, Math.min(10.8, 3.2 + v * 0.62 - Math.max(0, gr) * 28)) * (b.sp ? 1.18 : 1);
+    // b.cadO: レースの自分は、ギアから計算したケイデンス(rad/秒)で脚を回す(計器の数字と同じ)
+    const cadW = !pedaling || coast ? 0 : b.cadO > 0 ? b.cadO : Math.max(5.5, Math.min(10.8, 3.2 + v * 0.62 - Math.max(0, gr) * 28)) * (b.sp ? 1.18 : 1);
     d.cad += (cadW - d.cad) * Math.min(1, dt * 3);
     d.ph += d.cad * dt;
     const stand = pedaling && (b.sp || gr > 0.055) ? 1 : 0;
@@ -17159,6 +17169,8 @@ void main() {
     b.g.rotation.y = -yaw - d.rk * 0.12 * d.stand;
     b.g.rotation.x = d.lean;
     b.g.rotation.z = d.pitch;
+    // ハンドルを持つ位置(レース): 下ハンのときは、上半身を腰から前へ倒す(簡単な形の乗り手。ガレージの形の乗り手は GB.update が手と体を動かす)
+    if (b.up) b.up.rotation.z = -0.2 * (b.grip || 0);
     b.pose(d.cad * dt, (v * dt) / 0.34);
     return p;
   }
