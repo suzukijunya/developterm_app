@@ -5,36 +5,21 @@
 
 const DuelLines = (() => {
   const L = {
-    stopped: () => ["止まりすぎた…", "you", "low"],
-    ghostPass: () => ["ゴーストを抜いた! このまま突っ切るぜ!", "you", "shout"],
     overtake: () => ["抜いたぜ! 前は譲らない!", "you", "shout"],
     overtaken: () => ["お先に。その背中、もう見飽きたぜ", "opp", "low"],
-    ghostPassed: () => ["抜かれたか…まだだ、ここからだ!", "you", "low"],
     accel: () => ["ライディング・デュエル、アクセラレーション!", "you", "shout"],
-    foeIntro: (f) => [`相手は${f.name}。デッキは${f.deckName}!`, "opp", ""],
-    firstDraw: () => ["俺の先攻だ。ドロー!", "you", "shout"],
-    partner: (name) => [`限界を超えろ! 俺の相棒、${name}、シンクロ召喚!`, "you", "shout"],
-    endWin: () => ["俺の勝ちだ。いいライディングだったぜ", "you", ""],
-    endLose: () => ["負けたか…次は必ず追い抜く。もう一度、走り出すだけだ", "you", "low"],
-    endFirst: () => ["デュエル終了。次はこの走りがゴーストになる", "you", ""],
-    newRival: (f) => [`新たなライバル、${f.name}! デッキは${f.deckName}か…`, "opp", ""],
     rivalEnter: (f) => [`${f.name}、参上! デッキは${f.deckName}!`, "opp", "shout"],
     ko: (foeName) => [`これで終わりだ! ${foeName}、撃破!`, "you", "shout"],
     lifeZero: () => ["ライフが…ゼロに…。だが、まだ走れる!", "you", "low"],
     chain: (n, side) => (side === "you" ? [`チェーン${n}! 重ねた想いごと、全部ぶつける!`, "you", "shout"] : [`チェーン${n}…この連鎖、止められるか?`, "opp", "low"]),
     trap: (name, side) => [`罠発動! ${name}!`, side, "shout"],
     synchroCall: (mon, side) => (side === "you" ? [`チューニング! シンクロ召喚! 来い、${mon}!`, "you", "shout"] : [`シンクロ召喚! 現れろ、${mon}!`, "opp", "shout"]),
-    combo: (n, side) => (side === "you" ? [`${n}連続コンボ! まだまだ行くぜ!`, "you", "shout"] : [`${n}連続コンボ…ついて来られるか?`, "opp", "low"]),
-    direct: (side) => (side === "you" ? ["ダイレクトアタック! 大ダメージだ!", "you", "shout"] : ["ダイレクトアタックだ。耐えられるか?", "opp", "low"]),
     burn: (side) => (side === "you" ? ["効果ダメージ! 一気に削る!", "you", "shout"] : ["バーンで焼き尽くしてやる…!", "opp", "low"]),
     myDraw: () => ["俺のターン! ドロー!!", "you", "shout"],
-    destinyFull: () => ["運命の…ドロー!! 来い、ソニック・ストリーム・ドラゴン!", "you", "shout"],
     reversal: () => ["逆転だ!! ここからが、本当の勝負だ!", "you", "shout"],
     reversed: (foeName) => [`${foeName}に逆転された…!?`, "you", "low"],
-    pinchHint: () => ["LPが残りわずか…次の区間、全力で踏めば、運命のドローだ!", "you", "low"],
     pinchShort: () => ["まだだ…次の区間、全力で踏めば…!", "you", "low"],
     pinch: () => ["くっ…LPが、もう残りわずか…!", "you", "low"],
-    deckOut: () => ["デッキが尽きた! ここからは手札だけで勝負だ!", "you", "shout"],
     duel: () => ["デュエル!!", "you", "shout"],
     notHere: () => ["ここで…終わるわけには、いかない…!", "you", "low"],
     destinyDraw: () => ["運命の…ドロー!!", "you", "shout"],
@@ -45,11 +30,9 @@ const DuelLines = (() => {
     aceCall: (mon, side) => (side === "you" ? [`来い! ${mon}!!`, "you", "shout"] : [`来い、${mon}!`, "opp", "shout"]),
     glare: () => ["この一撃で…決める!", "you", "low"],
     attack: (mon, side, direct) => (side === "you" ? [`行け、${mon}! ${direct ? "ダイレクトアタック!" : "攻撃!"}`, "you", "shout"] : [`${mon}、攻撃だ!`, "opp", "shout"]),
-    glareStart: (foeName) => [`${foeName}…勝負だ!`, "you", "low"],
     chant: (text, side) => [text, side, "shout"],
     // バトン召喚(高レベル)と伝説の召喚
     batonCall: (mon, side) => (side === "you" ? [`バトンタッチ! 想いを受け継げ、${mon}!`, "you", "shout"] : [`バトンは渡った…来い、${mon}!`, "opp", "low"]),
-    legendSeal: (side) => (side === "you" ? ["走りが、封印を解いた…! 伝説が目を覚ます!", "you", "low"] : ["この走り…伝説の封印が解ける…!", "opp", "low"]),
     legendChant: (side) => (side === "you" ? ["道の果てに眠る伝説よ、今こそ目覚めろ! 伝説召喚!", "you", "shout"] : ["封じられた伝説よ、我が前に現れよ…伝説召喚!", "opp", "shout"]),
     legendCry: (mon, side) => (side === "you" ? [`これが俺の走りの答えだ! ${mon}!!`, "you", "shout"] : [`伝説の…${mon}だと…!?`, "you", "low"]),
     // 逆転チャンス(相手の猛攻のあと、次の区間の走りで運命のドローを狙う)
@@ -84,17 +67,16 @@ const DuelLines = (() => {
     chainSolve: (side) => (side === "you" ? ["チェーン、逆順に解決! 最後に重ねたカードから!", "you", "shout"] : ["チェーンを解決する…上から順にな", "opp", "low"]),
   };
 
-  // 話す可能性のあるセリフを全部(音声パック用)。ctx: { partner: 相棒の名前 }
-  function all(ctx = {}) {
+  // 話す可能性のあるセリフを全部(音声パック用)
+  function all() {
     const B = typeof Battle !== "undefined" ? Battle : null;
     const out = [];
     const add = (x) => out.push(x);
     for (const [k, f] of Object.entries(L)) if (f.length === 0) add(f());
-    if (ctx.partner) add(L.partner(ctx.partner));
     if (!B) return dedupe(out);
     const P = B.POOL;
     const foes = B.FOES;
-    for (const f of foes) [L.foeIntro(f), L.newRival(f), L.rivalEnter(f), L.ko(f.name), L.reversed(f.name), L.glareStart(f.name)].forEach(add);
+    for (const f of foes) [L.rivalEnter(f), L.ko(f.name), L.reversed(f.name)].forEach(add);
     const traps = [...new Set(Object.values(P).filter((c) => c.kind === "trap").map((c) => c.name))];
     for (const t of traps) for (const s of ["you", "opp"]) add(L.trap(t, s));
     for (let k = 0; k <= 5; k++) add(L.chanceTier(k));
@@ -105,8 +87,6 @@ const DuelLines = (() => {
       add(L.chanceIn(s));
       add(L.chainSolve(s));
       for (let n = 2; n <= 7; n++) add(L.chain(n, s));
-      for (let n = 5; n <= 20; n++) add(L.combo(n, s));
-      add(L.direct(s));
       add(L.burn(s));
       add(L.synchroChant(s));
     }
@@ -131,7 +111,7 @@ const DuelLines = (() => {
       if (typeof Board !== "undefined") add(L.chant(Board.chant(m, "opp"), "opp"));
     }
     // 伝説(自分もライバルも呼べる)
-    for (const s of ["you", "opp"]) (add(L.legendSeal(s)), add(L.legendChant(s)));
+    for (const s of ["you", "opp"]) add(L.legendChant(s));
     for (const m of B.LEGENDS || []) {
       for (const s of ["you", "opp"]) (add(L.legendCry(m.name, s)), add(L.attack(m.name, s, true)));
       add(L.attack(m.name, "you", false));

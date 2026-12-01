@@ -1,4 +1,4 @@
-// デュエルのセリフを、声優っぽい声で話す(OpenAI の音声AI gpt-4o-mini-tts)。
+// シティデュエルのセリフを、声優っぽい声で話す(OpenAI の音声AI gpt-4o-mini-tts)。
 // セリフごとに「叫ぶ」「溜める」などの演技の指示をつけ、自分(熱血の主人公)とライバル(クールな敵)で声を分ける。
 // 作った音声は端末(IndexedDB)に保存して使い回すので、同じセリフの2回目からは料金も通信もかからない。
 // 間に合わない(初めてのセリフで2.5秒以内に届かない)・圏外・エラーのときは、ブラウザの読み上げに切り替える。
@@ -256,19 +256,6 @@ const AIVoice = (() => {
     return true;
   }
 
-  // よく使うセリフを前もって作っておく(ライド開始時)。lines: [[text, side, tone], ...]
-  async function prefetch(lines) {
-    if (!openaiOn()) return;
-    for (const [t, s, tone] of lines) {
-      try {
-        await clip(t, s, tone);
-      } catch (e) {
-        lastError = e.message || String(e);
-        return; // キーの間違いなどなら、それ以上は試さない
-      }
-    }
-  }
-
   // ---------- 音声パック(zip・無圧縮)を読み込む ----------
   // 中身: manifest.json { version, voices: { you, opp }, lines: [{ side, text, file }] } と音声ファイル
   function unzipStored(buf) {
@@ -339,7 +326,7 @@ const AIVoice = (() => {
     playBlob(blob, false);
   }
 
-  return { VOICES, opts, setOpts, key, setKey, enabled, openaiOn, packMeta, importPack, clearPack, testPack, say, prefetch, stop, unlock, test, cacheCount, cacheClear, lastError: () => lastError };
+  return { VOICES, opts, setOpts, key, setKey, enabled, openaiOn, packMeta, importPack, clearPack, testPack, say, stop, unlock, test, cacheCount, cacheClear, lastError: () => lastError };
 })();
 
 if (typeof module !== "undefined") module.exports = AIVoice;

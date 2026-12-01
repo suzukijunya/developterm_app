@@ -404,7 +404,6 @@
       if (ride.placeId) Store.markUsed(ride.placeId);
     }
     if (result !== "inaccurate") updateNav();
-    if (RIDE_DUEL) duelStep();
     updateWhere(pos);
     updateEta();
     refreshWeather(pos);
@@ -412,10 +411,6 @@
     renderLive();
   }
 
-  // 走行中のライディングデュエル(サイコンの画面でのデュエル)は外した(2027.1.100 で)。サイコンは記録と案内だけ。
-  // デュエルはシティデュエル(city.html)で遊ぶ。前のライドのデュエルの結果(r.duel)は、そのまま表示する
-  const RIDE_DUEL = false;
-  // デュエルモード: スピードカウンターとゴーストの読み上げ
   // いまどこを走っているか(区・町名)。250m動くか2分たったら調べ直す(地図サーバーに送りすぎないよう、20秒は空ける)
   const whereState = { t: 0, lat: 0, lon: 0, text: "", busy: false };
   function updateWhere(pos) {
@@ -433,93 +428,6 @@
       })
       .catch(() => {})
       .then(() => (whereState.busy = false));
-  }
-
-  function duelStep() {
-    const wind = currentWind();
-    const extra = { remainM: ride.eta && !ride.eta.arrived ? ride.eta.remainM : null, headwind: wind && ride.heading != null ? Physics.headwind(wind.speed, wind.from, ride.heading) : null };
-    for (const e of Duel.step(ride, extra)) {
-      // ゴーストとの距離の読み上げだけ使う(カードは Battle のデッキで動く)
-      if (e.type === "down") duelLine(DuelLines.stopped(), false, true);
-    }
-    // バトル: 110mごとに1ターン(自分のターンは220mごと)
-    const L = placeById(ride.placeId) ? Eta.learned(placeById(ride.placeId)) : null;
-    const bs = Battle.state(ride);
-    const names = { you: "YOU", opp: Battle.foeOf(bs).name };
-    const bev = Battle.step(ride, (L && L.speed) || 18 / 3.6);
-    // 逆転チャンスの区間: 予告の色・ゲージ・鼓動を画面の縁に出す(画面を見ていないときは声だけ)
-    const chz = Battle.chanceTick(ride, (L && L.speed) || 18 / 3.6);
-    if (typeof Cinema !== "undefined" && Cinema.chance) Cinema.chance(chz, { fast: document.visibilityState !== "visible", sound: true, say: (l) => duelLine(l, false, true) });
-    if (bev) {
-      DuelFx.setRival(Battle.FOES.indexOf(bev.foe));
-      // 見せ場(サビ)だけ、カメラの画角を切り替える全画面の演出。ふつうのターンは小さな盤面でさっと流す
-      const sc = bev.drama ? bev.drama.score : 0;
-      const gap = bev.turn - (ride.duel.cineTurn || -99);
-      const cine = typeof Cinema !== "undefined" && document.visibilityState === "visible" && (sc >= 8 || (sc >= 5 && gap >= 8));
-      if (cine && Cinema.play(bev, (c) => speak(c.line, false, false, c.tone, c.vside || c.side))) ride.duel.cineTurn = bev.turn;
-      else if (!(typeof Cinema !== "undefined" && Cinema.busy())) {
-        // ふつうのターンは、盤面の上で1手ずつ動かして見せる(ゲームの画面のように)
-        if (typeof Board !== "undefined" && bev.before && document.visibilityState === "visible") Board.play(bev, names);
-        else DuelFx.turn(bev, Battle.state(ride), names);
-        battleVoice(bev, names);
-      }
-      persist(true);
-    }
-    const g = Duel.ghost(ride, placeById(ride.placeId));
-    if (g && g.ev === "pass") duelLine(DuelLines.ghostPass(), false, true);
-    if (g && g.ev === "passed") duelLine(DuelLines.ghostPassed(), false, true);
-  }
-
-  // デュエル中のセリフ: 声で話して、キャラクターのカットインも出す
-  function duelSay(text, force, queue, side = "you", tone) {
-    speak(text, force, queue, tone, side);
-    if (typeof DuelFx !== "undefined" && document.visibilityState === "visible") DuelFx.cutIn(text, side);
-  }
-  // DuelLines のセリフ([文, 話す側, 演技])を話す
-  const duelLine = (l, force, queue) => duelSay(l[0], force, queue, l[1], l[2]);
-
-  // 1ターンに何枚も動くので、全部は読まない。そのターンのいちばんの見せ場を1〜2言だけ話す
-  function battleVoice(ev, names) {
-    const DL = DuelLines;
-    const mine = ev.side === "you";
-    const foe = ev.foe ? ev.foe.name : names.opp;
-    const lines = []; // [優先度, セリフ]
-    const pick = (t) => ev.steps.filter((x) => x.t === t);
-    const nf = pick("newfoe")[0];
-    if (nf) lines.push([9, DL.newRival(nf.foe)]);
-    const win = pick("win")[0];
-    if (win) lines.push([10, win.side === "you" ? DL.ko(foe) : DL.lifeZero()]);
-    const chain = pick("chain").sort((a, b) => b.links.length - a.links.length)[0];
-    if (chain && chain.links.length >= 3) lines.push([8, DL.chain(chain.links.length, mine ? "you" : "opp")]);
-    else if (chain) {
-      const l = chain.links[chain.links.length - 1];
-      lines.push([5, DL.trap(l.name, l.side)]);
-    }
-    const syn = pick("summon").find((x) => x.how === "synchro");
-    if (syn) lines.push([7, DL.synchroCall(syn.mon.name, mine ? "you" : "opp")]);
-    // 伝説の召喚・封印が解けた・バトン召喚
-    const leg = pick("summon").find((x) => x.how === "legend");
-    if (leg) lines.push([10, DL.legendCry(leg.mon.name, leg.side)]);
-    if (ev.steps.some((x) => x.legendHint)) lines.push([7, DL.legendSeal("you")]);
-    const bt = pick("summon").find((x) => x.how === "baton");
-    if (bt) lines.push([6, DL.batonCall(bt.mon.name, bt.side)]);
-    if (ev.acts >= 6) lines.push([6, DL.combo(Math.min(20, ev.acts), mine ? "you" : "opp")]);
-    const big = pick("attack").find((x) => x.result === "direct" && x.dmg >= 1500);
-    if (big) lines.push([6, DL.direct(mine ? "you" : "opp")]);
-    const burn = pick("burn").reduce((a, x) => a + x.dmg, 0);
-    if (burn >= 1000) lines.push([5, DL.burn(mine ? "you" : "opp")]);
-    if (!lines.length && mine && ev.turn % 4 === 1) lines.push([1, DL.myDraw()]);
-    const tags = (ev.drama && ev.drama.tags) || [];
-    if (tags.includes("destiny")) lines.push([11, DL.destinyFull()]);
-    if (tags.includes("chance")) lines.push([10, DL.chanceIn("you")]);
-    if (tags.includes("chanceMiss")) lines.push([10, DL.chanceMiss()]);
-    if (tags.includes("reversal")) lines.push([10, DL.reversal()]);
-    if (tags.includes("reversed")) lines.push([8, DL.reversed(foe)]);
-    // ピンチ: 逆転チャンスに入れたときだけ「次の区間、全力で踏めば…」と言う
-    if (tags.includes("pinch")) lines.push([9, ev.drama && ev.drama.hint ? DL.pinchHint() : DL.pinch()]);
-    if (pick("info")[0]) lines.push([4, DL.deckOut()]);
-    lines.sort((a, b) => b[0] - a[0]);
-    lines.slice(0, 2).forEach(([, l], i) => duelLine(l, false, i > 0));
   }
 
   function onGpsError(err) {
@@ -550,41 +458,11 @@
     resumed = false;
     resetNav();
     const navMsg = Store.prefs.nav && ride.placeId !== null ? (ride.placeId ? `${placeById(ride.placeId).name}へのナビを開始します` : "ナビを開始します") : "";
-    if (RIDE_DUEL) {
-      if (navMsg) speak(navMsg, true);
-    } else if (navMsg) speak(navMsg, true);
+    if (navMsg) speak(navMsg, true);
     Store.setActive(ride);
     startGps();
     updateWake();
     render();
-    if (RIDE_DUEL) {
-      Duel.state(ride);
-      if (typeof Cinema !== "undefined") Cinema.unlock(); // 効果音はボタンを押したときにしか鳴らせるようにならない
-      if (typeof AIVoice !== "undefined" && AIVoice.enabled()) {
-        AIVoice.unlock();
-        // よく使うセリフを先に作っておく(2回目からは保存した声をすぐ鳴らす)
-        const DL = DuelLines;
-        AIVoice.prefetch([DL.myDraw(), DL.destinyDraw(), DL.notHere(), DL.thisCard(), DL.reversal(), DL.glare(), DL.synchroChant("you"), DL.duel()]);
-      }
-      const hand = Battle.deal(ride);
-      const foe = Battle.foeOf(Battle.state(ride));
-      DuelFx.setRival(Battle.FOES.indexOf(foe));
-      Store.setActive(ride);
-      const place = placeById(ride.placeId);
-      const opening = () => {
-        DuelFx.start({ hand, ghost: !!(place && Eta.learned(place)), foe });
-        duelLine(DuelLines.accel(), true, !!navMsg);
-        duelLine(DuelLines.foeIntro(foe), true, true);
-        duelLine(DuelLines.firstDraw(), true, true);
-      };
-      // 始まりは、斜めに裂いた対峙のショット → 目のアップ → いつものスタート画面
-      const cuts = [
-        { shot: "duel", side: "you", line: DuelLines.duel()[0], tone: "shout" },
-        { shot: "glare", side: "you", line: DuelLines.glareStart(foe.name)[0], tone: "low" },
-      ];
-      if (typeof Cinema !== "undefined") Cinema.play({ cuts, foe }, (c) => speak(c.line, true, false, c.tone, c.vside || c.side), opening);
-      else opening();
-    }
   }
 
   function finishRide() {
@@ -614,34 +492,6 @@
     Store.setPrefs({ destId: null }); // 次のライドは現在地から自動で選び直す(帰り道なら自宅に切り替わる)
     updateWake();
     render();
-    if (RIDE_DUEL && lastResult) duelEnd(lastResult);
-  }
-
-  // 相棒(いまのバイク)の名前
-  function partnerName() {
-    const g = Store.garage && Store.garage.builds && Store.garage.builds.current;
-    const frame = g && g.parts && g.parts.frame && g.parts.frame.name;
-    return frame && !/^(カーボン|アルミ|クロモリ)/.test(frame) ? frame : g && g.name && !/^(いまのバイク|NEW)$/.test(g.name) ? g.name : "ロードバイク";
-  }
-
-  // デュエルの終わり: 相棒(バイク)をモンスターとして召喚して、勝敗を出す
-  function duelEnd(r) {
-    const res = duelOutcome(r);
-    const so = sortieOf(r);
-    const name = partnerName();
-    const stars = { S: 8, A: 7, B: 6, C: 5, D: 4 }[so.rank] || 4;
-    const avgPower = r.movingSec > 0 ? r.workJ / r.movingSec : 0;
-    const monster = {
-      name,
-      stars,
-      atk: Math.min(5000, Math.round((so.kmh * 100) / 50) * 50),
-      def: Math.min(5000, Math.round((avgPower * 12 + r.elevGain * 5) / 50) * 50),
-    };
-    const used = (r.duel && r.duel.b && r.duel.b.used ? r.duel.b.used.map((name) => ({ name })) : ((r.duel && r.duel.used) || []).map(Duel.byId)).filter(Boolean);
-    DuelFx.end({ res, monster, used });
-    duelLine(DuelLines.partner(name), true);
-    if (res && !res.first) duelLine(res.win ? DuelLines.endWin() : DuelLines.endLose(), true, true);
-    else duelLine(DuelLines.endFirst(), true, true);
   }
 
   // 目的地に着いたライドなら、その目的地の所要時間の学習に加える
@@ -702,46 +552,16 @@
   }
 
   // 音声案内。force はライド開始などのタップ時(iPhoneは最初にタップの中で話さないと音が出ない)
-  // デュエルモードの声: 端末にある日本語の男性の声を選び、低め・力強めに話す
-  // (特定の声優さんの声をまねることはできないので、話し方とセリフで寄せる)
-  const MALE = /otoya|ichiro|keita|daichi|hattori|takumi|naoki|kenji|male|男性/i;
-  function duelVoice() {
-    try {
-      const vs = speechSynthesis.getVoices().filter((v) => /^ja/i.test(v.lang));
-      return vs.find((v) => v.name === Store.prefs.duelVoice) || vs.find((v) => MALE.test(v.name)) || vs[0] || null;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  // tone: "shout"(叫ぶ: 高く速く)/ "low"(溜め: 低くゆっくり)/ なし
-  // side: デュエルのセリフなら "you" / "opp"。声優っぽい声(AIVoice)が使えれば、そちらで話す
-  function speak(text, force, queue, tone, side) {
+  function speak(text, force) {
     if (!Store.prefs.voice) return;
     if (!force && document.visibilityState !== "visible") return;
-    if (side && Store.prefs.duel && typeof AIVoice !== "undefined" && AIVoice.enabled()) {
-      if (!queue && "speechSynthesis" in window) speechSynthesis.cancel();
-      AIVoice.say(text, { side, tone, queue, fallback: () => browserSpeak(text, queue, tone) });
-      return;
-    }
-    browserSpeak(text, queue, tone);
-  }
-  function browserSpeak(text, queue, tone) {
     if (!("speechSynthesis" in window)) return;
     // 音声で失敗しても、計測やナビは止めない
     try {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = "ja-JP";
       u.rate = 1.05;
-      if (Store.prefs.duel) {
-        const v = duelVoice();
-        if (v) u.voice = v;
-        u.pitch = 0.75;
-        u.rate = 1.12;
-        if (tone === "shout") (u.pitch = 0.95), (u.rate = 1.28), (u.volume = 1);
-        if (tone === "low") (u.pitch = 0.55), (u.rate = 0.86);
-      }
-      if (!queue) speechSynthesis.cancel();
+      speechSynthesis.cancel();
       speechSynthesis.speak(u);
     } catch (e) {
       // 話せなかった
@@ -1317,7 +1137,6 @@
             }
           </div>
           <div class="where-now" id="where-now">${whereState.text ? "📍 " + esc(whereState.text) : ""}</div>
-          ${RIDE_DUEL ? `<div class="duel-bar" id="duelbar"></div>` : ""}
           <div class="hero">
             <div class="hero-label">消費カロリー</div>
             <div class="hero-value"><span id="kcal">0</span><small>kcal</small></div>
@@ -1407,13 +1226,13 @@
     return list.map((f) => `${f.name} ${(kcal / f.kcal).toFixed(1)}${f.unit}分`).join(" / ");
   }
 
-  // 設定: 声優っぽい声(OpenAI の音声AI)。キーと声の選択はこの端末だけに保存し、同期しない
+  // 設定(シティデュエルの声): 音声パックと、声優っぽい声(OpenAI の音声AI)。キーと声の選択はこの端末だけに保存し、同期しない
   function aiVoiceHtml() {
     if (typeof AIVoice === "undefined") return "";
     const o = AIVoice.opts();
     const sel = (id, v) => `<select id="${id}">${AIVoice.VOICES.map((x) => `<option value="${x}" ${x === v ? "selected" : ""}>${x}</option>`).join("")}</select>`;
     const pm = AIVoice.packMeta();
-    const pack = `<div class="field ai-voice"><span>🎤 アニメ声の音声パック(AivisSpeech・無料)<small>Mac で AivisSpeech(無料のアニメ調AI音声)を使って、デュエルのセリフを全部まとめて作り、スマホに読み込みます。叫ぶセリフはテンション高めの声、溜めるセリフは落ち着いた声で作ります。読み込んだ声はオフラインでも鳴ります</small></span>
+    const pack = `<div class="field ai-voice"><span>🎤 アニメ声の音声パック(AivisSpeech・無料)<small>Mac で AivisSpeech(無料のアニメ調AI音声)を使って、シティデュエルのセリフを全部まとめて作り、スマホに読み込みます。叫ぶセリフはテンション高めの声、溜めるセリフは落ち着いた声で作ります。読み込んだ声はオフラインでも鳴ります</small></span>
       <p class="small" id="pack-meta">${pm ? `読み込み済み: ${pm.count}セリフ(自分: ${esc(pm.voices.you || "?")} / ライバル: ${esc(pm.voices.opp || "?")})` : "まだ読み込んでいません"}</p>
       <ol class="small pack-steps"><li>Mac で AivisSpeech を起動する(声は AivisHub で「男性」「少年」などで探して入れる)</li><li>このアプリを Mac のブラウザで開き、下のボタンで作成スクリプトをダウンロード</li><li>ターミナルで <code>python3 ~/Downloads/make_voicepack.py</code> を実行し、声の番号を選ぶ</li><li>できた <code>ridecalorie_voicepack.zip</code> をスマホに送り、下の「読み込む」で選ぶ</li></ol>
       <div class="ai-voice-row"><button class="link" type="button" id="pack-script">📥 Mac用の作成スクリプト</button><label class="link">📂 音声パックを読み込む<input type="file" accept=".zip,application/zip" id="pack-file" hidden /></label></div>
@@ -1427,13 +1246,39 @@
       <div class="ai-voice-row"><small id="tts-count"></small><button class="link" type="button" id="tts-clear">保存した声を消す</button></div>
       <p class="small" id="tts-status"></p></div>`;
   }
-  // AivisSpeech で音声パックを作る Python スクリプト(セリフの一覧を中に入れて渡す)
+  // 音声パックに入れるセリフは、シティデュエルのカードの名前と口上(battle.js・board.js)から数え上げる。
+  // サイコンではふだん使わないので、作成スクリプトを作るとき・ライバルの声を試すときにだけ読み込む
+  let duelDataLoading = null;
+  function loadDuelData() {
+    const need = [
+      ["cardgen", () => typeof CardGen !== "undefined"],
+      ["battle", () => typeof Battle !== "undefined"],
+      ["board", () => typeof Board !== "undefined"],
+    ];
+    if (need.every(([, have]) => have())) return Promise.resolve();
+    if (!duelDataLoading) {
+      const load = ([name, have]) =>
+        have()
+          ? Promise.resolve()
+          : new Promise((ok, ng) => {
+              const el = document.createElement("script");
+              el.src = `js/${name}.js?v=${APP_VERSION}`;
+              el.onload = ok;
+              el.onerror = () => (el.remove(), ng(new Error("カードのデータを読み込めませんでした。電波のよい場所で、もう一度試してください")));
+              document.head.appendChild(el);
+            });
+      duelDataLoading = need.reduce((p, n) => p.then(() => load(n)), Promise.resolve()).finally(() => (duelDataLoading = null));
+    }
+    return duelDataLoading;
+  }
+
+  // AivisSpeech で音声パックを作る Python スクリプト(セリフの一覧を中に入れて渡す)。先に loadDuelData() を済ませておく
   function voicepackScript() {
-    const lines = DuelLines.all({ partner: partnerName() });
+    const lines = DuelLines.all();
     const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(lines))));
     return `#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ライドカロリー: デュエルの音声パックを AivisSpeech で作る(${lines.length}セリフ)
+"""ライドカロリー: シティデュエルの音声パックを AivisSpeech で作る(${lines.length}セリフ)
 使い方:
   1. Mac で AivisSpeech を起動しておく(声のモデルは AivisHub から入れておく)
   2. ターミナルで: python3 ~/Downloads/make_voicepack.py
@@ -1532,7 +1377,12 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
     const pstatus = (t) => $("pack-status") && ($("pack-status").textContent = t);
     const ps = $("pack-script");
     if (ps)
-      ps.addEventListener("click", () => {
+      ps.addEventListener("click", async () => {
+        try {
+          await loadDuelData();
+        } catch (e) {
+          return pstatus(e.message || String(e));
+        }
         const blob = new Blob([voicepackScript()], { type: "text/x-python" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -1559,9 +1409,18 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
         }
       });
     app.querySelectorAll("[data-pack-test]").forEach((b) =>
-      b.addEventListener("click", () => {
-        const l = b.dataset.packTest === "opp" ? DuelLines.aceCall(Battle.SYNCHROS.opp[0].name, "opp") : DuelLines.myDraw();
-        AIVoice.testPack(l[1], l[0]).catch((e) => pstatus(e.message || String(e)));
+      b.addEventListener("click", async () => {
+        AIVoice.unlock(); // 音は、ボタンを押したその場で鳴らせるようにしておく(このあとの読み込みを待つと鳴らせなくなる)
+        try {
+          let l = DuelLines.myDraw();
+          if (b.dataset.packTest === "opp") {
+            await loadDuelData();
+            l = DuelLines.aceCall(Battle.SYNCHROS.opp[0].name, "opp");
+          }
+          await AIVoice.testPack(l[1], l[0]);
+        } catch (e) {
+          pstatus(e.message || String(e));
+        }
       })
     );
     const pc = $("pack-clear");
@@ -1607,18 +1466,6 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
         await AIVoice.cacheClear();
         count();
       });
-  }
-
-  // 設定の「デュエルの声」に、端末にある日本語の声を並べる
-  function fillVoices() {
-    const sel = document.getElementById("duel-voice");
-    if (!sel || !("speechSynthesis" in window)) return;
-    const put = () => {
-      const vs = speechSynthesis.getVoices().filter((v) => /^ja/i.test(v.lang));
-      sel.innerHTML = `<option value="">おまかせ(男性の声を探す)</option>` + vs.map((v) => `<option value="${esc(v.name)}" ${v.name === Store.prefs.duelVoice ? "selected" : ""}>${esc(v.name)}${MALE.test(v.name) ? "(男性)" : ""}</option>`).join("");
-    };
-    put();
-    speechSynthesis.onvoiceschanged = put;
   }
 
   // ---------- 出撃リザルト(ランク・スコア・バッジ) ----------
@@ -1680,8 +1527,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
     ];
     return `
       <section class="card result sortie">
-        ${duelHead(r)}
-        <div class="so-head"><span>${r.duel ? "TURBO DUEL END" : "MISSION COMPLETE"}</span><small>${fmt.date(r.startedAt)} ${fmt.time(r.startedAt)}・${esc(so.machine)}</small></div>
+        <div class="so-head"><span>MISSION COMPLETE</span><small>${fmt.date(r.startedAt)} ${fmt.time(r.startedAt)}・${esc(so.machine)}</small></div>
         <div class="so-main">
           <div class="so-rank r-${so.rank}">${so.rank}</div>
           <div><div class="so-label">SCORE</div><div class="so-score"><span class="disp" data-count="${so.score}" data-dur="1600">${so.score.toLocaleString()}</span><small>pts</small></div><div class="so-vs">${esc(so.vs)}</div></div>
@@ -1693,34 +1539,6 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
         <button class="btn sub so-share" id="share-result">📤 リザルト画像を保存・共有</button>
         <details class="so-detail"><summary>くわしい記録</summary>${detailTable(r)}</details>
       </section>`;
-  }
-
-  // 勝敗: バトルをしていれば、そのLP。なければゴーストとの時間の比べ
-  function duelOutcome(r) {
-    const res = Duel.result(r, placeById(r.arrivedPlaceId));
-    const b = r.duel && r.duel.b && r.duel.b.turn ? Battle.verdict(r.duel.b) : null;
-    if (!b) return res;
-    // LPが同じ(短いライドなど)なら、ゴーストとの時間で決める
-    if (b.winner === "draw" && res && res.diffSec != null) b.winner = res.diffSec > 0 ? "you" : "opp";
-    return Object.assign({}, res || {}, { first: false, battle: b, win: b.winner === "you", lp: b.you });
-  }
-
-  // デュエルモードの勝敗(いつもの自分=ゴーストと比べる)
-  function duelHead(r) {
-    if (!(r.duel)) return "";
-    const res = duelOutcome(r);
-    const spc = (r.duel && r.duel.spc) || 0;
-    if (res && res.battle) {
-      const b = res.battle;
-      return `<div class="duel-res ${b.winner === "you" ? "win" : b.winner === "opp" ? "lose" : ""}"><b>${b.winner === "you" ? "DUEL WIN!" : b.winner === "opp" ? "DUEL LOSE…" : "DRAW"}</b>
-        <small>${b.turns}ターン${b.wins + b.losses ? `・ライバル戦 ${b.wins}勝${b.losses}敗` : ""}・LP ${b.you.toLocaleString()} 対 ${b.opp.toLocaleString()}${b.foe ? `(${esc(b.foe)})` : ""}${res.diffSec != null ? `・ゴーストより${Math.abs(Math.round(res.diffSec))}秒${res.diffSec > 0 ? "速い" : "遅い"}` : ""}</small></div>`;
-    }
-    if (!res) return `<div class="duel-res"><b>RIDING DUEL</b><small>SPC ${spc}・目的地に着くと、ゴーストとの勝負になります</small></div>`;
-    if (res.first) return `<div class="duel-res"><b>FIRST DUEL</b><small>SPC ${spc}・次からは今日の自分がゴーストになります</small></div>`;
-    const m = Math.abs(res.diffSec);
-    const t = m >= 60 ? `${Math.floor(m / 60)}分${Math.round(m % 60)}秒` : `${Math.round(m)}秒`;
-    return `<div class="duel-res ${res.win ? "win" : "lose"}"><b>${res.win ? "DUEL WIN!" : "DUEL LOSE…"}</b>
-      <small>ゴーストより${t}${res.win ? "速い" : "遅い"}・LP ${res.lp.toLocaleString()} / ${Duel.LP0.toLocaleString()}・SPC ${spc}</small></div>`;
   }
 
   // 共有用の画像(1080×1350)をつくる
@@ -1754,19 +1572,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
     g.fillRect(60, 150, 10, 70);
     g.fillStyle = "#e8edf3";
     g.font = F(800, 64);
-    const duelOn = r.duel;
-    g.fillText(duelOn ? "TURBO DUEL END" : "MISSION COMPLETE", 90, 210);
-    const dr = duelOn ? duelOutcome(r) : null;
-    if (dr && !dr.first) {
-      g.textAlign = "right";
-      g.font = F(900, 56);
-      g.fillStyle = dr.win ? "#3dff8a" : "#ff6b5b";
-      g.fillText(dr.win ? "DUEL WIN!" : "DUEL LOSE", W - 60, 300);
-      g.font = F(600, 28);
-      g.fillStyle = "#b8c2cf";
-      g.fillText(`LP ${dr.lp.toLocaleString()}  SPC ${dr.spc}`, W - 60, 340);
-      g.textAlign = "left";
-    }
+    g.fillText("MISSION COMPLETE", 90, 210);
     g.fillStyle = "#8b96a5";
     g.font = F(500, 30);
     g.fillText(`${fmt.date(r.startedAt)} ${fmt.time(r.startedAt)}  ${so.machine}`, 90, 260);
@@ -2062,12 +1868,12 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
 
         <h2>あそび</h2>
         <a class="btn sub" href="city.html" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">🏙️ シティデュエル(実際の街を3Dで走る・家で遊ぶ)</a>
-        <p class="hint">下の声とデュエリストの設定は、シティデュエルで使います</p>
         <p class="hint"><a href="cards.html">🃏 カード図鑑(10,000枚)を見る・デッキを選ぶ</a></p>
-        <label class="field"><span>デュエルの声</span><select name="duelVoice" id="duel-voice"><option value="">おまかせ(男性の声を探す)</option></select></label>
-        <button class="link" type="button" id="duel-voice-test">🔊 声を試す</button>
+
+        <h2>シティデュエルの設定</h2>
+        <p class="hint">シティデュエルで聞こえる声と、盤面に出るデュエリストの姿です。走行の記録と音声案内には関係しません</p>
         ${aiVoiceHtml()}
-        <div class="field duelist-field"><span>デュエリスト<small>本物の人体モデルから撮った5人と、イラストから選べます。相手のゴーストは、同じ人の青く透けた姿です</small></span>
+        <div class="field duelist-field"><span>デュエリスト<small>本物の人体モデルから撮った5人と、イラストから選べます。相手は、同じ人の青く透けた姿で出ます</small></span>
           <div class="duelist-choices" id="duelist-choices">${DuelFx.DUELISTS.map((d) => `<button type="button" class="duelist-opt ${DuelFx.duelistId() === d.id ? "on" : ""}" data-duelist="${d.id}"><img src="${DuelFx.duelistSrc(d.id)}" alt="" loading="lazy" /><small>${d.name}</small></button>`).join("")}<button type="button" class="duelist-opt ${DuelFx.duelistId() === 0 ? "on" : ""}" data-duelist="0"><span class="duelist-ill" id="duelist-ill"></span><small>イラスト</small></button></div></div>
         <div class="field duelist-field"><span>自分の画像を使う<small>自分の写真など、使ってよい画像を選ぶと、上のデュエリストの代わりに出ます(この端末の中だけに保存)</small></span>
           <div class="duelist-pick"><span class="duelist-prev" id="duelist-prev"></span>
@@ -2129,7 +1935,6 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
     renderEta();
     renderNavCard();
     updateNavMap();
-    renderDuel();
 
     const gps = document.getElementById("gps");
     if (gps) {
@@ -2158,59 +1963,6 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
       gap.hidden = ride.gapSec < 30;
       gap.textContent = `画面が消えるなどで${fmt.min(ride.gapSec)}ほど計測が途切れました。その間は平均速度で走ったものとして計算しています。`;
     }
-  }
-
-  function renderDuel() {
-    const el = document.getElementById("duelbar");
-    if (!el || !ride) return;
-    const b = Battle.state(ride);
-    const foe = Battle.foeOf(b);
-    DuelFx.setRival(Battle.FOES.indexOf(foe));
-    const g = Duel.ghost(ride, placeById(ride.placeId));
-    const spc = b.you.spc;
-    const pips = Array.from({ length: 12 }, (_, i) => `<i class="${i < spc ? "on" : ""}"></i>`).join("");
-    const names = { you: "YOU", opp: foe.name };
-    const left = Math.max(0, Math.ceil((b.nextAt - ride.distance) / 10) * 10);
-    const nextMine = (b.turn + 1) % 2 === 1;
-    el.className = "duel-bar field";
-    const html = `
-      <div class="duel-top"><div class="spc"><span>SPC</span><b>${spc}</b><div class="spc-pips">${pips}</div></div>
-      <div class="lp"><span>${foe.icon} ${esc(foe.name)}</span><b class="foe-deck">${esc(foe.deckName)}</b>
-        <small>山札 ${b.you.deck.length}/40・${b.wins || 0}勝${b.losses || 0}敗${g ? `・ゴースト ${g.diff >= 0 ? "+" : "−"}${Math.round(Math.abs(g.diff))}m` : ""}</small></div></div>
-      ${DuelFx.fieldHtml(b, names, null, { diff: g ? g.diff : null })}
-      <small class="duel-next">${nextMine ? "自分" : esc(foe.name) + "の"}ターンまで ${left}m</small>
-      <div class="duel-hand">${b.you.hand
-        .map(Battle.cardOf)
-        .map((c) => `<span class="mini ${c.kind}" title="${esc(c.text || "")}">${c.icon} ${esc(c.name)}</span>`)
-        .join("") || `<small>手札なし</small>`}</div>`;
-    morph(el, html);
-  }
-  // 中身を作り直さずに、変わった所だけ書き換える。
-  // (毎秒まるごと入れ替えると、流れる車線や揺れる動きが毎回はじめからやり直しになって、カクカクして見える)
-  function morph(el, html) {
-    if (el._html === html) return;
-    el._html = html;
-    if (!el.firstChild) return void (el.innerHTML = html);
-    const t = document.createElement("template");
-    t.innerHTML = html;
-    const sync = (a, b) => {
-      // a=いまの画面 b=新しい内容
-      if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return a.replaceWith(b.cloneNode(true));
-      if (a.nodeType !== 1) {
-        if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
-        return;
-      }
-      if (a.classList.contains("bspin")) return; // 回っているバイクはそのまま
-      for (const at of [...a.attributes]) if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
-      for (const at of b.attributes) if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
-      const an = [...a.childNodes], bn = [...b.childNodes];
-      // 子の数が違うときは、その中身だけ入れ替える
-      if (an.length !== bn.length) return void (a.innerHTML = b.innerHTML);
-      for (let i = 0; i < an.length; i++) sync(an[i], bn[i]);
-    };
-    const an = [...el.childNodes], bn = [...t.content.childNodes];
-    if (an.length !== bn.length) return void (el.innerHTML = html);
-    for (let i = 0; i < an.length; i++) sync(an[i], bn[i]);
   }
 
   // 目的地までの推定を更新する。半分まで来たときの予測と、到着した時点の記録を残しておき、
@@ -2327,7 +2079,6 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
       if (Store.places.length) cycleDest();
     });
     on("register-end", () => registerEnd(lastResult));
-    fillVoices();
     app.querySelectorAll("[data-duelist]").forEach((b) =>
       b.addEventListener("click", () => {
         Store.setPrefs({ duelist: +b.dataset.duelist });
@@ -2375,13 +2126,6 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
         }
       });
     bindAiVoice();
-    on("duel-voice-test", () => {
-      const sel = document.getElementById("duel-voice");
-      const keep = { duel: Store.prefs.duel, duelVoice: Store.prefs.duelVoice, voice: Store.prefs.voice };
-      Object.assign(Store.prefs, { duel: true, duelVoice: sel ? sel.value : "", voice: true });
-      speak("ライディング・デュエル、アクセラレーション!", true);
-      Object.assign(Store.prefs, keep);
-    });
     on("share-result", () => lastResult && shareResult(lastResult));
     app.querySelectorAll("[data-result]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -2556,7 +2300,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
         localStorage.removeItem(EVE_KEY); // 時刻を変えたら、今日もう一度知らせる
       } catch (err) {}
     }
-    Store.setPrefs({ wind: f.get("wind") === "on", wake: f.get("wake"), nav: f.get("nav") === "on", voice: f.get("voice") === "on", eveningNotify, eveningTime: newTime, duel: f.get("duel") === "on", duelVoice: f.get("duelVoice") || "" });
+    Store.setPrefs({ wind: f.get("wind") === "on", wake: f.get("wake"), nav: f.get("nav") === "on", voice: f.get("voice") === "on", eveningNotify, eveningTime: newTime });
     if (eveningNotify && "Notification" in window && Notification.permission === "default") {
       try {
         Notification.requestPermission();
@@ -2578,7 +2322,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
 
   // ホーム画面に追加したアプリは古いファイルを使い続けることがあるので、
   // 起動時と画面に戻ったときに最新のバージョンを確認し、新しければ読み込み直す(走行中はしない)
-  const APP_VERSION = "2027.1.100";
+  const APP_VERSION = "2027.1.101";
   async function checkUpdate() {
     try {
       const res = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
@@ -2659,6 +2403,4 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
   updateWake();
   // YouTube で伸びているロードバイク動画: 開いたときに裏で探し直す(ガレージの「📺 動画」で見る)
   if (typeof YT !== "undefined") YT.onOpen();
-  // デュエルのモンスターの姿(ガレージで読み込んだ3Dモデルの絵)
-  if (typeof MonsterArt !== "undefined") MonsterArt.load().then(() => ride && RIDE_DUEL && renderDuel());
 })();

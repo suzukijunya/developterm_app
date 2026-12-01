@@ -1,6 +1,6 @@
 // デュエルのモンスターの姿(3Dモデル)。
 // ガレージで GLB(meshy.ai などで作った3Dモデル)を読み込むと、その場で1枚の絵(透明な背景のPNG)に焼いて端末に保存する。
-// 走行中の画面はその絵を使うだけなので、three.js も3D描画もいらない(電池と速さのため)。
+// デュエルの盤面・カードはその絵を使うだけなので、three.js も3D描画もいらない(電池と速さのため)。
 // GLB と絵は IndexedDB(cycling_garage / photos)に置き、同期しない。向きの設定(Store.garage.monsters)だけ同期する。
 
 const MonsterArt = (() => {

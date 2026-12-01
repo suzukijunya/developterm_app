@@ -1,4 +1,4 @@
-// デュエルモードのバトル: 100m走るごとに1ターン、自分と相手が交互に動く(自分のターンは200mごと)。
+// シティデュエルのバトル: 100m走るごとに1ターン、自分と相手が交互に動く(自分のターンは200mごと)。
 // 自分のデッキは40枚。最初に5枚引き、自分のターンごとに1枚引くので、だいたい7kmで山札を引き切る。
 // 1ターンの中で、モンスターの召喚・スピード・スペル・罠のセット・シンクロ召喚・攻撃を次々に行い、
 // 攻撃や魔法には罠で割り込み(チェーン)、さらにカウンター罠で返し…と、何枚も重なる。
@@ -7,7 +7,6 @@
 // 状態は ride.duel.b に持つ(再読み込みしても続きから)。
 
 const Battle = (() => {
-  const D = typeof Duel !== "undefined" ? Duel : require("./duel.js");
   const LP0 = 8000;
   const ZONES = 3; // モンスターを出せる数
   const SETS = 4; // 罠を伏せられる数
@@ -192,7 +191,7 @@ const Battle = (() => {
   const foeOf = (b) => FOES.find((f) => f.id === b.foe) || FOES[0];
 
   function state(ride) {
-    const d = D.state(ride);
+    const d = ride.duel || (ride.duel = {});
     if (!d.b || d.b.v !== 3) {
       const b = { v: 3, turn: 0, seed: ((ride.startedAt || 1) % 7919) + 7, segT: null, segD: 0, nextAt: STEP_M, wins: 0, losses: 0, used: [], winner: null };
       b.youTh = myTheme();
@@ -969,19 +968,13 @@ const Battle = (() => {
     return { winner, you: b.you.lp, opp: b.opp.lp, turns: b.turn, wins, losses, foe: b.foeName || (b.foe && foeOf(b).name) || "" };
   }
 
-  // 保存用に小さくまとめる
-  function summary(b) {
-    if (!b) return null;
-    return { turn: b.turn, wins: b.wins || 0, losses: b.losses || 0, you: { lp: b.you.lp, spc: b.you.spc }, opp: { lp: b.opp.lp }, foe: b.foe, foeName: foeOf(b).name, deckLeft: b.you.deck.length, used: (b.used || []).slice(-60) };
-  }
-
   const cardOf = (k) => card(k);
   // 自分のデッキ(テーマのID。null=スピード・ロード)とエクストラ
   const myDeck = () => {
     const th = myTheme();
     return { th, keys: th ? G.deck(th) : YOU_DECK, extra: th ? G.extra(th) : SYNCHROS.you };
   };
-  return { LP0, ZONES, STEP_M, FOES, POOL, YOU_DECK, SYNCHROS, ACE, LEGENDS, legendStatus, state, deal, step, chanceTick, chanceOdds, chainText, CHANCE: CH, verdict, summary, foeOf, cardOf, effs, myDeck };
+  return { LP0, ZONES, STEP_M, FOES, POOL, YOU_DECK, SYNCHROS, ACE, LEGENDS, legendStatus, state, deal, step, chanceTick, chanceOdds, chainText, CHANCE: CH, verdict, foeOf, cardOf, effs, myDeck };
 })();
 
 if (typeof module !== "undefined") module.exports = Battle;

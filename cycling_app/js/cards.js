@@ -39,7 +39,7 @@
     const sel = $("cd-th").value, pick = THEMES.find((t) => t.id === sel);
     const d = Battle.myDeck();
     $("cd-deck").innerHTML = `<h2>いま使っているデッキ: ${th ? `${th.icon}「${esc(th.name)}」` : "⚡ スピード・ロード(はじめのデッキ)"}</h2>
-      <p>${th ? esc(CardGen.FOCUS_JA[th.focus]) : "シンクロ召喚と罠でバランスよく戦う"}。40枚 + シンクロ ${d.extra.length}体。次のライドから使います。</p>
+      <p>${th ? esc(CardGen.FOCUS_JA[th.focus]) : "シンクロ召喚と罠でバランスよく戦う"}。40枚 + シンクロ ${d.extra.length}体。次のシティデュエルから使います。</p>
       <div class="cd-btns">
         ${pick && pick.id !== id ? `<button type="button" class="on" data-use="${pick.id}">${pick.icon}「${esc(pick.name)}」デッキを使う</button>` : ""}
         ${th ? `<button type="button" data-use="">はじめのデッキに戻す</button>` : ""}
