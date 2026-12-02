@@ -5586,6 +5586,7 @@ const City = (() => {
           gg.setAttribute("position", new THREE.Float32BufferAttribute(gp, 3));
           const halo = new THREE.Points(gg, LM.halo);
           halo.renderOrder = 3;
+          halo.userData.lamps = true; // 写真の街: 夜と夕方は、この灯具の位置から写真を照らす
           fg.add(bk, hd, ld, pl, halo);
         }
         shaft.castShadow = arm.castShadow = true;
@@ -15598,6 +15599,9 @@ void main() {
   // 画像は Map Tiles API の Street View Tiles から取る(保存はしない)。料金がかからないよう、この端末では月の枚数に上限を付ける。
   const PV = (() => {
     const STEP = 28, Z = 2, CAP_M = 24000; // 28mごとに1枚。1枚=タイル8枚(2048×1024)。月の上限(タイルの枚数)
+    // 時間帯ごとの、写真の見せ方: [空からの光の色(写真に掛ける), 街灯の強さ]。昼は写真のまま
+    const NLAMP = 10, TOD = { day: [1, 1, 1, 0], dusk: [0.8, 0.7, 0.7, 0.5], night: [0.27, 0.31, 0.43, 1] };
+    let lampPts = []; // 読み込んである街灯の灯具の位置(x,y,z, x,y,z, …)。mark() で集める
     let on = false, session = null, sessionP = null, err = "", mat = null, walkT = 0, stT = 0, told = false, copy = "";
     const panos = new Map(); // i(道のり/STEP) → { state, tex, x, y, z, hd, al }
     const usage = () => {
@@ -15730,6 +15734,9 @@ void main() {
           q0: U(new THREE.Vector4()), q1: U(new THREE.Vector4()), q2: U(new THREE.Vector4()),
           uO: U(new THREE.Vector3()), uEye: U(new THREE.Vector3()), uFade: U(0), uTex: U(256), uScrH: U(720), uShops: popU.uShops,
           uPost: U(0), // きれいな絵づくり(js/post.js)の中で描くときは、仕上げの色の処理を通っても写真の色のままになるよう、逆の計算をして渡す
+          // 時間帯: 写真は昼に撮ったものなので、夕方と夜は、空からの光の色と暗さを掛け、街灯の近くだけ元の色に戻す
+          uTod: U(new THREE.Vector4(1, 1, 1, 0)), // rgb=空からの光(写真に掛ける色)、w=街灯の強さ(0=昼。昼は何もしない)
+          uLamp: U(Array.from({ length: NLAMP }, () => new THREE.Vector4())), // xyz=灯具の位置(カメラからの差)、w=強さ(遠い灯具は、なめらかに0へ)
         },
         vertexShader: VS,
         // その点が、写真を撮った場所から見てどの向きにあるかで、写真のどこを貼るかを決める(北=-z・東=+x)
@@ -15737,9 +15744,31 @@ void main() {
         fragmentShader: `uniform sampler2D t0; uniform sampler2D t1; uniform sampler2D t2; uniform samplerCube d0; uniform samplerCube d1; uniform samplerCube d2;
           uniform vec4 c0; uniform vec4 c1; uniform vec4 c2; uniform vec4 q0; uniform vec4 q1; uniform vec4 q2;
           uniform vec3 uEye; uniform float uFade; uniform float uTex; uniform float uScrH; uniform float uPost;
+          uniform vec4 uTod; uniform vec4 uLamp[${NLAMP}];
           ${typeof Post !== "undefined" && Post.INV_GLSL ? Post.INV_GLSL : "vec3 postInv(vec3 c, float e){ return c; }"}
           varying vec3 vR;
           vec3 nn;
+          // 夕方と夜: 昼の写真を、その時間の明るさと色にする(昼は何もしない)
+          vec3 relight(vec3 c) {
+            if (uTod.w <= 0.001) return c;
+            // 暗い所では色が分かりにくい(夜ほど色をぬく)。空と月の光は青く暗い
+            float l = dot(c, vec3(0.3, 0.59, 0.11));
+            float nk = clamp((0.8 - uTod.g) / 0.45, 0.0, 1.0); // 0=夕方、1=夜
+            vec3 amb = mix(c, vec3(l), 0.3 * nk) * uTod.rgb;
+            // 明るい所(白い壁・空の映りこみ)は、夜は強めに落とす(暗い中で白く光って見えないように)
+            amb *= 1.0 - 0.3 * nk * smoothstep(0.55, 0.95, l);
+            // 街灯: 灯具に近く、灯具のほうを向いた面ほど、電球色の光で元の色が見える(建物のかげは調べない)
+            vec3 nv = dot(nn, vR) > 0.0 ? -nn : nn; // カメラのほうを向いた面の向き
+            float lit = 0.0;
+            for (int i = 0; i < ${NLAMP}; i++) {
+              vec3 dl = uLamp[i].xyz - vR;
+              float d2 = dot(dl, dl);
+              float ndl = max(dot(nv, dl) * inversesqrt(d2 + 1e-3), 0.0);
+              lit += uLamp[i].w * (0.08 + 0.92 * ndl) / (1.0 + d2 / 42.0);
+            }
+            lit = clamp(lit * 1.7 * uTod.w, 0.0, 1.0);
+            return mix(amb, c * vec3(1.0, 0.92, 0.78) * 0.95, lit);
+          }
           // 距離の絵の1点: 撮った場所から、この向きでいちばん手前にある面までの距離とくらべる(0〜1でなめらかに)
           float tap(samplerCube dm, vec3 dir, float dist, float slack) {
             vec4 e = textureCube(dm, dir);
@@ -15819,6 +15848,7 @@ void main() {
             float al = max(a0, max(a1, a2)) * uFade;
             if (sw < 1e-5 || al < 0.004) discard;
             vec3 oc = (p0.rgb * p0.a + p1.rgb * p1.a + p2.rgb * p2.a) / sw;
+            oc = relight(oc);
             gl_FragColor = vec4(uPost > 0.0 ? postInv(oc, uPost) : oc, al);
           }`,
       });
@@ -15890,8 +15920,15 @@ void main() {
     function mark() {
       const dyn = new Set([me.g, rival.g, ...Traffic.objs(), ...Mons.objs()]);
       let h = 0; // 写真を貼る物の組の印(変わったときだけ、距離の絵を撮り直す)
+      const lp = [];
       const walk = (o) => {
         if (!o || dyn.has(o)) return;
+        if (o.isPoints && o.userData.lamps && o.geometry.attributes.position) {
+          // 街灯の灯具の位置(その区画の置き場所ぶんを足して、街の中の位置にする)
+          o.updateWorldMatrix(true, false);
+          const a = o.geometry.attributes.position.array, e = o.matrixWorld.elements;
+          for (let i = 0; i + 2 < a.length; i += 3) lp.push(e[0] * a[i] + e[4] * a[i + 1] + e[8] * a[i + 2] + e[12], e[1] * a[i] + e[5] * a[i + 1] + e[9] * a[i + 2] + e[13], e[2] * a[i] + e[6] * a[i + 1] + e[10] * a[i + 2] + e[14]);
+        }
         if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && o.material && !o.material.transparent && o.material.depthTest !== false && !o.userData.blob && !o.userData.sign) {
           // アンダーパスの近くでは、穴をあけた地面には写真を貼らない(穴をふさいでしまう)
           // 材質が組(配列)のメッシュもある。userData の無い材質で止まらないように調べる
@@ -15903,6 +15940,42 @@ void main() {
       };
       walk(scene);
       sig = h;
+      lampPts = lp;
+    }
+    // 夕方と夜: 写真に掛ける色と、近くの街灯(NLAMP 本まで)を材質へ渡す
+    // 街灯は、カメラの少し先(写真が貼られる範囲のまん中あたり)に近い順。遠いものは強さをなめらかに0へ(入れかわりで、ぱっと変わらない)
+    const lampSel = [];
+    function tod(u, cp, cam) {
+      const c = TOD[timeMode] || TOD.day, uL = u.uLamp.value;
+      u.uTod.value.set(c[0], c[1], c[2], c[3]);
+      if (!c[3]) return;
+      const fx = -cam.matrixWorld.elements[8], fz = -cam.matrixWorld.elements[10], fl = Math.hypot(fx, fz) || 1;
+      const ox = cp.x + (fx / fl) * 18, oz = cp.z + (fz / fl) * 18;
+      lampSel.length = 0;
+      for (let i = 0; i + 2 < lampPts.length; i += 3) {
+        const d = Math.hypot(lampPts[i] - ox, lampPts[i + 2] - oz);
+        if (d < 80) lampSel.push(d, i);
+      }
+      // 近い順に NLAMP 本(本数は少ないので、選ぶたびにいちばん近いものを探す)
+      for (let j = 0; j < NLAMP; j++) {
+        let best = -1;
+        for (let k = j * 2; k < lampSel.length; k += 2) if (best < 0 || lampSel[k] < lampSel[best]) best = k;
+        if (best < 0) {
+          uL[j].set(0, 0, 0, 0);
+          continue;
+        }
+        const d = lampSel[best], i = lampSel[best + 1];
+        (lampSel[best] = lampSel[j * 2]), (lampSel[best + 1] = lampSel[j * 2 + 1]), (lampSel[j * 2] = d), (lampSel[j * 2 + 1] = i);
+        uL[j].set(lampPts[i] - cp.x, lampPts[i + 1] - cp.y, lampPts[i + 2] - cp.z, 1 - ss(55, 78, d));
+      }
+      // NLAMP 本より多いときは、選ばれた中でいちばん遠いあたりを弱めて、次の1本との入れかわりを目立たなくする
+      if (lampSel.length > NLAMP * 2) {
+        const dn = lampSel[NLAMP * 2 - 2]; // 選んだ中でいちばん遠い
+        let nx = 1e9;
+        for (let k = NLAMP * 2; k < lampSel.length; k += 2) nx = Math.min(nx, lampSel[k]);
+        const edge = (dn + nx) / 2; // ここより遠い街灯は選ばれない
+        for (let j = 0; j < NLAMP; j++) uL[j].w *= 1 - ss(edge - 10, edge, lampSel[j * 2]);
+      }
     }
     // 写真の街として描く。描けたら true(ふつうの描き方は、この中で済ませる)
     // 写真の入れかわりは、すべて時間をかけてなめらかに(ぱっと切りかわると、その瞬間に建物や道の絵が跳んで、ちらついて見える)
@@ -16005,6 +16078,7 @@ void main() {
       u.uEye.value.copy(eye).sub(cp);
       u.uFade.value = Math.min(1, fadeAll);
       u.uPost.value = typeof Post !== "undefined" && Post.drawing() ? Post.exposure() : 0;
+      tod(u, cp, camera);
       u.uTex.value = (use[0] && use[0].res) || RES();
       // 画面の高さ(点)。写真がどれくらい引きのばされているかを、画面に対する大きさで決める(画面の細かさによらず同じ見え方に)
       u.uScrH.value = renderer.getDrawingBufferSize(tmpV2 || (tmpV2 = new (T().Vector2)())).y || 720;
