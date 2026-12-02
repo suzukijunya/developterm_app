@@ -61,12 +61,12 @@
     id: "2026-11-18",
     title: "チャットのおすすめ",
     // 予算上限なし・クランクは純正(四角軸)・タイヤは25Cのまま軽さ優先・乗った後に腰が張る
-    // 2026-12-02: タイヤを AGILEST LIGHT 25C に更新(25Cのまま、さらに軽く)。NEW へは applyRecUpd() で、タイヤだけ替える
-    items: ["w-9000c24", "t-agilest-light25", "g-fc5700", "a-ti-qr"],
+    // 2026-12-02 にタイヤを AGILEST LIGHT 25C にしたが、パンクに弱いので 12-03 に AGILEST 25C へ戻した(NEW は applyRecRevert() で戻す)。
+    // AGILEST と AGXERO(パンクに強い新モデル)はどちらも好み。AGXERO は図鑑から選べる
+    items: ["w-9000c24", "t-agilest25", "g-fc5700", "a-ti-qr"],
     why: {
       "w-9000c24": "いちばん軽いリムブレーキ用ホイール(−約450g)。カーボン補強のリムで、レーシングゼロより振動が少なく、乗った後の腰の張りにもやさしい。ブレーキ面はアルミなのでミニVでも安心",
-      "t-agilest25": "25Cのまま軽さ優先。予備タイヤの前輪を後輪とそろえる",
-      "t-agilest-light25": "25Cのまま、さらに軽く(前後で約40g)。次にタイヤを替えるときに。パンクには弱めなので、雨の日や荒れた道を走る日が多いなら、今の AGILEST のままでもよい",
+      "t-agilest25": "25Cのまま軽さ優先。予備タイヤの前輪を後輪とそろえる。パンクへの強さを足すなら AGXERO 25C(前後で約60g重い)",
       "g-fc5700": "純正の四角軸クランクを中空の105に。−約150gで、踏んだときのたわみも減る(取り付けはお店で)",
       "a-ti-qr": "付属の鉄のクイックリリースをチタンに。−約70gの手軽な軽量化",
     },
@@ -84,18 +84,26 @@
     Store.setGarage(G);
   }
   applyChatRec();
-  // おすすめの見直し(一度だけ): NEW のタイヤが前のおすすめ(AGILEST 25C)のままなら、新しいおすすめに替える。
-  // ほかの部位や、自分で選び直したタイヤは触らない。前のタイヤは G.recUpd.prev に残す
-  const REC_UPD = { id: "2026-12-02", slot: "tires", from: "t-agilest25", to: "t-agilest-light25" };
-  function applyRecUpd() {
+  // おすすめの見直しの取り消し(一度だけ): 2026-12-02 の版で NEW のタイヤを AGILEST LIGHT 25C にしたが、パンクに弱いので外した。
+  // NEW のタイヤが LIGHT なら、その前のタイヤ(G.recUpd.prev)に戻す。前のタイヤがなければ、おすすめどおり AGILEST 25C に
+  // (装着済みが AGILEST 25C なら、それと同じもの)。ほかの部位や、LIGHT 以外のタイヤは触らない
+  const REC_REVERT = { id: "2026-12-03", slot: "tires", to: "t-agilest25" };
+  const isLight = (p) => !!p && ((p.shop && p.shop.id === "t-agilest-light25") || /AGILEST LIGHT/i.test(p.name || ""));
+  function applyRecRevert() {
     const nx = G.builds && G.builds.next;
-    if (!nx || !nx.parts || (G.recUpd && G.recUpd.id === REC_UPD.id)) return;
-    const a = Catalog.byId(REC_UPD.from), b = Catalog.byId(REC_UPD.to), p = nx.parts[REC_UPD.slot];
-    G.recUpd = { id: REC_UPD.id, at: Date.now(), prev: p ? JSON.parse(JSON.stringify(p)) : null, done: false };
-    if (a && b && p && Catalog.installed(nx, a) && !Catalog.installed(nx, b)) (Catalog.apply(nx, b), (G.recUpd.done = true));
+    if (!nx || !nx.parts || (G.recRevert && G.recRevert.id === REC_REVERT.id)) return;
+    const p = nx.parts[REC_REVERT.slot];
+    G.recRevert = { id: REC_REVERT.id, at: Date.now(), prev: p ? JSON.parse(JSON.stringify(p)) : null, done: false };
+    if (isLight(p)) {
+      const before = G.recUpd && G.recUpd.prev, cur = G.builds.current, it = Catalog.byId(REC_REVERT.to);
+      if (before && !isLight(before)) nx.parts[REC_REVERT.slot] = JSON.parse(JSON.stringify(before));
+      else if (it && cur && cur.parts && Catalog.installed(cur, it)) nx.parts[REC_REVERT.slot] = JSON.parse(JSON.stringify(cur.parts[REC_REVERT.slot]));
+      else if (it) Catalog.apply(nx, it);
+      G.recRevert.done = true;
+    }
     Store.setGarage(G);
   }
-  applyRecUpd();
+  applyRecRevert();
 
   // ---------- 装着済みを、公式の重さと実測8.6kgに合わせて更新(一度だけ) ----------
   // 公式・販売店の公称値がわかるパーツはその値に。フレームとフォークは公表値がないので、実測の重さから逆算する
@@ -193,7 +201,7 @@
         frame: ["GIANT TCR ADVANCED SL フレーム(リムブレーキ・カーボン・シートマスト一体)", 850, { aero: "round" }, 95000],
         fork: ["TCR ADVANCED SL フォーク(リムブレーキ・カーボン)", 330, null, 15000],
         wheels: ["SHIMANO DURA-ACE WH-9000-C24-CL + チタンQR", 1316, { rimFront: 24, rimRear: 24, discRear: false }, 60000],
-        tires: ["Panaracer AGILEST LIGHT 25C ×2", 340, { width: 25 }, 14000, true],
+        // タイヤは今の AGILEST 25C のまま(前は AGILEST LIGHT にしていたが、パンクに弱いので外した。下の fixRimSLTires で直す)
         groupset: ["DURA-ACE 7900(右STI・RD・クランク)+キャリパー BR-7900+左ブレーキ専用レバー+フロントシングル", 2090, null, 45000],
         seatpost: ["シートマストのトップ(フレームセットに付属)", 60, null, 0],
         handlebar: ["ドロップハンドル(OverDrive2 のステムで付ける)", 230, null, 8000],
@@ -435,6 +443,13 @@
     if (moved) save();
   })();
   ensureAlt();
+  // リムTCR SL のタイヤが AGILEST LIGHT のままなら、装着済みのタイヤ(AGILEST 25C)にする。ほかの部位は触らない
+  (function fixRimSLTires() {
+    const rs = G.builds && G.builds.rimSL, cur = G.builds && G.builds.current;
+    if (!rs || !rs.parts || !isLight(rs.parts.tires) || !cur || !cur.parts || !cur.parts.tires) return;
+    rs.parts.tires = JSON.parse(JSON.stringify(cur.parts.tires));
+    save();
+  })();
 
   // 重さが「目安」のままの部位(マイパーツでもカタログのパーツでもない)
   function roughSlots(b) {
@@ -1239,10 +1254,10 @@
     [/チタンQR|チタン クイック/, "安く手軽に軽くなる", "効果は小さい(−70g)。締めすぎに注意"],
     [/DURO TLR|チューブレス ×2/, "パンクに強く、低い空気圧で乗り心地が良い。チューブがないぶん転がりも軽い", "タイヤのはめ外しが固い。シーラントの補充(半年ごと)が必要。重くなる"],
     [/シーラント/, "小さな穴なら走りながらふさがる", "半年ごとに補充が必要。チューブレス対応のタイヤ・リムが前提"],
-    [/AGILEST 25/, "軽く、よく転がる", "薄めなので、パンクには強くない"],
+    [/AGILEST 25/, "軽く、よく転がる。軽さとパンクへの強さのバランスがよい", "AGXERO や DURO ほどはパンクに強くない"],
     [/TPU|PURPLE LITE/, "ブチルより軽く、転がりも軽い", "パッチ修理は専用品が必要。値段が高め"],
     [/DURA-ACE 7900/, "10速の最上位で、軽くて変速も軽い。今の10速の部品(スプロケ・チェーン)をそのまま使える", "古い世代なので中古だけ。状態の良いものを探す手間がある"],
-    [/AGILEST LIGHT/, "AGILESTのいちばん軽いモデル(1本約170g)", "薄いのでパンクしやすい。決戦用"],
+    [/AGXERO/, "AGILEST の転がりの軽さとグリップのまま、パンクと減りに強くした新しい上位モデル(2026年)", "AGILEST より少し重い(25Cで1本約30g)"],
     [/Di2/, "軽い力で確実に変速。調整がほぼいらない", "充電が必要。高い。乗り換え先のフレーム前提"],
     [/油圧ディスク/, "雨でもよく効き、軽い力で止まれる", "このフレーム(リムブレーキ)には付かない。乗り換え前提。整備代が少し高い"],
     [/Aethos/, "超軽量で、乗り心地もしなやか。登りに強い", "とても高い。空気抵抗は普通の丸パイプ"],

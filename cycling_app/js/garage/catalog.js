@@ -1,9 +1,9 @@
 // おすすめパーツのカタログ: 具体的なモデル名・重さ・新品価格・中古相場の目安。
 // 重さはメーカー公称値などの目安(サイズ・年式で変わる)。価格は 2026年10月時点の目安で、
 // 中古は状態・付属品で大きく変わる。中古で買いにくい消耗品(タイヤ・チューブ)は used: null。
-// 2026年12月の見直し: AGILEST LIGHT 25C を追加(国内の定価が見つからないので、値段は海外の定価からの目安)。
-//   ほかの候補も調べたが、パナレーサー・コンチネンタルのロード用クリンチャーに2026年の新製品はなく、
-//   リムブレーキのホイールも、今のおすすめ(WH-9000-C24-CL)より軽い新しいものは見つからなかった。
+// 2026年12月の見直し: タイヤに Panaracer AGXERO(エージーゼロ・2026年の新製品)を追加。値段はパナレーサーの税込参考価格(1本7,920円)。
+//   AGILEST の転がりの軽さとグリップのまま、パンクに強くしたもの。いったん入れた AGILEST LIGHT は、パンクに弱いので外した。
+//   リムブレーキのホイールは、今のおすすめ(WH-9000-C24-CL)より軽い新しいものは見つからなかった。
 //
 // kind: "swap" = その部位をまるごと替える(g はその部位の重さ)
 //       "delta" = 部位の一部だけ替える(deltaG は軽くなる重さ。グループセットのクランクなど)
@@ -50,9 +50,14 @@ const Catalog = (() => {
       score: { light: 2, speed: 2, commute: 1 }, note: "軽くて転がりがよい。国内で手に入りやすい",
     },
     {
-      id: "t-agilest-light25", slot: "tires", kind: "swap", name: "Panaracer AGILEST LIGHT 25C ×2", g: 340,
-      attrs: { width: 25 }, price: 14000, used: null,
-      score: { light: 3, speed: 2 }, note: "AGILEST をさらに軽くしたレース用(公称1本170g)。今の AGILEST 25C より前後で約40g軽く、こぎ出しと上りが軽い。トレッドが薄いので、パンクと減りには弱め",
+      id: "t-agxero25", slot: "tires", kind: "swap", name: "Panaracer AGXERO 25C ×2", g: 440,
+      attrs: { width: 25 }, price: 15840, used: null,
+      score: { light: 1, speed: 2, commute: 2 }, note: "2026年の新しい上位モデル(エージーゼロ)。AGILEST の転がりの軽さとグリップのまま、パンクと減りに強くした。1本220gで、AGILEST 25C より前後で約60g重い",
+    },
+    {
+      id: "t-agxero28", slot: "tires", kind: "swap", name: "Panaracer AGXERO 28C ×2", g: 460,
+      attrs: { width: 28 }, price: 15840, used: null,
+      score: { light: 1, speed: 2, comfort: 2, commute: 2 }, note: "AGXERO の28C(1本230g)。25Cより1本10g重いだけで、空気圧を下げられて段差がやわらぐ(腰にやさしい)",
     },
     {
       id: "t-gp5000-28", slot: "tires", kind: "swap", name: "Continental GRAND PRIX 5000 28C ×2", g: 480,
@@ -164,7 +169,8 @@ const Catalog = (() => {
     "w-rs81": [["リム", "アルミ+カーボン(ラミネート)"], ["リム高", "24mm"], ["タイヤ", "クリンチャー"], ["フリー", W10], ["ブレーキ", "リムブレーキ"]],
     "w-9000c24": [["リム", "アルミ+カーボン(ラミネート)"], ["リム高", "24mm"], ["グレード", "DURA-ACE"], ["タイヤ", "クリンチャー"], ["フリー", W10]],
     "t-agilest25": [["幅", "25C"], ["種類", "クリンチャー"], ["1本", "約190g"], ["向き", "軽さ・転がり重視"]],
-    "t-agilest-light25": [["幅", "25C"], ["種類", "クリンチャー"], ["1本", "約170g(日本語の表は165g)"], ["空気圧", "最大980kPa"], ["向き", "軽さ・上り・レース(パンクには弱め)"]],
+    "t-agxero25": [["幅", "25C"], ["種類", "クリンチャー"], ["1本", "約220g"], ["空気圧", "最大850kPa"], ["パンク", "AGILEST より強い(貫通パンクの強さ+6%以上・メーカーの社内試験)"], ["色", "黒/黒・黒/アンバー"], ["向き", "軽さとパンクへの強さのバランス。通勤にも"]],
+    "t-agxero28": [["幅", "28C"], ["種類", "クリンチャー"], ["1本", "約230g"], ["空気圧", "最大750kPa"], ["パンク", "AGILEST より強い(貫通パンクの強さ+6%以上・メーカーの社内試験)"], ["色", "黒/黒・黒/アンバー"], ["向き", "乗り心地(腰)とパンクへの強さ"]],
     "t-gp5000-28": [["幅", "28C"], ["種類", "クリンチャー"], ["1本", "約240g"], ["向き", "転がりの軽さ・乗り心地"]],
     "t-duro28": [["幅", "28C"], ["種類", "クリンチャー"], ["1本", "約250g"], ["向き", "パンクに強い・通勤"]],
     "u-purple": [["素材", "TPU"], ["1本", "約36g"], ["対応幅", "23〜32C"], ["バルブ", "仏式"]],
@@ -189,7 +195,8 @@ const Catalog = (() => {
   const IMGS = {
     "w-racingzero": ["https://www.fulcrumwheels.com/FILES/prodotti/%202021_Racing_Zero_2WF_RB_3_4_rear_500x500.jpg", "https://www.fulcrumwheels.com/en/wheels/road-bike-wheels/racing-zero-2WF"],
     "t-agilest25": ["https://panaracer.com/wp/wp-content/uploads/2022/02/ag_st_top-1024x646.png", "https://panaracer.com/en/products/road_en/agilest-en/"],
-    "t-agilest-light25": ["https://panaracer.com/wp/wp-content/uploads/2022/02/ag_lgt_top-1024x646.png", "https://panaracer.com/en/products/road_en/agilest-en/agilest-light-en/"],
+    "t-agxero25": ["https://panaracer.com/wp/wp-content/uploads/2026/02/agxero_top-1024x646.png", "https://panaracer.com/products/road/agxero/agxero/"],
+    "t-agxero28": ["https://panaracer.com/wp/wp-content/uploads/2026/02/agxero_top-1024x646.png", "https://panaracer.com/products/road/agxero/agxero/"],
     "t-duro28": ["https://panaracer.com/wp/wp-content/uploads/2022/02/ag_duro_top-1024x646.png", "https://panaracer.com/en/products/road_en/agilest-en/agilest-duro-en"],
     "t-gp5000-28": ["https://www.continental-tires.com/adobe/dynamicmedia/deliver/dm-aid--8c817406-8057-41af-8c3a-0d432fbf37fb/Continental_Grand-Prix-5000_ProductPicture_30.png?width=600", "https://www.continental-tires.com/products/b2c/bicycle/tires/grand-prix-5000/"],
     "u-purple": ["https://panaracer.com/wp/wp-content/uploads/2026/05/purplelite_45-1024x646.webp", "https://panaracer.com/en/products/tube_en/other_en/purple_lite"],
