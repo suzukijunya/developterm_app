@@ -61,10 +61,12 @@
     id: "2026-11-18",
     title: "チャットのおすすめ",
     // 予算上限なし・クランクは純正(四角軸)・タイヤは25Cのまま軽さ優先・乗った後に腰が張る
-    items: ["w-9000c24", "t-agilest25", "g-fc5700", "a-ti-qr"],
+    // 2026-12-02: タイヤを AGILEST LIGHT 25C に更新(25Cのまま、さらに軽く)。NEW へは applyRecUpd() で、タイヤだけ替える
+    items: ["w-9000c24", "t-agilest-light25", "g-fc5700", "a-ti-qr"],
     why: {
       "w-9000c24": "いちばん軽いリムブレーキ用ホイール(−約450g)。カーボン補強のリムで、レーシングゼロより振動が少なく、乗った後の腰の張りにもやさしい。ブレーキ面はアルミなのでミニVでも安心",
       "t-agilest25": "25Cのまま軽さ優先。予備タイヤの前輪を後輪とそろえる",
+      "t-agilest-light25": "25Cのまま、さらに軽く(前後で約40g)。次にタイヤを替えるときに。パンクには弱めなので、雨の日や荒れた道を走る日が多いなら、今の AGILEST のままでもよい",
       "g-fc5700": "純正の四角軸クランクを中空の105に。−約150gで、踏んだときのたわみも減る(取り付けはお店で)",
       "a-ti-qr": "付属の鉄のクイックリリースをチタンに。−約70gの手軽な軽量化",
     },
@@ -82,6 +84,18 @@
     Store.setGarage(G);
   }
   applyChatRec();
+  // おすすめの見直し(一度だけ): NEW のタイヤが前のおすすめ(AGILEST 25C)のままなら、新しいおすすめに替える。
+  // ほかの部位や、自分で選び直したタイヤは触らない。前のタイヤは G.recUpd.prev に残す
+  const REC_UPD = { id: "2026-12-02", slot: "tires", from: "t-agilest25", to: "t-agilest-light25" };
+  function applyRecUpd() {
+    const nx = G.builds && G.builds.next;
+    if (!nx || !nx.parts || (G.recUpd && G.recUpd.id === REC_UPD.id)) return;
+    const a = Catalog.byId(REC_UPD.from), b = Catalog.byId(REC_UPD.to), p = nx.parts[REC_UPD.slot];
+    G.recUpd = { id: REC_UPD.id, at: Date.now(), prev: p ? JSON.parse(JSON.stringify(p)) : null, done: false };
+    if (a && b && p && Catalog.installed(nx, a) && !Catalog.installed(nx, b)) (Catalog.apply(nx, b), (G.recUpd.done = true));
+    Store.setGarage(G);
+  }
+  applyRecUpd();
 
   // ---------- 装着済みを、公式の重さと実測8.6kgに合わせて更新(一度だけ) ----------
   // 公式・販売店の公称値がわかるパーツはその値に。フレームとフォークは公表値がないので、実測の重さから逆算する
