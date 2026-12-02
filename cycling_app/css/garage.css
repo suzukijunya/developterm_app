@@ -1592,6 +1592,8 @@ button.mx-cell.mx-alt { cursor: pointer; text-align: left; font: inherit; color:
 .rd-table td.win.rim::before { color: #7fb6ff; }
 .rd-table td.win.disc::before { color: #ffb08a; }
 .rd-calc { display: block; font-weight: 400; font-size: 0.64rem; color: #8a93a2; }
+.rd-table tr.rd-has-note td { border-bottom: 0; padding-bottom: 2px; }
+.rd-table tr.rd-note-row td { white-space: normal; font-weight: 400; font-size: 0.72rem; color: #9aa3b2; padding-top: 0; line-height: 1.5; }
 .rd-h { margin: 14px 0 0; }
 .rd-tiles { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .rd-tiles .tr-tile span { line-height: 1.5; }
@@ -1699,6 +1701,14 @@ button.mx-cell.mx-alt { cursor: pointer; text-align: left; font: inherit; color:
 .mx-dc-legend .mx-dc { margin: 0 2px 0 8px; }
 .mx-dc-why { margin: 6px 0; display: flex; gap: 8px; align-items: baseline; }
 .mx-dc-why .mx-dc { flex: none; }
+/* ×と△の理由(マスを押さなくても読める一覧) */
+.mx-dc-list { margin: 6px 0 8px; font-size: 0.78rem; }
+.mx-dc-list summary { cursor: pointer; font-weight: 700; color: #c3c8d2; }
+.mx-dc-list ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.mx-dc-list li { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); }
+.mx-dc-list li .mx-dc { flex: none; }
+.mx-dc-list li small { color: #9aa3b2; font-size: 0.7rem; overflow-wrap: anywhere; }
+.mx-dc-list li p { margin: 2px 0 0; line-height: 1.5; color: #d5dae3; }
 .g-pc-dc { position: absolute; top: 4px; right: 4px; z-index: 2; font-size: 0.68rem; padding: 3px 6px; }
 .g-pc-dcwhy { margin: 6px 0 4px; display: flex; gap: 6px; align-items: baseline; opacity: 0.9; line-height: 1.4; }
 .g-pc-dcwhy .mx-dc { flex: none; }

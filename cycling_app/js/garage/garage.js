@@ -1119,32 +1119,81 @@
   }
 
   // ディスクブレーキのバイクに持っていけるか(リムブレーキの列のマスに印を付ける)
+  // 比べる相手は、乗り換えの候補 TCR ADVANCED PRO DISC(第9世代・2021〜2024年・中古)。2026-12 に確かめた形:
+  //   ・フォークの軸は OverDrive2(上が1-1/4インチ=31.8mm)。ステムは OD2 用(Contact SL OD2)。細い軸に太いステムはシムで付くが、逆はできない
+  //   ・シートポストはD形の専用品(VARIANT)。丸いポストは入らない
+  //   ・ホイール GIANT SLR 1 42 DISC はフックレス。チューブで使うふつうのクリンチャーは使えない(ジャイアントの説明)
+  //   ・コンポは乗り換えの構成のもの(105 R7020 油圧ディスク 2×11)が付いてくる
   // ok: そのまま / cond: 条件つき / no: 持っていけない
+  const DC_TO = "TCR PRO DISC";
   function diskCarry(slot, name) {
     name = name || "";
+    const T = DC_TO;
+    const integ = /一体型|integrated/i.test(name);
     if (slot === "frame" || slot === "fork") return ["no", "フレームセットごと替わる"];
-    if (slot === "wheels") return /DISC|ディスク/i.test(name) ? ["ok", "ディスク用のホイール"] : ["no", "リムブレーキ用で、ディスク車には付かない(ディスク車はローターと12mmの太い軸=スルーアクスル)。チタンQRもディスク車では使えない。R3ではどちらも問題なく使える"];
-    if (slot === "seatpost" && /シートマスト|TCR/.test(name)) return ["no", "このフレーム専用の形なので、ほかのフレームには使えない"];
-    if (slot === "stem" && /OverDrive2|OD2/i.test(name)) return ["ok", "OD2用なので、TCR(ディスク)にもそのまま付く"];
-    if (slot === "seatpost") return ["cond", "丸い27.2mmが入るフレームなら使える。TCRは専用の形(VARIANT・シートマスト)なので使えない"];
-    if (slot === "handlebar") return ["cond", "太さ31.8mmなら付く。ホースをハンドルの中に通すフレームは専用品が必要"];
-    if (slot === "stem") return ["cond", "TCRはフォークの軸が太い(OD2)ので、OD2用か変換が要る"];
-    if (slot === "groupset") return /油圧ディスク|ディスク/.test(name) ? ["ok", "ディスク用のコンポ"] : ["cond", "変速機・クランク(24mm軸)・チェーンは使える。レバー(ST)とブレーキ(ミニV・キャリパー)は使えない。段数(10速)も合わせる必要あり"];
+    if (slot === "wheels") return /DISC|ディスク/i.test(name) ? ["ok", "ディスク用のホイール"] : ["no", `リムブレーキ用で、ディスク車には付かない(ディスク車はローターと12mmの太い軸=スルーアクスル)。チタンQRもディスク車では使えない。${T}にはディスク用のホイール(GIANT SLR 1 42 DISC)が付いてくる`];
+    if (slot === "tires") return /TLR|チューブレス|tubeless/i.test(name) ? ["ok", `チューブレス(TLR)のタイヤ。${T}のホイールはフックレスなので、メーカーがフックレス対応としているものを、5bar以下で使う`] : ["cond", `タイヤ自体はブレーキと関係ない。ただ、${T}に付いてくるホイール(GIANT SLR 1 42 DISC)はフックレスで、チューブで使うふつうのクリンチャーは使えない(ジャイアントの説明)。フックのあるディスク用ホイールに替えれば使える`];
+    if (slot === "groupset") {
+      if (/油圧ディスク|ディスク/.test(name)) return ["ok", "ディスク用のコンポ"];
+      const ag = ((G.builds.alt && G.builds.alt.parts.groupset) || {}).name || "105 R7020 油圧ディスク 2×11";
+      const sp = (/×(\d+)/.exec(ag) || [])[1] || "11";
+      return ["no", `${T}には「${ag}」が付いてくる。リム用のレバーはワイヤーでブレーキを引く物で、油圧のディスクブレーキは引けない。ミニVやキャリパーも付かない。10速の変速機・スプロケット・チェーンは${sp}速のレバーと合わない。使い回せるとしたら24mm軸のクランクくらい(TCRにも付いている)`];
+    }
+    if (slot === "handlebar" || (slot === "stem" && integ)) {
+      if (integ) return ["no", `${T}のフォークの軸は太い OverDrive2(上が31.8mm)。一体型ハンドルのステム部分は、OD2用でなければふつうの28.6mm用で、太い軸は締められない(細い軸に太いステムはシムで付くが、その逆はできない)。TCRにはハンドルとOD2用のステムが付いてくる`];
+      return ["ok", `クランプ径31.8mmのハンドルなら、${T}のステム(OD2用)にそのまま付く`];
+    }
+    if (slot === "stem") {
+      if (/OverDrive2|OD2/i.test(name)) return ["ok", `OD2用なので、${T}にもそのまま付く`];
+      return ["no", `${T}のフォークの軸は太い OverDrive2(上が31.8mm)なので、ふつうのステム(28.6mm用)は付かない(細い軸に太いステムはシムで付くが、その逆はできない)。TCRにはOD2用のステムが付いてくる`];
+    }
+    if (slot === "seatpost") {
+      if (/シートマスト|TCR|VARIANT/i.test(name)) return ["no", "このフレーム専用の形なので、ほかのフレームには使えない"];
+      return ["no", `${T}のシートポストはD形の専用品(VARIANT)なので、丸いポストは入らない(TCRには付いてくる)。丸いポストのディスク車なら、太さが合えば使える`];
+    }
     return ["ok", "ブレーキと関係ないので、そのまま使える"];
+  }
+  const DC_LBL = { ok: "ディスク◎", cond: "ディスク△", no: "ディスク×" };
+  const isRimBuild = (k) => !/ディスク|DISC/i.test(((G.builds[k].parts.groupset || {}).name || "") + ((G.builds[k].parts.frame || {}).name || ""));
+  // ×と△の理由を、マスを押さなくても読めるように並べる(NEW と装着済み。同じ理由はまとめる。フレームとフォークは省く)
+  let dcListOpen = true;
+  document.addEventListener("toggle", (e) => e.target && e.target.id === "mx-dc-list" && (dcListOpen = e.target.open), true);
+  function dcReasonsHtml() {
+    const groups = new Map();
+    for (const k of ["next", "current"]) {
+      const b = G.builds[k];
+      if (!b || !isRimBuild(k)) continue;
+      for (const { id: sl } of Parts.SLOTS) {
+        const p = b.parts[sl];
+        if (sl === "frame" || sl === "fork" || !p || p.mounted === false) continue;
+        if (sl === "stem" && (barIntegrated(b) || /一体型/.test(p.name || ""))) continue; // ハンドルの行にまとめる
+        const [c, why] = diskCarry(sl, p.name);
+        if (c === "ok") continue;
+        const key = sl + "|" + why;
+        const g = groups.get(key) || { sl, c, why, names: [], integ: /一体型/.test(p.name || "") };
+        if (!g.names.includes(p.name)) g.names.push(p.name);
+        groups.set(key, g);
+      }
+    }
+    if (!groups.size) return "";
+    const order = Parts.SLOTS.map((s) => s.id);
+    const li = [...groups.values()]
+      .sort((a, b) => order.indexOf(a.sl) - order.indexOf(b.sl))
+      .map((g) => `<li><i class="mx-dc ${g.c}">${DC_LBL[g.c]}</i><div><b>${esc(Parts.slotName(g.sl))}${g.sl === "handlebar" && g.integ ? "・ステム" : ""}</b> <small>${esc(g.names.join(" / "))}</small><p>${esc(g.why)}</p></div></li>`)
+      .join("");
+    return `<details class="mx-dc-list" id="mx-dc-list" ${dcListOpen ? "open" : ""}><summary>ディスク×・△の理由(${groups.size}件・乗り換え候補の ${DC_TO} へ)</summary><ul>${li}</ul></details>`;
   }
   function matrixHtml() {
     const html = matrixHtml0();
-    const isRim = (k) => !/ディスク|DISC/i.test(((G.builds[k].parts.groupset || {}).name || "") + ((G.builds[k].parts.frame || {}).name || ""));
-    const LBL = { ok: "ディスク◎", cond: "ディスク△", no: "ディスク×" };
     return html.replace(/<button class="(mx-cell[^"]*)"([^>]*)>([\s\S]*?)<\/button>/g, (all, cls, attrs, body) => {
       const sl = (/data-cell="(\w+)"/.exec(attrs) || [])[1], k = (/data-k="(\w+)"/.exec(attrs) || [])[1];
-      if (!sl || !k || !G.builds[k] || !isRim(k) || /\bsame\b/.test(cls)) return all;
+      if (!sl || !k || !G.builds[k] || !isRimBuild(k) || /\bsame\b/.test(cls)) return all;
       const cand = (/data-cand="([^"]+)"/.exec(attrs) || [])[1];
       const it = cand && Catalog.byId(cand);
       const name = it ? it.name : (G.builds[k].parts[sl] || {}).name;
       const [c, why] = diskCarry(sl, name);
-      return `<button class="${cls} has-dc"${attrs}>${body}<i class="mx-dc ${c}" title="${esc(why)}">${LBL[c]}</i></button>`;
-    }).replace('<p class="muted small">値段は中古の想定', '<p class="muted small mx-dc-legend">リムブレーキの列の印: <i class="mx-dc ok">ディスク◎</i> ディスクのバイクにそのまま持っていける <i class="mx-dc cond">ディスク△</i> 条件つき(マスを押すと理由) <i class="mx-dc no">ディスク×</i> 持っていけない</p>\n        <p class="muted small">値段は中古の想定');
+      return `<button class="${cls} has-dc"${attrs}>${body}<i class="mx-dc ${c}" title="${esc(why)}">${DC_LBL[c]}</i></button>`;
+    }).replace('<p class="muted small">値段は中古の想定', () => `<p class="muted small mx-dc-legend">リムブレーキの列の印(乗り換え候補の ${DC_TO} に持っていけるか): <i class="mx-dc ok">ディスク◎</i> そのまま持っていける <i class="mx-dc cond">ディスク△</i> 条件つき <i class="mx-dc no">ディスク×</i> 持っていけない</p>\n        ${dcReasonsHtml()}\n        <p class="muted small">値段は中古の想定`);
   }
   function matrixHtml0() {
     const kg = (k) => kgTxt(bikeGrams(G.builds[k]) / 1000);
@@ -1738,7 +1787,17 @@
       { label: "走りの点", rim: `${sN.total}点(${sN.rank})`, disc: `${sA.total}点(${sA.rank})`, win: sN.total === sA.total ? "" : sN.total > sA.total ? "rim" : "disc", calc: true },
     ];
     if (sum) rows.push({ label: `お金(${sum.T}年の正味)`, rim: manYen(sum.A), disc: manYen(sum.B), win: Math.abs(sum.A - sum.B) < 5000 ? "" : sum.A < sum.B ? "rim" : "disc", calc: true });
-    for (const pt of (RD && RD.points) || []) rows.push({ label: pt.label, rim: pt.rim, disc: pt.disc, win: pt.win });
+    for (const pt of (RD && RD.points) || []) {
+      let note = pt.note || "";
+      // 部品切れは、お金の行(Decide)にも入っている。今の値(自分で変えた値を含む)で書く
+      if (pt.money && sum) {
+        const p = sum.p;
+        note = p.eolYear < sum.T
+          ? `お金の行にも入れてあります: ${RD.ymText(p.eolAt)}からリムの修理代を年${(p.eolExtra / 10000).toFixed(1)}万円上乗せし、売値も毎年さらに${p.eolDrop}%下げて計算`
+          : `部品切れの時期(${RD.ymText(p.eolAt)})が${sum.T}年の計算より先なので、お金の行には入っていません`;
+      }
+      rows.push({ label: pt.label, rim: pt.rim, disc: pt.disc, win: pt.win, note });
+    }
     return { rows, kgN, kgA, sN, sA, sum };
   }
   function trendHtml() {
@@ -1762,7 +1821,7 @@
     const table = r
       ? `<div class="dc-scroll"><table class="dc-table rd-table">
           <tr><th>論点</th><th>リムのまま<small>NEW</small></th><th>ディスクへ<small>乗り換え(TCR PRO DISC)</small></th></tr>
-          ${r.rows.map((row) => `<tr><td>${esc(row.label)}${row.calc ? `<small class="rd-calc">今の構成から計算</small>` : ""}</td>${cell(row, "rim")}${cell(row, "disc")}</tr>`).join("")}
+          ${r.rows.map((row) => `<tr${row.note ? ` class="rd-has-note"` : ""}><td>${esc(row.label)}${row.calc ? `<small class="rd-calc">今の構成から計算</small>` : row.win ? "" : `<small class="rd-calc">引き分け</small>`}</td>${cell(row, "rim")}${cell(row, "disc")}</tr>${row.note ? `<tr class="rd-note-row"><td colspan="3">↳ ${esc(row.note)}</td></tr>` : ""}`).join("")}
         </table></div>`
       : "";
     const tiles = RD
