@@ -216,7 +216,7 @@
       short: "TCR PRO",
       title: "乗り換え: TCR ADVANCED PRO DISC(中古)",
       frameYear: "2021〜2024年モデル(第9世代)",
-      price: [250000, 350000],
+      price: (typeof RimDisc !== "undefined" && RimDisc.discUsed) || [250000, 350000], // 相場は rimdisc.js(週に1回確かめる)
       parts: {
         frame: ["GIANT TCR ADVANCED PRO DISC フレーム(カーボン)", 900, { aero: "round" }, 110000],
         fork: ["TCR ADVANCED PRO DISC フォーク(カーボン)", 370, null, 25000],
@@ -1711,26 +1711,76 @@
     YT.onOpen();
   }
 
-  // リム/ディスクの計算に渡す値(NEWのパーツ代、乗り換えの中古の値段、走りの点)
+  // リム/ディスクの計算に渡す値。どれも開くたびに取り直す(NEWのパーツ代・乗り換えの中古の値段・走りの点は今の構成から、
+  // R3の売値と部品切れの時期は相場のデータ rimdisc.js から)
+  const RD = typeof RimDisc !== "undefined" ? RimDisc : null;
   function decideCtx() {
     const alt = ALT_PLANS.find((x) => x.key === "alt");
     const sc = (k) => (G.builds[k] ? statsOf(G.builds[k]).total : null);
-    return { rimUp: Math.round(upTotal("next") / 1000) * 1000 || 79000, discPrice: alt ? Math.round((alt.price[0] + alt.price[1]) / 2 / 10000) * 10000 : 300000, scores: { next: sc("next"), alt: sc("alt") } };
+    return {
+      rimUp: Math.round(upTotal("next") / 1000) * 1000 || 79000,
+      discPrice: alt ? Math.round((alt.price[0] + alt.price[1]) / 2 / 10000) * 10000 : 300000,
+      r3Now: RD ? RD.r3Sell : undefined,
+      eolAt: RD ? RD.eolAt : undefined,
+      scores: { next: sc("next"), alt: sc("alt") },
+    };
+  }
+  const manYen = (n) => (Math.abs(n) / 10000).toFixed(1) + "万円";
+  // 論点の表: リムのまま(NEW)と、ディスクへ(乗り換え TCR PRO DISC)。重さ・走りの点・お金は今の構成から毎回計算する
+  function rimDiscRows() {
+    const nx = G.builds.next, alt = G.builds.alt;
+    if (!nx || !alt) return null;
+    const kgN = bikeGrams(nx) / 1000, kgA = bikeGrams(alt) / 1000;
+    const sN = statsOf(nx), sA = statsOf(alt);
+    const sum = typeof Decide !== "undefined" ? Decide.summary(decideCtx()) : null;
+    const rows = [
+      { label: "重さ", rim: kgTxt(kgN), disc: kgTxt(kgA), win: Math.abs(kgN - kgA) < 0.05 ? "" : kgN < kgA ? "rim" : "disc", calc: true },
+      { label: "走りの点", rim: `${sN.total}点(${sN.rank})`, disc: `${sA.total}点(${sA.rank})`, win: sN.total === sA.total ? "" : sN.total > sA.total ? "rim" : "disc", calc: true },
+    ];
+    if (sum) rows.push({ label: `お金(${sum.T}年の正味)`, rim: manYen(sum.A), disc: manYen(sum.B), win: Math.abs(sum.A - sum.B) < 5000 ? "" : sum.A < sum.B ? "rim" : "disc", calc: true });
+    for (const pt of (RD && RD.points) || []) rows.push({ label: pt.label, rim: pt.rim, disc: pt.disc, win: pt.win });
+    return { rows, kgN, kgA, sN, sA, sum };
   }
   function trendHtml() {
     let open = true;
     try {
       open = localStorage.getItem(TREND_KEY) !== "0";
     } catch (e) {}
+    const r = rimDiscRows();
+    const age = RD ? RD.ageDays() : 0;
+    const say = (w) => (w === "rim" ? "リムのまま" : "ディスク");
+    let verdict = "";
+    if (r) {
+      const money = r.rows.find((x) => x.label.startsWith("お金")), ride = r.rows[1];
+      const bits = [];
+      if (money && money.win) bits.push(`お金なら<b>${say(money.win)}</b>(${r.sum.T}年で ${manYen(r.sum.A - r.sum.B)} の差)`);
+      if (ride.win) bits.push(`走りなら<b>${say(ride.win)}</b>(${Math.abs(r.sN.total - r.sA.total)}点・${Math.abs(r.kgN - r.kgA).toFixed(2)}kg の差)`);
+      const by = (w) => r.rows.filter((x) => !x.calc && x.win === w).map((x) => x.label).join("・");
+      verdict = `<p class="rd-verdict">いまの結論: ${bits.join("、") || "お金も走りも、ほぼ同じ"}。${by("disc") ? `ディスクが有利なのは ${esc(by("disc"))}。` : ""}${by("rim") ? `リムが有利なのは ${esc(by("rim"))}。` : ""}</p>`;
+    }
+    const cell = (row, side) => `<td class="${row.win === side ? "win " + side : ""}">${esc(row[side])}</td>`;
+    const table = r
+      ? `<div class="dc-scroll"><table class="dc-table rd-table">
+          <tr><th>論点</th><th>リムのまま<small>NEW</small></th><th>ディスクへ<small>乗り換え(TCR PRO DISC)</small></th></tr>
+          ${r.rows.map((row) => `<tr><td>${esc(row.label)}${row.calc ? `<small class="rd-calc">今の構成から計算</small>` : ""}</td>${cell(row, "rim")}${cell(row, "disc")}</tr>`).join("")}
+        </table></div>`
+      : "";
+    const tiles = RD
+      ? `<div class="tr-tiles rd-tiles">${RD.facts
+          .map(
+            (f) => `<div class="tr-tile">${f.side ? `<i class="rd-side ${f.side}">${f.side === "rim" ? "リムに有利" : "ディスクに有利"}</i>` : ""}<small>${esc(f.label)}</small><b>${esc(f.big)}</b><span>${esc(f.text)}</span>
+              <em class="rd-src">${esc(f.at)}${f.src.map(([n, u]) => ` ・ <a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join("")}</em></div>`
+          )
+          .join("")}</div>`
+      : "";
     return `<details class="card g-trend" id="g-trend" ${open ? "open" : ""}>
-      <summary>💡 いまの設計思想とトレンド<small>2026年11月</small></summary>
-      <div class="tr-tiles">
-        <div class="tr-tile"><small>新車</small><b>ほぼディスク</b><span>105(12速)もディスク専用</span></div>
-        <div class="tr-tile"><small>新型ラッシュ</small><b>型落ちが中古へ</b><span>ファルコンRS 2.0・アイドルなど</span></div>
-        <div class="tr-tile"><small>リム用ホイール(中古)</small><b>ゾンダ 約6万</b><span>前後セット・ヤフオク</span></div>
-        <div class="tr-tile"><small>カーボンリム(リム用)</small><b>5万円台</b><span>落札の平均</span></div>
-      </div>
-      <p class="tr-foot">リム用の中古は「安い・数が多い」。何%下がったかのデータはなし。</p>
+      <summary>💡 リムのまま? ディスクへ?<small>相場の確認 ${RD ? `${esc(RD.checked)}(${age === 0 ? "今日" : age + "日前"})` : "—"}</small></summary>
+      ${RD && age > 21 ? `<p class="rd-old">⚠ 相場を確かめてから${age}日たっています(週に1回確かめる予定)。値段や新製品が古いかもしれません。</p>` : ""}
+      ${verdict}
+      ${table}
+      <p class="tr-foot">重さ・走りの点・お金は、NEW と乗り換えの今の構成から、開くたびに計算し直します。相場と新製品は週に1回確かめて更新します。</p>
+      <h3 class="rd-h">相場と新製品</h3>
+      ${tiles}
       ${typeof Decide !== "undefined" ? Decide.html(decideCtx()) : ""}
     </details>`;
   }

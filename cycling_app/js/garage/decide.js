@@ -4,41 +4,89 @@
 //   B: 今ディスクへ(R3を売って、中古のディスクロードを買う)
 //   C: リムで仕上げて、X年後にディスクへ(付けたリムのパーツとR3を、その年の相場で売る)
 // 値段の下がり方などは目安。画面で変えられ、この端末に保存する。
+// 保存するのは、自分で変えた項目だけ。それ以外(NEWのパーツ代・ディスクロードの値段・R3の売値・部品切れの時期)は、
+// 開くたびにガレージの今の構成と相場のデータ(rimdisc.js)から取り直す(いつも今のデータで比べるため)。
 
 const Decide = (() => {
-  const KEY = "cycling_decide";
+  const KEY = "cycling_decide2"; // 自分で変えた項目だけ { キー: 値 }
+  const OLD_KEY = "cycling_decide"; // 前の版: 全部の項目をまとめて保存していた
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const yen = (n) => (n < 0 ? "−" : "") + "¥" + Math.round(Math.abs(n)).toLocaleString();
   const man = (n) => (n < 0 ? "−" : "") + (Math.abs(n) / 10000).toFixed(1) + "万";
-  // 入力の項目: [キー, 表示, 単位, 最小, 最大, 刻み]
+  const RD = typeof RimDisc !== "undefined" ? RimDisc : null;
+  // 入力の項目: [キー, 表示, 単位, 最小, 最大, 刻み]。auto: 今の構成・相場のデータから取る項目
   const FIELDS = [
     ["years", "乗る年数", "年", 2, 10, 1],
     ["switchAt", "Cで乗り換える時期", "年後", 1, 6, 1],
-    ["rimUp", "Aのパーツ代(NEWの中古の想定)", "円", 0, 400000, 1000],
-    ["discPrice", "ディスクロード(中古)の値段", "円", 100000, 1500000, 10000],
-    ["r3Now", "いまのR3を売った値段", "円", 0, 100000, 1000],
+    ["rimUp", "Aのパーツ代(NEWの中古の想定)", "円", 0, 400000, 1000, "auto"],
+    ["discPrice", "ディスクロード(中古)の値段", "円", 100000, 1500000, 10000, "auto"],
+    ["r3Now", "いまのR3を売った値段", "円", 0, 100000, 1000, "auto"],
     ["rimDecay", "リムのパーツの相場の下がり方", "%/年", 0, 50, 1],
     ["discDecay", "ディスクロードの相場の下がり方", "%/年", 0, 40, 1],
     ["market", "同じ中古ディスクロードの値下がり", "%/年", 0, 25, 1],
     ["mRim", "整備代(リム)", "円/年", 0, 60000, 1000],
     ["mDisc", "整備代(ディスク)", "円/年", 0, 60000, 1000],
-    ["eolYear", "リムの修理部品がなくなる時期", "年後", 1, 10, 1],
+    ["eolAt", "リムの修理部品がなくなる時期", "年-月", null, null, null, "auto"],
     ["eolExtra", "部品切れ後のリムの修理代の上乗せ", "円/年", 0, 100000, 1000],
     ["eolDrop", "部品切れ後のリムの相場の下がり方(上乗せ)", "%/年", 0, 50, 1],
   ];
-  const DEF = { years: 6, switchAt: 2, rimDecay: 20, discDecay: 10, market: 7, r3Now: 25000, mRim: 8000, mDisc: 14000, eolYear: 3, eolExtra: 15000, eolDrop: 15, r3Decay: 15, rimResale: 60, discResale: 85 };
+  const DEF = { years: 6, switchAt: 2, rimDecay: 20, discDecay: 10, market: 7, r3Now: (RD && RD.r3Sell) || 25000, mRim: 8000, mDisc: 14000, eolAt: (RD && RD.eolAt) || "2029-11", eolExtra: 15000, eolDrop: 15, r3Decay: 15, rimResale: 60, discResale: 85 };
+  // 前の版の最初の値(これと違う値だけ「自分で変えた」とみなして引き継ぐ)
+  const OLD_DEF = { years: 6, switchAt: 2, rimDecay: 20, discDecay: 10, market: 7, r3Now: 25000, mRim: 8000, mDisc: 14000, eolYear: 3, eolExtra: 15000, eolDrop: 15 };
+  const isYM = (s) => /^\d{4}-(0?[1-9]|1[0-2])$/.test(String(s || ""));
+  const ymAdd = (years) => {
+    const d = new Date();
+    const t = d.getFullYear() * 12 + d.getMonth() + Math.round(years * 12);
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+  };
+  const ymText = (s) => (RD ? RD.ymText(s) : String(s));
+  const yearsUntil = (s) => {
+    if (RD) return RD.yearsUntil(s);
+    const m = /^(\d{4})-(\d{1,2})$/.exec(String(s || "")), d = new Date();
+    return m ? Math.max(0, +m[1] + (+m[2] - 1) / 12 - (d.getFullYear() + d.getMonth() / 12)) : 3;
+  };
 
-  function load(ctx) {
-    let v = {};
+  function overrides() {
+    let v = null;
     try {
-      v = JSON.parse(localStorage.getItem(KEY) || "{}");
+      v = JSON.parse(localStorage.getItem(KEY) || "null");
     } catch (e) {}
-    return Object.assign({}, DEF, { rimUp: ctx.rimUp, discPrice: ctx.discPrice }, v);
+    if (v && typeof v === "object") return v;
+    // 前の版からの引き継ぎ(一度だけ): 最初の値と違う項目だけ。NEWのパーツ代とディスクの値段は、
+    // 前の版では保存した時の値で止まっていたので引き継がない(今のデータから取り直す)
+    const ov = {};
+    try {
+      const old = JSON.parse(localStorage.getItem(OLD_KEY) || "null");
+      if (old && typeof old === "object") {
+        for (const [k, d] of Object.entries(OLD_DEF)) {
+          if (old[k] == null || old[k] === d) continue;
+          if (k === "eolYear") ov.eolAt = ymAdd(old[k]);
+          else ov[k] = old[k];
+        }
+      }
+      localStorage.setItem(KEY, JSON.stringify(ov));
+    } catch (e) {}
+    return ov;
   }
-  function save(p) {
+  function setOverride(k, v) {
+    const ov = overrides();
+    if (v === undefined) delete ov[k];
+    else ov[k] = v;
     try {
-      localStorage.setItem(KEY, JSON.stringify(p));
+      localStorage.setItem(KEY, JSON.stringify(ov));
     } catch (e) {}
+  }
+  // 前提: 最初の値 → 今の構成と相場のデータ → 自分で変えた値 の順に上書き
+  function load(ctx) {
+    const ov = overrides();
+    const auto = {};
+    for (const k of ["rimUp", "discPrice", "r3Now", "eolAt"]) if (ctx && ctx[k] != null) auto[k] = ctx[k];
+    const p = Object.assign({}, DEF, auto, ov);
+    if (!isYM(p.eolAt)) p.eolAt = DEF.eolAt;
+    p.switchAt = Math.min(p.switchAt, p.years);
+    p.eolYear = yearsUntil(p.eolAt); // 今から部品切れまで(年・小数)
+    p.ov = ov;
+    return p;
   }
 
   // 年ごとの正味コスト(払ったお金 − 受け取ったお金 − その時点で持っている物の売値 + 最初に持っていたR3の売値)
@@ -109,11 +157,21 @@ const Decide = (() => {
     return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
   }
 
+  // 結論だけ(ガレージの論点の表で使う)
+  function summary(ctx) {
+    const p = load(ctx);
+    const m = model(p);
+    const T = p.years;
+    const best = SER.map(([k]) => k).sort((a, b) => m[a][T] - m[b][T])[0];
+    return { p, m, T, best, A: m.A[T], B: m.B[T], C: m.C[T] };
+  }
+
   function html(ctx) {
     const p = load(ctx);
     const m = model(p);
     const T = p.years;
     const best = SER.map(([k]) => k).sort((a, b) => m[a][T] - m[b][T])[0];
+    const nOv = Object.keys(p.ov).length;
     const diffBA = m.A[T] - m.B[T];
     // 遅らせるコスト: 1年遅らせるごとの差(平均)
     const perYear = (m.delay[Math.min(T, 3)] - m.delay[0]) / Math.min(T, 3);
@@ -125,7 +183,7 @@ const Decide = (() => {
       ["C", `C ${m.X}年後にディスクへ`, p.rimUp, m.C, sc.alt],
     ];
     return `<section class="dc" id="dc">
-      <h3>リムのまま? ディスクへ?</h3>
+      <h3>お金で比べる(正味コスト)</h3>
       <div class="dc-kpis">
         <div class="dc-kpi on"><small>${T}年でいちばん安い</small><b>${best === "B" ? "今ディスクへ" : best === "A" ? "リムのまま" : `${m.X}年後にディスク`}</b><span>${diffBA > 0 ? `リムのままより ${man(diffBA)}円 安い` : `今ディスクより ${man(-diffBA)}円 安い`}</span></div>
         <div class="dc-kpi"><small>今ディスクにした場合の上乗せ</small><b>${man((m.delay[0] - m.A[T]) / T)}円/年</b><span>走りの点 +${(sc.alt || 0) - (sc.next || 0)}</span></div>
@@ -134,7 +192,7 @@ const Decide = (() => {
       </div>
       <div class="dc-legend">${SER.map(([k, name, c]) => `<span><i style="background:var(${c})"${k === "C" ? ' class="dash"' : ""}></i>${esc(name)}</span>`).join("")}</div>
       <div class="dc-chart">${svg}<div class="dc-tip" hidden></div></div>
-      ${p.eolYear < T ? `<p class="dc-note dc-eol-note">⚠ ${p.eolYear}年後からはリムブレーキの修理部品がなくなる前提(お店の話)。それ以降、リムの修理代を年${man(p.eolExtra)}円上乗せし、R3とリムのパーツの売値も毎年さらに${p.eolDrop}%下げています。</p>` : ""}
+      ${p.eolYear < T ? `<p class="dc-note dc-eol-note">⚠ ${esc(ymText(p.eolAt))}(あと約${p.eolYear.toFixed(1)}年)からは、リムブレーキの修理部品がなくなる前提(お店の話)。それ以降、リムの修理代を年${man(p.eolExtra)}円上乗せし、R3とリムのパーツの売値も毎年さらに${p.eolDrop}%下げています。</p>` : ""}
       <p class="dc-note">縦軸は「その年に全部売ったとしたら、いくら減っているか」(正味コスト)。払ったお金から、売れる値段を引いたもの。低いほど得。</p>
       <div class="dc-scroll"><table class="dc-table">
         <tr><th>プラン</th><th>最初に払う</th><th>${T}年後の正味コスト</th><th>1年あたり</th><th>走りの点</th></tr>
@@ -146,9 +204,14 @@ const Decide = (() => {
         <tr><td>ディスクに乗れる年数</td>${m.delay.map((_, x) => `<td>${T - x}年</td>`).join("")}</tr>
         <tr><td>ディスク1年あたりの上乗せ<small>(Aとの差÷年数)</small></td>${m.delay.map((v, x) => `<td>${x < T ? man((v - m.A[T]) / (T - x)) : "—"}</td>`).join("")}</tr>
       </table></div>
-      <details class="dc-inputs"><summary>前提を変える(相場・整備代など)</summary>
-        <div class="dc-grid-in">${FIELDS.map(([k, label, unit, mn, mx, st]) => `<label><span>${esc(label)}</span><input type="number" data-dc="${k}" min="${mn}" max="${mx}" step="${st}" value="${p[k]}" /><small>${unit}</small></label>`).join("")}</div>
-        <p class="dc-note">目安: リムのパーツは売るとき買値の${p.rimResale}%から、ディスクロードは${p.discResale}%から始まり、毎年上の割合で下がる。R3は毎年${p.r3Decay}%下がる。Cでは、乗り換えるときに同じクラスの中古ディスクロードが毎年「値下がり」の分だけ安くなる。<button class="link" type="button" data-dc-reset>最初の値に戻す</button></p>
+      <details class="dc-inputs"><summary>前提を変える(相場・整備代など)${nOv ? `<small class="dc-ov-n">${nOv}項目を自分の値にしています</small>` : ""}</summary>
+        <div class="dc-grid-in">${FIELDS.map(([k, label, unit, mn, mx, st, auto]) => {
+          const mine = Object.prototype.hasOwnProperty.call(p.ov, k);
+          const tag = mine ? `<button class="link dc-auto" type="button" data-dc-auto="${k}">${auto ? "今のデータに戻す" : "最初の値に戻す"}</button>` : auto ? `<em class="dc-auto-on">今のデータ</em>` : "";
+          const input = k === "eolAt" ? `<input type="month" data-dc="${k}" value="${esc(p[k])}" min="2026-01" max="2040-12" aria-label="${esc(label)}" />` : `<input type="number" data-dc="${k}" min="${mn}" max="${mx}" step="${st}" value="${p[k]}" aria-label="${esc(label)}" />`;
+          return `<div class="dc-in"><span>${esc(label)}${tag}</span>${input}<small>${unit}</small></div>`;
+        }).join("")}</div>
+        <p class="dc-note">「今のデータ」の項目は、開くたびにNEWの構成と相場のデータから取り直します。自分で変えた項目だけ、この端末に保存します。目安: リムのパーツは売るとき買値の${p.rimResale}%から、ディスクロードは${p.discResale}%から始まり、毎年上の割合で下がる。R3は毎年${p.r3Decay}%下がる。Cでは、乗り換えるときに同じクラスの中古ディスクロードが毎年「値下がり」の分だけ安くなる。<button class="link" type="button" data-dc-reset>全部を最初の値に戻す</button></p>
       </details>
     </section>`;
   }
@@ -162,20 +225,28 @@ const Decide = (() => {
       inp.addEventListener("change", () => {
         const k = inp.dataset.dc;
         const f = FIELDS.find((x) => x[0] === k);
-        let v = +inp.value;
-        if (!isFinite(v)) return;
-        v = Math.max(f[3], Math.min(f[4], v));
-        const cur = load(ctx);
-        cur[k] = v;
-        if (k === "years") cur.switchAt = Math.min(cur.switchAt, v);
-        save(cur);
+        if (k === "eolAt") {
+          if (!isYM(inp.value)) return;
+          const [y, mo] = inp.value.split("-");
+          setOverride(k, `${y}-${String(+mo).padStart(2, "0")}`);
+        } else {
+          let v = +inp.value;
+          if (!isFinite(v)) return;
+          setOverride(k, Math.max(f[3], Math.min(f[4], v)));
+        }
+        rerender();
+      });
+    for (const b of el.querySelectorAll("[data-dc-auto]"))
+      b.addEventListener("click", () => {
+        setOverride(b.dataset.dcAuto, undefined);
         rerender();
       });
     const rs = el.querySelector("[data-dc-reset]");
     if (rs)
       rs.addEventListener("click", () => {
         try {
-          localStorage.removeItem(KEY);
+          localStorage.setItem(KEY, "{}");
+          localStorage.removeItem(OLD_KEY);
         } catch (e) {}
         rerender();
       });
@@ -204,7 +275,7 @@ const Decide = (() => {
     });
   }
 
-  return { html, mount, model };
+  return { html, mount, model, summary, load };
 })();
 
 if (typeof module !== "undefined") module.exports = Decide;

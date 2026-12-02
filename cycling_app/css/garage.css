@@ -1552,7 +1552,6 @@ button.mx-cell.mx-alt { cursor: pointer; text-align: left; font: inherit; color:
 .dc-table tr.best td { background: rgba(57, 135, 229, 0.12); }
 .dc-inputs summary { cursor: pointer; font-size: 0.82rem; }
 .dc-grid-in { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px 14px; margin: 8px 0; }
-.dc-grid-in label { display: grid; grid-template-columns: 1fr 96px auto; align-items: center; gap: 6px; font-size: 0.76rem; }
 .dc-grid-in input { width: 96px; padding: 4px 6px; background: #11151c; color: #fff; border: 1px solid #2a3140; border-radius: 4px; font: inherit; }
 
 /* 📺 動画 */
@@ -1580,6 +1579,33 @@ button.mx-cell.mx-alt { cursor: pointer; text-align: left; font: inherit; color:
 .tr-tile b, .dc-kpi b { font-size: 1.15rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
 .tr-tile span, .dc-kpi span { font-size: 0.72rem; color: #c3c8d2; }
 .tr-foot { font-size: 0.72rem; color: #8a93a2; margin: 2px 0 0; }
+/* リムのまま? ディスクへ?: 論点の表・相場のタイル(リム=青、ディスク=橙。お金の折れ線と同じ色) */
+.rd-verdict { font-size: 0.88rem; line-height: 1.7; margin: 10px 0 6px; }
+.rd-verdict b { color: #fff; }
+.rd-old { font-size: 0.76rem; color: #ffb08a; margin: 8px 0 0; }
+.rd-table th, .rd-table td { white-space: normal; text-align: left; vertical-align: top; line-height: 1.5; }
+.rd-table th small { display: block; font-weight: 400; color: #9aa3b2; font-size: 0.68rem; }
+.rd-table td:first-child { white-space: nowrap; font-weight: 700; }
+.rd-table td.win.rim { background: rgba(57, 135, 229, 0.14); }
+.rd-table td.win.disc { background: rgba(217, 89, 38, 0.14); }
+.rd-table td.win::before { content: "◎ "; font-weight: 800; }
+.rd-table td.win.rim::before { color: #7fb6ff; }
+.rd-table td.win.disc::before { color: #ffb08a; }
+.rd-calc { display: block; font-weight: 400; font-size: 0.64rem; color: #8a93a2; }
+.rd-h { margin: 14px 0 0; }
+.rd-tiles { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.rd-tiles .tr-tile span { line-height: 1.5; }
+.rd-side { justify-self: start; font-style: normal; font-size: 0.64rem; font-weight: 700; padding: 1px 7px; border-radius: 9px; }
+.rd-side.rim { background: rgba(57, 135, 229, 0.2); color: #9cc3ff; }
+.rd-side.disc { background: rgba(217, 89, 38, 0.2); color: #ffb08a; }
+.rd-src { font-style: normal; font-size: 0.66rem; color: #8a93a2; line-height: 1.5; }
+.rd-src a { color: #9cc3ff; }
+.dc-ov-n { margin-left: 8px; font-size: 0.7rem; color: #ffb08a; }
+.dc-grid-in .dc-in { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px; font-size: 0.76rem; }
+.dc-grid-in .dc-in span { display: grid; gap: 1px; }
+.dc-grid-in input[type="month"] { width: 132px; color-scheme: dark; }
+.dc-auto { justify-self: start; font-size: 0.66rem; padding: 0; }
+.dc-auto-on { font-style: normal; font-size: 0.64rem; color: #8fd3b0; }
 .dc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 8px; margin: 6px 0 10px; }
 .dc-kpi.on { border-color: rgba(57, 135, 229, 0.7); background: rgba(57, 135, 229, 0.1); }
 .dc-kpi.warn { border-color: rgba(217, 89, 38, 0.6); }

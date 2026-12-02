@@ -1,0 +1,98 @@
+// リムのまま? ディスクへ? の「相場と新製品」のデータ。ガレージの上の欄と、お金の計算(decide.js)の前提に使う。
+// 週に1回、相場・新製品・部品の終わりを調べ直して、変わった所と checked(確かめた日)を書き換える。
+// 値は調べた日の目安。出典は src に [名前, URL]。確かめられなかった所は「未確認」と書く。
+const RimDisc = (() => {
+  const checked = "2026-12-03";
+  // リムの修理部品がなくなる目安。お店の話(2026年11月に「3年後」)を年と月にしたもの
+  const eolAt = "2029-11";
+  // 乗り換え先(9代目 TCR ADVANCED PRO DISC・中古)の値段の幅と、R3を売るときの想定(個人で売る)
+  const discUsed = [250000, 350000];
+  const r3Sell = 25000;
+
+  // 画面のタイル。side: その事実がどちらに有利か("rim" / "disc" / "")
+  const facts = [
+    {
+      label: "10速の部品(今のR3)",
+      big: "2027年から減る",
+      text: "ティアグラ4700(2×10速)は2027年はじめから順に生産終了。新しいティアグラR4000(2×11速)はディスク専用で、リム用はない",
+      at: "2026年3月の発表",
+      side: "disc",
+      src: [
+        ["road.cc", "https://road.cc/tech-news/shimano-launches-tiagra-r4000-series-groupset"],
+        ["Escape Collective", "https://escapecollective.com/hands-on-shimano-tiagra-r4000-goes-11-speed-with-an-11-36t-cassette/"],
+      ],
+    },
+    {
+      label: "次のデュラエース",
+      big: "13速を試作中",
+      text: "R9300 と見られる13速が、2026年8月のブエルタからレースで使われている(正式発表はまだ)。9月からの新ホイール WH-R9370 はディスク用だけ",
+      at: "2026年8〜9月",
+      side: "disc",
+      src: [
+        ["Cyclingnews", "https://www.cyclingnews.com/cycling-tech-components/groupsets/new-dura-ace-spotted/"],
+        ["Escape Collective", "https://escapecollective.com/in-the-wild-shimano-dura-ace-r9300-groupset-at-la-vuelta/"],
+        ["TOUR", "https://www.tour-magazin.de/en/buying-advice/components/impellers/shimano-unveils-the-dura-ace-wh-r9370-wheelsets/"],
+      ],
+    },
+    {
+      label: "リム用ホイール(中古)",
+      big: "ゾンダ 2〜2.5万円",
+      text: "ヤフオクの落札(ゾンダ C17・前後)。リム用の中古は安くて数が多い。2026年の落札は未確認",
+      at: "2025年7月の落札",
+      side: "rim",
+      src: [["オークファン", "https://aucfan.com/search1/q-~5a4f4e444120a5dba5a4a1bca5eb/s-ya/t-202507"]],
+    },
+    {
+      label: "ディスクロード(中古)",
+      big: "25〜35万円",
+      text: "9代目 TCR ADVANCED PRO DISC(2021〜2024年)の想定。10代目のTCRが出て、型落ちが中古に増える。国内の成約価格は未確認",
+      at: "10代目は2025年に発表",
+      side: "",
+      src: [
+        ["Cyclingnews", "https://www.cyclingnews.com/news/if-it-isnt-broke-giants-new-tcr-gets-marginal-improvement-as-new-wheels-tyres-and-handlebars-launched-too"],
+        ["Bicycle Blue Book", "https://www.bicyclebluebook.com/value-guide/road/giant/tcr-advanced-pro-1-disc/2020"],
+      ],
+    },
+    {
+      label: "R3を売る",
+      big: "3千〜3万円",
+      text: "買取店の最高査定は3千〜1.1万円、ヤフオクの出品は3千〜3万円(出品の値段)。計算は個人で売る想定の2.5万円",
+      at: "2026年に確認",
+      side: "",
+      src: [
+        ["ウリドキ", "https://uridoki.net/pix/items/a20a838d-e893-4fad-a2f2-5e36a1920183"],
+        ["オークファン", "https://aucfan.com/search1/q-Giant.20escape/s-ya"],
+      ],
+    },
+  ];
+
+  // 数字にしにくい論点。重さ・走りの点・お金は、ガレージの今の構成から毎回計算する
+  const points = [
+    { label: "部品の先行き", rim: "10速のリム用は2027年から減る。修理部品はお店の話で2029年11月ごろまで", disc: "今の主流。新しい部品が出続ける", win: "disc" },
+    { label: "雨の日のブレーキ", rim: "ミニV。濡れると効きが落ちる", disc: "油圧ディスク。雨でも効く", win: "disc" },
+    { label: "今のパーツ", rim: "NEWのパーツ(C24・105クランクなど)をそのまま使える", disc: "ホイール・ブレーキ・レバーは使えない(ディスク用を買い直し)", win: "rim" },
+    { label: "整備", rim: "自分でできて安い", disc: "油の入れ替えなどはお店。少し高い", win: "rim" },
+  ];
+
+  // "2029-11" → 2029.83(年の小数)
+  const ym = (s) => {
+    const m = /^(\d{4})-(\d{1,2})$/.exec(String(s || ""));
+    return m ? +m[1] + (+m[2] - 1) / 12 : null;
+  };
+  const nowY = (d = new Date()) => d.getFullYear() + d.getMonth() / 12 + (d.getDate() - 1) / 365;
+  // 今から、その年月まで(年)。過ぎていたら0
+  const yearsUntil = (s, d) => {
+    const y = ym(s);
+    return y == null ? null : Math.max(0, y - nowY(d));
+  };
+  // 確かめた日から何日たったか
+  const ageDays = (d = new Date()) => Math.max(0, Math.floor((d - new Date(checked + "T00:00:00+09:00")) / 86400000));
+  const ymText = (s) => {
+    const m = /^(\d{4})-(\d{1,2})$/.exec(String(s || ""));
+    return m ? `${m[1]}年${+m[2]}月` : String(s || "");
+  };
+
+  return { checked, eolAt, discUsed, r3Sell, facts, points, ym, yearsUntil, ageDays, ymText };
+})();
+
+if (typeof module !== "undefined") module.exports = RimDisc;
