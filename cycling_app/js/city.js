@@ -4081,6 +4081,8 @@ const City = (() => {
       if (!isCar(k)) return (raw[i] = raw[i] || null);
       const lx = p.tz, lz = -p.tx; // 左
       let L = reach(p.x, p.z, lx, lz), R = reach(p.x, p.z, -lx, -lz);
+      // 16m 先まで車道が続いた(端が見つからない)所は、広場や大きな交差点のような開けた所。左の端の値は使えない
+      const capL = L >= 16;
       // 歩道と車道を分けた詳しい形が無い所は、道路全体(歩道こみ)の形しかない。広い道ならふつう両側に歩道があるので、
       // その分(約3m)を引いて車道の端にする(引かないと、左端から0.9mの走る位置が歩道の上になる)
       if (k === 4 && L + R >= 11 && only4(p.x, p.z, lx, lz, L) && only4(p.x, p.z, -lx, -lz, R)) {
@@ -4088,7 +4090,7 @@ const City = (() => {
         L = Math.max(1.5, L - sw);
         R = Math.max(1.5, R - sw);
       }
-      raw[i] = { L, R, cross: k === 1 };
+      raw[i] = { L, R, cross: k === 1, capL };
       stripDirty = true;
     }
     function measureRect(r) {
@@ -4132,7 +4134,8 @@ const City = (() => {
         const v = [];
         for (let i = i0 - w; i <= i0 + w; i++) {
           const s = raw[i];
-          if (s && !s.cross && s.L + s.R > 2) v.push(s);
+          // 左の端が見つからなかった所(capL)は使わない(使うと、走る線が左へ15mほど飛び、建物の裏を通ることがある)
+          if (s && !s.cross && !s.capL && s.L + s.R > 2) v.push(s);
         }
         if (v.length) {
           // 中央値で、はみ出した値(バス停の切り込みなど)を外す
@@ -17152,12 +17155,37 @@ void main() {
       (sw += w), (so += q.off * w);
       if (u < rd) (rd = u), (r = q);
     }
-    if (!(sw > 0)) return null;
+    if (!(sw > 0)) return rideGap(along);
     let off = so / sw;
     // アンダーパスの中は、ならしても擁壁の内側におさめる(Roads.ride と同じ範囲)
     const d = Xing.any() && Xing.dipOf(along);
     if (d) off = Math.max(d.lo + 3.2, Math.min(off, d.hi - 2.4));
     return { off, r };
+  }
+  // 道幅のデータが前後16mに無い所(交差点の中・広場・まだ読みこんでいない所)。前は中心線(0)へ一度に戻していたので、
+  // 線が横へ何mも飛んで、角の建物の当たりを横切ることがあった。いちばん近い前と後ろの値から、離れるほど 0 へ寄せる(40mかけて)。
+  // 16mの所では、ふつうの計算(三角形の重みでならす)とほぼ同じ値になるので、つなぎ目で線がとばない。r は null のまま(道の面の上ではない扱い)
+  const GAP_FADE = 40, GAP_LOOK = 64;
+  function rideGap(along) {
+    let vs = 0, ws = 0;
+    for (const sg of [-1, 1]) {
+      // along から sg の向きに、いちばん近いデータ(4mごと)
+      for (let i = sg < 0 ? Math.ceil((along - 16) / 4) : Math.floor((along + 16) / 4), n = 0; n < GAP_LOOK / 4; n++, i += sg) {
+        const q = Roads.ride(i * 4);
+        if (!q) continue;
+        const dist = Math.max(16, Math.abs(along - i * 4));
+        if (dist > GAP_LOOK) break;
+        // 重み: 16m の所(つなぎ目)ではその側だけになるように、16m を越えた分の逆数
+        const k = Math.max(0, 1 - (dist - 16) / GAP_FADE), w = 1 / (dist - 16 + 0.25);
+        (vs += q.off * k * w), (ws += w);
+        break;
+      }
+    }
+    if (!(ws > 0)) return null;
+    let off = vs / ws;
+    const d = Xing.any() && Xing.dipOf(along);
+    if (d) off = Math.max(d.lo + 3.2, Math.min(off, d.hi - 2.4));
+    return { off, r: null };
   }
   // 角を曲がるときの、横向きの加速度の上限(m/s²): ゲームとして、ほぼそのままの速さで曲がる(半径5mの角で約30km/h)。本物の摩擦の限界よりずっと大きい値にしてある。
   // A_BRK: 角の手前で、ゆっくり速さを落とすときの減速(m/s²)
