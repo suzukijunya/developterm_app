@@ -1828,9 +1828,11 @@ const View3D = (() => {
     const parts = build.parts;
     // GIANT TCR のフレーム(乗り換えの構成): つや消しの黒・前下がりのトップチューブ(コンパクト)・太いダウンチューブ
     // (どの構成でもこの見た目にする。フレームの名前で分けていたのをやめた)
-    const tcr = true;
+    // (レースのほかの選手のバイクだけは、型が形で分かるように、build.shape = "plain" で丸いパイプ・エアロのパイプの形も使う)
+    const tcr = build.shape !== "plain";
     const color = tcr ? "#0b0c0e" : build.color || "#0a3d91";
     const frameMat = paint(new THREE.Color(color), tcr ? FINISH.matte : FINISH[build.finish] || {});
+    frameMat.userData.paint = true; // フレームの塗装(レースのほかの選手は、この材質の色を選手の色にする)
     const aero = at("frame").aero === "aero";
     const k = aero ? 1.2 : 1; // エアロフレームは太め
     const flat = aero ? 0.55 : 1;
@@ -1871,6 +1873,7 @@ const View3D = (() => {
         for (const sd of [1, -1]) {
           const lab = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.049), new THREE.MeshStandardMaterial({ map: tx, transparent: true, roughness: 0.8, depthWrite: false }));
           lab.position.set(mid.x, mid.y, sd * 0.0282);
+          lab.userData.brand = true; // 車種名の文字(レースのほかの選手のバイクでは出さない)
           lab.rotation.set(0, sd > 0 ? 0 : Math.PI, sd > 0 ? ang : -ang);
           gf.add(lab);
         }
@@ -2298,7 +2301,11 @@ const View3D = (() => {
       helmet.rotation.set(0, 0, ang - Math.PI / 2 + 0.1);
       glasses.position.copy(c).addScaledVector(fw, hr * 0.42).addScaledVector(up, -hr * 0.02);
       glasses.scale.setScalar(hr * 0.8);
-      glasses.rotation.set(Math.PI / 2, 0, Math.PI / 2 + (ang - Math.PI / 2) + 0.1);
+      // 弧(輪の一部)のまん中を顔の前へ、輪の面を頭の上向きの軸に直角に向ける(前は弧が頭の後ろ側へ回り、レンズが頭の中に隠れていた)
+      const mid = new THREE.Vector3(Math.cos(Math.PI * 0.475), Math.sin(Math.PI * 0.475), 0), z0 = new THREE.Vector3(0, 0, 1);
+      const L = new THREE.Matrix4().makeBasis(mid, new THREE.Vector3().crossVectors(z0, mid), z0);
+      const W = new THREE.Matrix4().makeBasis(fw, new THREE.Vector3().crossVectors(up, fw), up);
+      glasses.quaternion.setFromRotationMatrix(W.multiply(L.transpose()));
     }
   }
 
@@ -4132,6 +4139,137 @@ const View3D = (() => {
   }
   const hasRig = () => !!rig;
   const wheelRadius = () => (state ? state.fit.bike.R : 0.34);
+  // レースの一人称の視点で使う: 目の少し前(サングラスのレンズのすぐ前)の位置を、世界の座標で out に入れて返す。作っていなければ null
+  function eyeWorld(out) {
+    if (!state || !riderGroup) return null;
+    const THREE = T();
+    let c, fw, up, hr;
+    if (rig && rig.root.visible && rig.root.parent) {
+      // 頭の中心は updateRider と同じ求め方(人体モデルの首の付け根から、頭の上向きの軸に沿って)
+      const ang = rig.headAng;
+      up = new THREE.Vector3(Math.cos(ang), Math.sin(ang), 0);
+      fw = new THREE.Vector3(Math.sin(ang), -Math.cos(ang), 0);
+      hr = 0.098 * rig.scale * 100;
+      c = rig.headPos.clone().addScaledVector(up, hr * 0.95).addScaledVector(fw, hr * 0.12);
+    } else {
+      // 人体モデルを読み込む前(プログラムで組んだ体)
+      const head = state.fit.caps.find((x) => x.part === "head");
+      if (!head) return null;
+      (up = new THREE.Vector3(0, 1, 0)), (fw = new THREE.Vector3(1, 0, 0)), (hr = head.r);
+      c = new THREE.Vector3(head.a.x, head.a.y, head.a.z || 0);
+    }
+    out.copy(c).addScaledVector(fw, hr * 1.4).addScaledVector(up, -hr * 0.1);
+    riderGroup.updateWorldMatrix(true, false);
+    return out.applyMatrix4(riderGroup.matrixWorld);
+  }
+  // レースの一人称の視点: 自分の頭(顔・ヘルメット・サングラス)を見えなくする(カメラが頭の中に入らないように)。
+  // 影は残す(色と奥行きを書かない材質に差しかえる。材質は複製するので、ほかの選手には影響しない)
+  let headHid = false;
+  function hideHead(on) {
+    if (!riderGroup) return;
+    headHid = !!on;
+    const list = [];
+    for (const n of ["helmet", "glasses", "beard"]) {
+      const o = riderGroup.getObjectByName(n);
+      if (o) list.push(o);
+    }
+    if (state && riderParts)
+      state.fit.caps.forEach((c, i) => c.part === "head" && riderParts[i] && list.push(riderParts[i].body, riderParts[i].e1, riderParts[i].e2));
+    if (rig) rig.model.traverse((o) => o.isSkinnedMesh && /head/i.test((Array.isArray(o.material) ? o.material[0] : o.material).name || "") && list.push(o));
+    for (const o of list) {
+      const u = o.userData;
+      if (on && !u.fpMat) {
+        u.fpMat = o.material;
+        const hide = (m) => {
+          const h = m.clone();
+          h.colorWrite = false;
+          h.depthWrite = false;
+          return h;
+        };
+        o.material = Array.isArray(o.material) ? o.material.map(hide) : hide(o.material);
+      } else if (!on && u.fpMat) {
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose();
+        o.material = u.fpMat;
+        u.fpMat = null;
+      }
+    }
+  }
+  // 自転車の寸法(BB を原点に、前が+x・上が+y。ハンドルの付け根 barClamp など)
+  const fitBike = () => (state && state.fit ? state.fit.bike : null);
+
+  // レースのほかの選手: 自分と同じ作り方(ガレージの3Dのバイクと人体モデル)で、別の入れ物に1台作る。
+  // 毎コマ姿勢を計算し直さなくてよいように、こぐ姿勢を前もって作っておく(クランク10度ごと × 4通り: ブラケット / 下ハン / 下ハンで立ちこぎ / ブラケットで立ちこぎ)。
+  // いまの自分のモデル(1つだけの入れ物)は、作り終わったら元どおりに戻す。cloneFn は SkeletonUtils.clone(骨つきの体を複製する)
+  // 返す物: { root(入れ物), inner(こぐ動きで揺れる台), bones(骨の名前の順), extra(ヘルメット・サングラス), keys, nK, R, crank }
+  const BAKE_BONES = ["Pelvis", "Spine", "Spine1", "Spine2", "Neck", "Head"];
+  for (const sd of ["R", "L"]) for (const n of ["Thigh", "Calf", "Foot", "Toe0", "UpperArm", "Forearm", "Hand"]) BAKE_BONES.push(sd + "_" + n);
+  const BAKE_SETS = [[0, 0], [1, 0], [1, 1], [0, 1]]; // [持ち方(0=ブラケット 1=下ハン), 立ちこぎ]
+  function bakeRider(fit, build, body, cloneFn) {
+    if (!rig || !root || !cloneFn) return null;
+    const THREE = T();
+    // 一人称の視点で自分の頭を隠している間でも、ほかの選手の頭は見えるように、作る間だけ元の材質に戻す
+    const hid = headHid;
+    if (hid) hideHead(false);
+    const sv = { root, bikeGroup, riderGroup, groups, riderParts, state, crank: anim.crank, rigParent: rig.root.parent, rigScale: rig.model.scale.x, rigVis: rig.root.visible };
+    const out = new THREE.Group();
+    const inner = new THREE.Group();
+    inner.name = "cpuInner";
+    out.add(inner);
+    let res = null;
+    try {
+      root = inner;
+      state = { fit, build, body };
+      buildBike(fit, build);
+      buildRider();
+      const bk = fit.bike;
+      // 車種名の文字は出さない
+      const brand = [];
+      bikeGroup.traverse((o) => o.userData.brand && brand.push(o));
+      for (const o of brand) o.parent.remove(o), o.geometry.dispose(), o.material.dispose();
+      const helmet = riderGroup.getObjectByName("helmet"), glasses = riderGroup.getObjectByName("glasses");
+      poseAt(0, 0, 0, 0);
+      const rc = cloneFn(rig.root);
+      rc.name = "cpuRig";
+      rc.visible = true;
+      const cb = BAKE_BONES.map((n) => rc.getObjectByName("Bip01_" + n));
+      if (cb.some((b) => !b)) throw new Error("bone");
+      const src = BAKE_BONES.map((n) => rig.bones[n]);
+      const nK = 36, per = src.length * 7 + 2 * 10 + 3;
+      const keys = new Float32Array(BAKE_SETS.length * nK * per);
+      let o = 0;
+      const put = (v) => (keys[o++] = v);
+      for (const [dr, stv] of BAKE_SETS)
+        for (let i = 0; i < nK; i++) {
+          poseAt(i * 10, 0, dr, stv);
+          for (const b of src) put(b.position.x), put(b.position.y), put(b.position.z), put(b.quaternion.x), put(b.quaternion.y), put(b.quaternion.z), put(b.quaternion.w);
+          for (const m of [helmet, glasses]) put(m.position.x), put(m.position.y), put(m.position.z), put(m.quaternion.x), put(m.quaternion.y), put(m.quaternion.z), put(m.quaternion.w), put(m.scale.x), put(m.scale.y), put(m.scale.z);
+          put(inner.rotation.x), put(inner.position.y), put(inner.position.z);
+        }
+      // 作りの体(人体モデルを使うので見えない)は外す。ヘルメットとサングラスだけ残す
+      for (const o of riderGroup.children.slice()) if (o !== helmet && o !== glasses) riderGroup.remove(o);
+      // 人体モデルの複製を、この入れ物に入れる(ここで作った姿勢の骨を、複製の骨へ写して使う)
+      inner.add(rc);
+      res = { root: out, inner, bones: cb, extra: [helmet, glasses], keys, nK, per, R: bk.R, crank: bk.p.crank, bike: bikeGroup };
+    } catch (e) {
+      console.error(e);
+      res = null;
+    } finally {
+      root = sv.root;
+      bikeGroup = sv.bikeGroup;
+      riderGroup = sv.riderGroup;
+      groups = sv.groups;
+      riderParts = sv.riderParts;
+      state = sv.state;
+      anim.crank = sv.crank;
+      if (sv.rigParent) sv.rigParent.add(rig.root);
+      else if (rig.root.parent) rig.root.parent.remove(rig.root);
+      rig.model.scale.setScalar(sv.rigScale);
+      rig.root.visible = sv.rigVis;
+      if (state && root) updateRider();
+      if (hid) hideHead(true);
+    }
+    return res;
+  }
 
   function dispose() {
     cancelAnimationFrame(raf);
@@ -4139,5 +4277,5 @@ const View3D = (() => {
     if (renderer) renderer.dispose();
   }
 
-  return { setPhotoBike, bikeObj: () => bikeGroup, headless, tick, poseAt, hasRig, wheelRadius, partIcons, setScan, updateScan, hasScan, startMovie, stopMovie, partBox, equipFx, setPhotoreal, onClerk, waveClerk, create, setModel, setRider, setFlow, setPedaling, setExploded, highlight, clearHighlight, animateMount, setView, resize, dispose };
+  return { setPhotoBike, bikeObj: () => bikeGroup, headless, bakeRider, eyeWorld, hideHead, fitBike, tick, poseAt, hasRig, wheelRadius, partIcons, setScan, updateScan, hasScan, startMovie, stopMovie, partBox, equipFx, setPhotoreal, onClerk, waveClerk, create, setModel, setRider, setFlow, setPedaling, setExploded, highlight, clearHighlight, animateMount, setView, resize, dispose };
 })();

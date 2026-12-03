@@ -3,11 +3,15 @@
 //   1) 物のすきま・足もとの陰(奥行きから作る。半分の細かさ)
 //   2) 明るい所のにじみ(街灯・窓の明かり・ライト・太陽のまわり)
 //   3) フィルムのような色の出し方・時間帯ごとの色あい・四すみを少し暗く・色の段々を消す細かいノイズ
+//   4) 速さのぶれ(レースが motion() で強さを渡したときだけ): 進む先の一点から外へ、画面のはしほど長く流す
 // をかけて画面に出す。街そのものの描き方(形・枚数・遠くの省略)は変えない。
 // WebGL2 と小数の描き先が使えない端末、シェーダーが作れなかった端末では何もしない(今までどおりの描き方に戻る)。
 const Post = (() => {
   let R = null, T = null, ok = null, want = false, why = "";
   let W = 0, H = 0, sceneRT = null, aoRT = null, aoRT2 = null, bloomD = [], bloomU = [], quad = null, qScene = null, qCam = null, M = null;
+  // 速さのぶれ: 強さ(0〜0.15。画面のはしで、流れの中心までの長さの何割を流すか)・進む向き(世界の向き)・流さない近さ(m)
+  let mbRT = null, mbAmt = 0, mbKeep = 2, mbForce = false, mbNow = 0;
+  const mbDir = [1, 0, 0];
   let prevTM = 0, inFrame = false, time = "day", passes = 0;
   const LEVELS = 4; // にじみの段の数(1/4 → 1/32。小さな絵なので軽い)
   const sunView = { x: 0, y: 1, z: 0 };
@@ -158,6 +162,29 @@ const Post = (() => {
       gl_FragColor = vec4(o, 1.0);
     }`;
 
+  // 4) 速さのぶれ: 仕上げた絵を、流れの中心(進む先が画面に映る点)から外へ向けて、少しずつずらして重ねる。
+  //    はしほど長く流れ、まん中は流さない。近い物(自分の体・ハンドル・すぐ横の選手)は流さず、遠くの物の上にもにじませない。
+  //    文字・計器(HUD)は HTML なので流れない。ずらす量のむらは、点ごとに少しずらした始まりの位置で細かいノイズにする
+  const MB_FRAG = `
+    varying vec2 vUv; uniform sampler2D tSrc; uniform vec2 uC; uniform float uAmt, uAsp, uKeep;
+    ${DEPTH}
+    void main(){
+      vec3 c = texture2D(tSrc, vUv).rgb;
+      vec2 d = vUv - uC;
+      float zc = viewZ(vUv);
+      float k = uAmt * smoothstep(0.12, 0.9, length(d * vec2(uAsp, 1.0))) * smoothstep(uKeep, uKeep * 1.6 + 1.0, zc);
+      if (k < 0.0004) { gl_FragColor = vec4(c, 1.0); return; }
+      vec2 st = d * k;
+      float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      vec3 s = c; float w = 1.0;
+      for (int i = 0; i < 10; i++) {
+        vec2 uv = clamp(vUv - st * ((float(i) + j) / 10.0 - 0.5), vec2(0.0), vec2(1.0));
+        float wi = step(uKeep, viewZ(uv));
+        s += texture2D(tSrc, uv).rgb * wi; w += wi;
+      }
+      gl_FragColor = vec4(s / w, 1.0);
+    }`;
+
   // 画面にそのまま出したい色(写真など。0〜1)を、仕上げ(フィルムの色の出し方)を通ったあと同じ色に戻るような値に直す。e = 明るさ(exposure)
   const INV_GLSL = `
     vec3 postInv(vec3 c, float e){
@@ -194,6 +221,7 @@ const Post = (() => {
       down: mat(DOWN_FRAG, { tSrc: { value: null }, uPx: { value: new V2() } }),
       up: mat(UP_FRAG, { tSrc: { value: null }, tAdd: { value: null }, uPx: { value: new V2() } }),
       fin: mat(FINAL_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tBloom: { value: bloomU[0].texture }, uPxAO: { value: new V2() }, uExp: { value: 1.25 }, uCon: { value: 1 }, uSat: { value: 1 }, uBloom: { value: 0.1 }, uAO: { value: 0.8 }, uVig: { value: 0.2 }, uDbg: { value: 0 }, uLift: { value: new T.Vector3() }, uGain: { value: new T.Vector3(1, 1, 1) }, uSunV: { value: new T.Vector3(0, 1, 0) }, uHaze: { value: new T.Vector4(1, 1, 1, 0) } }),
+      mb: mat(MB_FRAG, { ...dep(), tSrc: { value: null }, uC: { value: new V2(0.5, 0.5) }, uAmt: { value: 0 }, uAsp: { value: 1 }, uKeep: { value: 2 } }),
     };
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -229,7 +257,7 @@ const Post = (() => {
   function chain(camera) {
     const L = LOOK[time] || LOOK.day, hw = aoRT.width, hh = aoRT.height;
     const tan = Math.tan(((camera.fov || 60) * Math.PI) / 360);
-    for (const m of [M.ao, M.fin]) {
+    for (const m of [M.ao, M.fin, M.mb]) {
       m.uniforms.uNF.value.set(camera.near, camera.far);
       m.uniforms.uTan.value.set(tan * camera.aspect, tan);
     }
@@ -274,7 +302,34 @@ const Post = (() => {
     // 太陽の向きを、カメラから見た向きに直す
     const e = camera.matrixWorldInverse.elements, s = sunView;
     u.uSunV.value.set(e[0] * s.x + e[4] * s.y + e[8] * s.z, e[1] * s.x + e[5] * s.y + e[9] * s.z, e[2] * s.x + e[6] * s.y + e[10] * s.z).normalize();
-    pass(M.fin, null);
+    // 4) 速さのぶれ: 流すときだけ、仕上げをいったん別の絵に描いてから流して画面へ(流さないときは、今までどおり直接画面へ)
+    mbNow = motionSetup(camera, e);
+    if (mbNow > 0 || mbForce) {
+      if (!mbRT) mbRT = rt(W, H, T.UnsignedByteType, T.LinearFilter);
+      else if (mbRT.width !== W || mbRT.height !== H) mbRT.setSize(W, H);
+      pass(M.fin, mbRT);
+      M.mb.uniforms.tSrc.value = mbRT.texture;
+      pass(M.mb, null);
+    } else pass(M.fin, null);
+  }
+  // 進む向きを画面の上の点(流れの中心)に直す。横や後ろを向いているとき・中心が画面から大きく外れるときは弱める
+  function motionSetup(camera, e) {
+    if (!(mbAmt > 0.001)) return 0;
+    const d = mbDir, u = M.mb.uniforms;
+    const x = e[0] * d[0] + e[4] * d[1] + e[8] * d[2], y = e[1] * d[0] + e[5] * d[1] + e[9] * d[2], z = e[2] * d[0] + e[6] * d[1] + e[10] * d[2];
+    if (!(z < -0.2)) return 0;
+    const tan = Math.tan(((camera.fov || 60) * Math.PI) / 360), asp = camera.aspect || W / Math.max(1, H);
+    let cx = 0.5 + (0.5 * (x / -z)) / (tan * asp), cy = 0.5 + (0.5 * (y / -z)) / tan, a = mbAmt;
+    const off = Math.max(Math.abs(cx - 0.5), Math.abs(cy - 0.5));
+    if (off > 0.55) a *= Math.max(0, 1 - (off - 0.55) / 0.5);
+    if (!(a > 0.001)) return 0;
+    cx = Math.max(-0.2, Math.min(1.2, cx));
+    cy = Math.max(-0.2, Math.min(1.2, cy));
+    u.uC.value.set(cx, cy);
+    u.uAmt.value = a;
+    u.uAsp.value = asp;
+    u.uKeep.value = mbKeep;
+    return a;
   }
   function fail(msg) {
     ok = false;
@@ -288,10 +343,10 @@ const Post = (() => {
     if (typeof Post.onFail === "function") Post.onFail(msg);
   }
   function dispose() {
-    for (const t of [sceneRT, aoRT, aoRT2, ...bloomD, ...bloomU]) t && t.dispose();
+    for (const t of [sceneRT, aoRT, aoRT2, mbRT, ...bloomD, ...bloomU]) t && t.dispose();
     if (sceneRT && sceneRT.depthTexture) sceneRT.depthTexture.dispose();
     if (M) for (const k in M) M[k].dispose();
-    sceneRT = aoRT = aoRT2 = M = null;
+    sceneRT = aoRT = aoRT2 = mbRT = M = null;
     bloomD = [];
     bloomU = [];
     W = H = 0;
@@ -310,7 +365,14 @@ const Post = (() => {
     R.setRenderTarget(sceneRT);
     R.clear();
     const fbOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-    if (fbOk) chain(cam);
+    mbForce = true; // 速さのぶれのシェーダーも、ここで一度作って確かめる
+    try {
+      if (fbOk) chain(cam);
+    } finally {
+      mbForce = false;
+      // 確かめるために作った描き先は、ぶれを使うまで持たない(シティデュエルでは使わない。4Kでは約30MB)
+      if (mbRT && !(mbAmt > 0.001)) (mbRT.dispose(), (mbRT = null));
+    }
     R.setRenderTarget(null);
     R.info.autoReset = info;
     if (!fbOk) return fail("描き先を作れません");
@@ -349,6 +411,11 @@ const Post = (() => {
     debug(v) {
       if (M) M.fin.uniforms.uDbg.value = v ? 1 : 0;
     },
+    // 速さのぶれ(毎コマ呼ぶ)。amt = 強さ(0 で流さない), (dx,dy,dz) = 進む向き(世界の向き), keep = これより近い物(m)は流さない
+    motion(amt, dx, dy, dz, keep) {
+      mbAmt = Math.max(0, Math.min(0.15, +amt || 0));
+      if (mbAmt > 0) (mbDir[0] = +dx || 0), (mbDir[1] = +dy || 0), (mbDir[2] = +dz || 0), (mbKeep = Math.max(0.3, +keep || 2));
+    },
     // 街を描く前に呼ぶ。true を返したら、街は「明るさの幅が広い絵」に描かれる(そのあと必ず end を呼ぶ)
     begin() {
       if (!want || ok === false || !R || inFrame) return false;
@@ -385,7 +452,7 @@ const Post = (() => {
       R.info.autoReset = ar;
       R.autoClear = ac;
     },
-    info: () => ({ on: want, ok, why, w: W, h: H, passes, time, samples: sceneRT ? sceneRT.samples : 0 }),
+    info: () => ({ on: want, ok, why, w: W, h: H, passes, time, samples: sceneRT ? sceneRT.samples : 0, motion: +mbNow.toFixed(4) }),
   };
 })();
 if (typeof window !== "undefined") window.Post = Post;

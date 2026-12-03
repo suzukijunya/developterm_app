@@ -11351,6 +11351,13 @@ const City = (() => {
   // ---------- 地面の航空写真(国土地理院の地図タイル) ----------
   // 近くだけ細かい写真(ズーム18・1枚 約120m)。早送りのときは粗い写真にして、取りに行く枚数を減らす
   let photos = new Map(), photoOn = true;
+  // 写真の色(昼は 0xa9aec4)。夕方・夜は、建物の壁の写真と同じ割合(setTime の photo)で暗くする。
+  // (前は時間帯で変えていなかったので、夜でも昼の明るさのままで、地面が雪のように白く見えた)
+  const PHOTO_GROUND = 0xa9aec4;
+  function photoGroundColor() {
+    const THREE = T();
+    return new THREE.Color(PHOTO_GROUND).multiply(new THREE.Color(photoTint));
+  }
   function photoStyle() {
     // 写真があるときは、描いた道をうすくして写真の道を見せる。公園などの色ぬりは消す
     mats.road.transparent = true;
@@ -11454,7 +11461,7 @@ const City = (() => {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
       geo.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
-      const mesh = new THREE.Mesh(geo, Land.maskMat(Xing.holeMat(groundDetail(new THREE.MeshBasicMaterial({ color: 0xa9aec4, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6 }), Math.hypot(b[0] - a[0], b[1] - a[1])))));
+      const mesh = new THREE.Mesh(geo, Land.maskMat(Xing.holeMat(groundDetail(new THREE.MeshBasicMaterial({ color: photoGroundColor(), polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6 }), Math.hypot(b[0] - a[0], b[1] - a[1])))));
       mesh.visible = false;
       mesh.userData.g3hide = true;
       photos.set(key, mesh);
@@ -11678,9 +11685,10 @@ const City = (() => {
   // ガレージのバイクは、部品1つ1つが別の物体(約130個)で、1コマに部品の数だけ「描く命令」が出る(影や映り込みでも、もう一度)。
   // いっしょに動く部品(同じ部位・同じ回る軸の下)で、材質の中身が同じもの同士を1つの形にまとめる。
   // 頂点の数も見た目も同じで、描く命令の数だけが減る。まとめられない部品(透ける物・写真を貼る物など)はそのまま。
-  function mergeBike(bikeG) {
+  // across: 部位(フレーム・フォーク・サドル…)をまたいでまとめる(部位を動かさない、レースのほかの選手のバイク)
+  function mergeBike(bikeG, across) {
     const THREE = T();
-    const moving = (o) => !!(o.userData && (o.userData.spin || o.userData.crank || o.userData.pedal || o.userData.slot));
+    const moving = (o) => !!(o.userData && (o.userData.spin || o.userData.crank || o.userData.pedal || (!across && o.userData.slot)));
     // 材質の中身を文字にする(同じ文字なら、同じ見た目)。比べられない物が入っていたら null
     const matSig = (m) => {
       const out = [m.type];
@@ -11777,19 +11785,23 @@ const City = (() => {
     }
     return cut;
   }
-  function garageBikers(meFallback, rivalFallback) {
+  // orDefault: ガレージの保存データがなくても、ふつうの体格(172cm・65kg)とTCRの形で作る(レース: ほかの選手と同じ作りにそろえる)
+  function garageBikers(meFallback, rivalFallback, orDefault) {
     const THREE = T();
     let root = null, spriteOn = false;
     try {
       const G = typeof Store !== "undefined" && Store.garage;
-      if (typeof View3D === "undefined" || typeof Fit === "undefined" || !G || !G.builds) return null;
-      const b = G.builds[G.active] || G.builds.current;
-      if (!b || !b.geo || !G.body) return null;
+      if (typeof View3D === "undefined" || typeof Fit === "undefined") return null;
+      let b = G && G.builds ? G.builds[G.active] || G.builds.current : null, body = G && G.body;
+      if (!b || !b.geo || !b.parts || !body) {
+        if (!orDefault || typeof Parts === "undefined") return null;
+        (b = { parts: {}, geo: {}, pos: {} }), (body = { height: 1.72, weight: 65 });
+      }
       const tire = (b.parts.tires && b.parts.tires.attrs && b.parts.tires.attrs.width) || 28;
       // ガレージの保存データを書き換えないよう、複製して使う
       const bc = JSON.parse(JSON.stringify(b));
       // 装着済み(いまのバイク)で走るときは、実車の形(小さいアルミフレーム・一体型ハンドル)。乗り換えの構成なら TCR の形
-      bc.look = b === G.builds.current ? "mine" : "tcr";
+      bc.look = G && G.builds && b === G.builds.current ? "mine" : "tcr";
       // 写真から作ったバイクで走るときは、乗り手の姿勢をそのバイクの形に合わせる。
       // (絵のバイクは、ガレージのバイクとサドル・ブラケットの位置が違う。そのままだと手が届かず、サドルから浮く)
       try {
@@ -11808,8 +11820,8 @@ const City = (() => {
         bc.pos.reachAdj = P.hood[0] * K - h0.x;
         bc.pos.dropAdj = -(P.hood[1] * K - h0.y);
       }
-      const fit = Fit.compute({ geo: bc.geo, pos: bc.pos, aero: Parts.aeroOf(b.parts), wheelRadius: 0.311 + tire / 1000 }, G.body);
-      root = View3D.headless(fit, bc, G.body);
+      const fit = Fit.compute({ geo: bc.geo, pos: bc.pos, aero: Parts.aeroOf(b.parts), wheelRadius: 0.311 + tire / 1000 }, body);
+      root = View3D.headless(fit, bc, body);
     } catch (e) {
       return null;
     }
@@ -11918,7 +11930,8 @@ const City = (() => {
         st.wheel += (myV * dt) / R;
         if (rvPed) st.rCrank = (st.rCrank + dt * 510 * (1 + 0.3 * st.rStand)) % 360;
         st.rWheel += (rvV * dt) / R;
-        if (!st.clone && !st.busy && View3D.hasRig() && (st.tries = (st.tries || 0) + 1) < 4) makeRival();
+        // rivalFallback.noClone: レースでは、ライバルもほかの選手と同じ作り(自分の複製ではなく、ライバルの色と体格)にするので、複製しない
+        if (!st.clone && !st.busy && !rivalFallback.noClone && View3D.hasRig() && (st.tries = (st.tries || 0) + 1) < 4) makeRival();
         if (st.clone) {
           View3D.poseAt(st.rCrank, st.rWheel, st.rDrop, st.rStand);
           const a = st.src, b = st.dst;
@@ -11934,6 +11947,618 @@ const City = (() => {
         if (imp) imp.face(camera);
       },
     };
+  }
+
+  // ---------- レースのほかの選手: 自分と同じ作り方(ガレージの3Dのバイクと人体モデル) ----------
+  // バイクの型ごとに1台を作り、こぐ姿勢を前もって作っておく(View3D.bakeRider)。選手ごとには、それを複製して、
+  // 色(フレーム・ジャージ・ヘルメット・グローブ・シューズ)と体格(大きさ・体の横幅)を変える。形(ジオメトリ)は、同じ型どうしで共有する
+  const CpuBike = (() => {
+    // 型ごとのバイクの形(形で見分けられるように)
+    //   エアロ: 太く平たいエアロのパイプ・60mmのディープリム・後ろはディスクホイール・エアロのハンドル
+    //   スプリント: エアロのパイプ・45mmのリム / オールラウンド: 前下がりのトップチューブ(TCRの形)・30mm・28C
+    //   クリテ: TCRの形・38mm・ステム一体のハンドル・細い25C / ヘビー: 水平な丸いパイプ・22mmの低いリム・太い32C
+    const TYPES = {
+      aero: { shape: "plain", frame: "aero", rimF: 60, rimR: 60, disc: true, bar: "aero", tire: 25 },
+      sprint: { shape: "plain", frame: "aero", rimF: 45, rimR: 45, disc: false, bar: "aero", tire: 25 },
+      all: { shape: "tcr", frame: "round", rimF: 30, rimR: 30, disc: false, bar: "round", tire: 28 },
+      crit: { shape: "tcr", frame: "round", rimF: 38, rimR: 38, disc: false, bar: "integrated", tire: 25 },
+      heavy: { shape: "plain", frame: "round", rimF: 22, rimR: 22, disc: false, bar: "round", tire: 32 },
+    };
+    const H0 = 1.72; // 型の1台の身長(選手ごとの身長は、全体の大きさで変える)
+    const masters = new Map(), looks = new Map();
+    let lib = null, libP = null, mask = null;
+    function prep() {
+      if (libP) return libP;
+      libP = (async () => {
+        const { clone } = await import("three/examples/jsm/utils/SkeletonUtils.js");
+        const load = (u) =>
+          new Promise((ok) => {
+            const im = new Image();
+            im.onload = () => ok(im);
+            im.onerror = () => ok(null);
+            im.src = u;
+          });
+        const [img, head] = await Promise.all([load("assets/rider/body_color.jpg"), load("assets/rider/head_color.jpg")]);
+        return (lib = { clone, img, head });
+      })();
+      return libP;
+    }
+    // 型の1台のバイクを、見た目を変えずに描く命令の少ない形にする(部位を動かさない、レースのほかの選手のバイク):
+    //  1) 同じ軸で回る物(車輪・タイヤ・スプロケット / クランクとチェーンリング)は、軸ごとに1つの台にまとめる
+    //  2) 同じ台の中の部品を、材質の種類ごとに1つの形にまとめる。色・つや(粗さ)・金属らしさが部品ごとに違っても、
+    //     色は頂点の色に、粗さと金属らしさは頂点ごとの値(rm)にして、もとの部品と同じ見え方のまま1回で描く
+    function packBike(bikeG) {
+      const THREE = T();
+      const moving = (o) => !!(o.userData && (o.userData.spin || o.userData.crank || o.userData.pedal));
+      // 回る物の角度を0に戻してから(作るときに回した角度が残っている)
+      bikeG.traverse((o) => (o.userData.spin || o.userData.crank) && (o.rotation.z = 0));
+      bikeG.updateMatrixWorld(true);
+      const inv = new THREE.Matrix4().copy(bikeG.matrixWorld).invert();
+      const zAx = new THREE.Vector3();
+      for (const flag of ["spin", "crank"]) {
+        const list = [];
+        bikeG.traverse((o) => {
+          if (!o.userData[flag]) return;
+          for (let a = o.parent; a && a !== bikeG; a = a.parent) if (moving(a)) return; // 回る物の中の回る物は、そのまま
+          list.push(o);
+        });
+        const piv = new Map();
+        for (const o of list) {
+          const m = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+          const p = new THREE.Vector3().setFromMatrixPosition(m);
+          zAx.set(m.elements[8], m.elements[9], m.elements[10]).normalize();
+          if (zAx.z < 0.9999) continue; // 軸が横(z)向きでない物は、そのまま
+          const key = Math.round(p.x * 2000) + "," + Math.round(p.y * 2000);
+          let P = piv.get(key);
+          if (!P) {
+            P = new THREE.Group();
+            P.position.set(p.x, p.y, 0);
+            P.userData[flag] = true;
+            bikeG.add(P);
+            P.updateMatrixWorld(true);
+            piv.set(key, P);
+          }
+          const lm = new THREE.Matrix4().copy(P.matrixWorld).invert().multiply(o.matrixWorld);
+          o.parent.remove(o);
+          lm.decompose(o.position, o.quaternion, o.scale);
+          delete o.userData[flag];
+          P.add(o);
+        }
+      }
+      bikeG.updateMatrixWorld(true);
+      // 材質の種類(色・粗さ・金属らしさ以外が同じ物)
+      const clsOf = (m) => {
+        const out = [m.type];
+        for (const k of Object.keys(m).sort()) {
+          if (k === "uuid" || k === "name" || k === "version" || k === "color" || k === "roughness" || k === "metalness" || k[0] === "_") continue;
+          const v = m[k];
+          if (v == null || typeof v === "number" || typeof v === "string" || typeof v === "boolean") out.push(k + "=" + v);
+          else if (v.isColor) out.push(k + "=" + v.r + "," + v.g + "," + v.b);
+          else if (v.isTexture) out.push(k + "=t" + v.uuid);
+          else if (v.isVector2 || v.isVector3) out.push(k + "=" + v.toArray().join(","));
+          else if (Array.isArray(v) && v.every((x) => typeof x === "number")) out.push(k + "=[" + v.join(",") + "]");
+          else if (k === "defines" || k === "userData") {
+            for (const d of Object.keys(v)) if (typeof v[d] === "object" && v[d] !== null) return null;
+            out.push(k + "=" + JSON.stringify(v));
+          } else return null;
+        }
+        return out.join(";");
+      };
+      const texOf = (m) => Object.keys(m).some((k) => m[k] && m[k].isTexture);
+      const sets = new Map();
+      bikeG.traverse((o) => {
+        if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || o.children.length || moving(o) || o.userData.decal) return;
+        const m = o.material, g = o.geometry;
+        if (!m || Array.isArray(m) || m.transparent || m.vertexColors || !g || !g.attributes.position || !g.attributes.normal) return;
+        if (Object.keys(g.morphAttributes || {}).length || g.drawRange.start !== 0 || g.drawRange.count !== Infinity) return;
+        const tex = texOf(m);
+        for (const n of Object.keys(g.attributes)) {
+          const at = g.attributes[n];
+          if (!["position", "normal", "uv", "uv2"].includes(n) || at.isInterleavedBufferAttribute || at.normalized || !(at.array instanceof Float32Array)) return;
+        }
+        if (tex && !g.attributes.uv) return;
+        if (g.index && g.index.count % 3) return;
+        let a = o.parent;
+        if (!o.visible) return;
+        while (a !== bikeG && !moving(a)) {
+          if (!a || !a.visible) return;
+          a = a.parent;
+        }
+        const cls = clsOf(m);
+        if (!cls) return;
+        const key = [a.uuid, cls, o.castShadow, o.receiveShadow, o.renderOrder, o.layers.mask, o.frustumCulled].join("|");
+        if (!sets.has(key)) sets.set(key, { anchor: a, tex, list: [] });
+        sets.get(key).list.push(o);
+      });
+      const rel = new THREE.Matrix4(), nm = new THREE.Matrix3(), v = new THREE.Vector3();
+      let cut = 0;
+      for (const { anchor, tex, list } of sets.values()) {
+        if (list.length < 2) continue;
+        const ainv = new THREE.Matrix4().copy(anchor.matrixWorld).invert();
+        const m0 = list[0].material;
+        const cols = new Set(list.map((o) => o.material.color ? o.material.color.getHex() : 0)), rms = new Set(list.map((o) => o.material.roughness + "," + o.material.metalness));
+        const useCol = cols.size > 1 && !!m0.color, useRM = rms.size > 1 && !m0.roughnessMap && !m0.metalnessMap && m0.roughness != null;
+        let nv = 0, ni = 0;
+        for (const o of list) (nv += o.geometry.attributes.position.count), (ni += o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count);
+        const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), UV = tex ? new Float32Array(nv * 2) : null, CO = useCol ? new Float32Array(nv * 3) : null, RM = useRM ? new Float32Array(nv * 2) : null;
+        const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+        let v0 = 0, i0 = 0;
+        for (const o of list) {
+          const g = o.geometry, cnt = g.attributes.position.count, mt = o.material;
+          rel.multiplyMatrices(ainv, o.matrixWorld);
+          nm.getNormalMatrix(rel);
+          const flip = rel.determinant() < 0;
+          for (let i = 0; i < cnt; i++) {
+            v.fromBufferAttribute(g.attributes.position, i).applyMatrix4(rel).toArray(P, (v0 + i) * 3);
+            v.fromBufferAttribute(g.attributes.normal, i).applyMatrix3(nm).normalize().toArray(N, (v0 + i) * 3);
+            if (UV) (UV[(v0 + i) * 2] = g.attributes.uv.getX(i)), (UV[(v0 + i) * 2 + 1] = g.attributes.uv.getY(i));
+            if (CO) (CO[(v0 + i) * 3] = mt.color.r), (CO[(v0 + i) * 3 + 1] = mt.color.g), (CO[(v0 + i) * 3 + 2] = mt.color.b);
+            if (RM) (RM[(v0 + i) * 2] = mt.roughness), (RM[(v0 + i) * 2 + 1] = mt.metalness);
+          }
+          const ix = g.index ? g.index.array : null, n3 = ix ? g.index.count : cnt;
+          for (let i = 0; i < n3; i += 3) {
+            const p = ix ? ix[i] : i, q = ix ? ix[i + 1] : i + 1, r = ix ? ix[i + 2] : i + 2;
+            idx[i0++] = v0 + p;
+            idx[i0++] = v0 + (flip ? r : q);
+            idx[i0++] = v0 + (flip ? q : r);
+          }
+          v0 += cnt;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(P, 3));
+        geo.setAttribute("normal", new THREE.BufferAttribute(N, 3));
+        if (UV) geo.setAttribute("uv", new THREE.BufferAttribute(UV, 2));
+        if (CO) geo.setAttribute("color", new THREE.BufferAttribute(CO, 3));
+        if (RM) geo.setAttribute("rm", new THREE.BufferAttribute(RM, 2));
+        geo.setIndex(new THREE.BufferAttribute(idx, 1));
+        let mat = m0;
+        if (useCol || useRM) {
+          mat = m0.clone();
+          if (useCol) mat.color.setRGB(1, 1, 1), (mat.vertexColors = true);
+          if (useRM) {
+            mat.onBeforeCompile = (sh) => {
+              sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 rm;\nvarying vec2 vRM;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRM = rm;");
+              sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vRM;").replace("#include <roughnessmap_fragment>", "float roughnessFactor = vRM.x;").replace("#include <metalnessmap_fragment>", "float metalnessFactor = vRM.y;");
+            };
+            mat.customProgramCacheKey = () => "cpuRM";
+          }
+        }
+        const f = list[0], mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = f.castShadow;
+        mesh.receiveShadow = f.receiveShadow;
+        mesh.renderOrder = f.renderOrder;
+        mesh.layers.mask = f.layers.mask;
+        mesh.frustumCulled = f.frustumCulled;
+        for (const o of list) o.parent.remove(o);
+        anchor.add(mesh);
+        cut += list.length - 1;
+      }
+      // 空になった入れ物は外す
+      const empty = [];
+      bikeG.traverse((o) => o !== bikeG && !o.isMesh && !moving(o) && !o.children.length && o.type === "Group" && empty.push(o));
+      for (const o of empty) o.parent && o.parent.remove(o);
+      return cut;
+    }
+    // 人体モデルは8つの部分(8つの物と骨組み)に分かれている(材質は顔と体の2種類だけ)。1つの物と1つの骨組みにまとめ、
+    // 同じ種類の材質どうしを並べ直して、2回で描く(8→2)。形の頂点は自分のモデルと共用のまま、並べ方(index)だけ新しくする。
+    // 姿勢で体は動くので、「画面の外なら描かない」判定には、こぐ姿勢が入る大きめの球を使う
+    function mergeSkin(rc) {
+      const THREE = T();
+      const list = [];
+      rc.traverse((o) => o.isSkinnedMesh && list.push(o));
+      if (!list.length) return;
+      const f = list[0], g0 = f.geometry, par = f.parent, isHead = (m) => /head/i.test((m && m.name) || "");
+      if (list.some((o) => o.parent !== par || Array.isArray(o.material) || !o.geometry.index || o.skeleton.bones.length !== f.skeleton.bones.length || o.skeleton.bones.some((b, i) => b !== f.skeleton.bones[i]))) return;
+      for (const o of list) for (const k of Object.keys(g0.attributes)) if (o.geometry.attributes[k] !== g0.attributes[k]) return;
+      const body = list.find((o) => !isHead(o.material)), head = list.find((o) => isHead(o.material));
+      if (!body || !head) return;
+      // 1つの物の中の部分(groups)も数える
+      const parts = [];
+      for (const o of list) {
+        const ix = o.geometry.index.array, gs = o.geometry.groups.length ? o.geometry.groups : [{ start: 0, count: o.geometry.index.count }];
+        for (const gr of gs) parts.push({ head: isHead(o.material), arr: ix.subarray(gr.start, gr.start + gr.count) });
+      }
+      const n = parts.reduce((a, p) => a + p.arr.length, 0), idx = g0.attributes.position.count > 65535 ? new Uint32Array(n) : new Uint16Array(n);
+      const geo = new THREE.BufferGeometry();
+      let at = 0;
+      [false, true].forEach((want, mi) => {
+        const st = at;
+        for (const p of parts) if (p.head === want) idx.set(p.arr, at), (at += p.arr.length);
+        geo.addGroup(st, at - st, mi);
+      });
+      for (const k of Object.keys(g0.attributes)) geo.setAttribute(k, g0.attributes[k]);
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
+      geo.computeBoundingSphere();
+      geo.boundingSphere.radius *= 1.8;
+      const sk = new THREE.SkinnedMesh(geo, [body.material, head.material]);
+      sk.name = f.name;
+      sk.position.copy(f.position);
+      sk.quaternion.copy(f.quaternion);
+      sk.scale.copy(f.scale);
+      sk.bind(f.skeleton, f.bindMatrix);
+      sk.frustumCulled = true;
+      for (const o of list) par.remove(o);
+      par.add(sk);
+    }
+    // 型の1台(作れなければ null)。自分のモデル(ガレージの人体モデル)が読み込まれたあとに作る
+    function master(type) {
+      if (masters.has(type)) return masters.get(type);
+      const t = TYPES[type] || TYPES.all;
+      const parts = { frame: { attrs: { aero: t.frame } }, wheels: { attrs: { rimFront: t.rimF, rimRear: t.rimR, discRear: t.disc } }, tires: { attrs: { width: t.tire } }, handlebar: { attrs: { type: t.bar } } };
+      const body = { height: H0, weight: 66 };
+      let m = null;
+      try {
+        const fit = Fit.compute({ geo: {}, pos: {}, aero: Parts.aeroOf(parts), wheelRadius: 0.311 + t.tire / 1000 }, body);
+        m = View3D.bakeRider(fit, { parts, look: "cpu", shape: t.shape, color: "#0b0c0e", geo: {}, pos: {} }, body, lib.clone);
+        if (m) {
+          const THREE = T();
+          // まっすぐな円柱(パイプ・軸・スポーク)の、長さ方向の細かい区切りをなくす。円柱の面は長さ方向にまっすぐなので、
+          // 区切りがなくても描いた見た目(形・光・影)は同じ(区切りは、ガレージの写真モードの光の計算のためのもの)
+          m.bike.traverse((o) => {
+            const g = o.geometry, p = g && g.parameters;
+            if (!(o.isMesh || o.isInstancedMesh) || !g || g.type !== "CylinderGeometry" || !p || p.heightSegments <= 1) return;
+            const ng = new THREE.CylinderGeometry(p.radiusTop, p.radiusBottom, p.height, p.radialSegments, 1, p.openEnded, p.thetaStart, p.thetaLength);
+            if (g.userData.flat) ng.scale(1, 1, g.userData.flat), (ng.userData.flat = g.userData.flat);
+            // 作ったあとに形を動かした円柱は、そのまま(大きさの箱が同じときだけ入れかえる)
+            g.computeBoundingBox();
+            ng.computeBoundingBox();
+            if (g.boundingBox.min.distanceTo(ng.boundingBox.min) + g.boundingBox.max.distanceTo(ng.boundingBox.max) > 1e-6) return ng.dispose();
+            o.geometry = ng;
+          });
+          // バイクの部品を、材質ごとにまとめる(描く命令を減らす。見た目は同じ)
+          try {
+            packBike(m.bike);
+          } catch (e) {
+            console.error(e);
+          }
+          try {
+            mergeSkin(m.root);
+          } catch (e) {
+            console.error(e);
+          }
+          // 影: 小さな動く部品(ペダル・クランク・プーリー・ハブ・スポーク・スプロケット)とサングラスも落とさない。
+          // 車輪の影は、タイヤとリム(ディスク)で出る
+          m.root.traverse((o) => {
+            if (!o.isMesh) return;
+            o.castShadow = o.receiveShadow = true;
+            for (let a = o; a && a !== m.root; a = a.parent) {
+              if (a.userData.pedal || a.userData.crank || a.name === "glasses") o.userData.nsh = true;
+              if (a.userData.spin && !(o.material && o.material.map)) o.userData.nsh = true;
+            }
+          });
+        }
+      } catch (e) {
+        console.error(e);
+        m = null;
+      }
+      masters.set(type, m);
+      return m;
+    }
+    // 人体モデルのテクスチャの上で、どこがジャージ・パンツ・手(グローブ)・足(シューズ)かの地図(三角形をいちばん強く引っぱる骨で分ける)。
+    // 体の絵と、顔の絵(首とえりもとのジャージも描かれている)の2枚ぶん
+    function kitMask(m) {
+      if (mask) return mask;
+      let sk = null;
+      m.root.traverse((o) => !sk && o.isSkinnedMesh && (sk = o));
+      if (!sk || !lib.img || !lib.head) return null;
+      const g = sk.geometry, uv = g.attributes.uv, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, idx = g.index;
+      const mats = Array.isArray(sk.material) ? sk.material : [sk.material];
+      const bodyMi = mats.findIndex((x) => !/head/i.test(x.name || "")), headMi = mats.findIndex((x) => /head/i.test(x.name || ""));
+      if (bodyMi < 0 || headMi < 0 || !g.groups.length) return null;
+      const S = 512;
+      // 体: 1=ジャージ 2=パンツ 3=グローブ 4=シューズ(えりもとはジャージ。首の肌は明るい色なので、色を変える所(暗い生地)には入らない)
+      // 顔の絵: ジャージ(えりもと)だけ。髪・まゆ・ひげは顔の骨なので入らない
+      const kindB = (n) => (/Spine|Clavicle|UpperArm|Neck|Head/.test(n) ? 1 : /Pelvis|Thigh/.test(n) ? 2 : /Hand|Finger/.test(n) ? 3 : /Foot|Toe/.test(n) ? 4 : 0);
+      const kindH = (n) => (/Spine|Clavicle|Neck$/.test(n) ? 1 : 0);
+      const bones = sk.skeleton.bones.map((b) => b.name || "");
+      // 2通りの向き(テクスチャの上下)で塗って、ジャージの所がテクスチャの黒い生地に重なる方を使う
+      // ジャージの胴の部分(テクスチャの上でつながった1つの島)の下の方は、腰の骨が強いのでパンツに分かれてしまう。
+      // つながった島ごとに、ジャージが多い島は、島じゅうをジャージにする(すそがギザギザに黒く残らないように)
+      const islands = (mi, names) => {
+        const par = new Int32Array(uv.count).map((_, i) => i);
+        const find = (x) => {
+          while (par[x] !== x) x = par[x] = par[par[x]];
+          return x;
+        };
+        const tri = [];
+        for (const r of g.groups.filter((r) => r.materialIndex === mi))
+          for (let i = r.start; i + 2 < r.start + r.count; i += 3) {
+            const a = idx.getX(i), b = idx.getX(i + 1), d = idx.getX(i + 2);
+            par[find(b)] = find(a);
+            par[find(d)] = find(a);
+            const ar = Math.abs((uv.getX(b) - uv.getX(a)) * (uv.getY(d) - uv.getY(a)) - (uv.getX(d) - uv.getX(a)) * (uv.getY(b) - uv.getY(a)));
+            let best = 0, bw = -1;
+            const wv = [sw.getX(a), sw.getY(a), sw.getZ(a), sw.getW(a)], iv = [si.getX(a), si.getY(a), si.getZ(a), si.getW(a)];
+            for (let k = 0; k < 4; k++) if (wv[k] > bw) (bw = wv[k]), (best = iv[k]);
+            tri.push([a, names[best] || 0, ar]);
+          }
+        const sum = new Map();
+        for (const [a, k, ar] of tri) {
+          const rt = find(a), e = sum.get(rt) || [0, 0];
+          e[0] += ar;
+          if (k === 1) e[1] += ar;
+          sum.set(rt, e);
+        }
+        return (v) => {
+          const e = sum.get(find(v));
+          return !!e && e[1] > e[0] * 0.5;
+        };
+      };
+      const paint = (mi, kind, flip) => {
+        const names = bones.map(kind), jerseyIsland = islands(mi, names);
+        const cv = document.createElement("canvas");
+        cv.width = cv.height = S;
+        const c = cv.getContext("2d");
+        // 三角形の縁はなめらかに塗られて薄くなるので、線でもなぞる(すき間が残ると、元の黒い生地が網の目のように残る)
+        // (下地は不透明な黒。透明なままだと、縁のほとんど透明な点の色が、読み出すときに大きな値になる)
+        const col = ["#000", "rgb(50,0,0)", "rgb(100,0,0)", "rgb(150,0,0)", "rgb(200,0,0)"];
+        c.fillStyle = "#000";
+        c.fillRect(0, 0, S, S);
+        c.lineWidth = 1.6;
+        c.lineJoin = "round";
+        for (const r of g.groups.filter((r) => r.materialIndex === mi))
+          for (let i = r.start; i + 2 < r.start + r.count; i += 3) {
+            const a = idx.getX(i), b = idx.getX(i + 1), d = idx.getX(i + 2);
+            let best = 0, bw = -1;
+            const wv = [sw.getX(a), sw.getY(a), sw.getZ(a), sw.getW(a)], iv = [si.getX(a), si.getY(a), si.getZ(a), si.getW(a)];
+            for (let k = 0; k < 4; k++) if (wv[k] > bw) (bw = wv[k]), (best = iv[k]);
+            let kd = names[best] || 0;
+            if (kd === 2 && jerseyIsland(a)) kd = 1;
+            if (!kd) continue;
+            c.fillStyle = c.strokeStyle = col[kd];
+            c.beginPath();
+            [a, b, d].forEach((v, j) => {
+              const x = uv.getX(v) * S, y = (flip ? 1 - uv.getY(v) : uv.getY(v)) * S;
+              j ? c.lineTo(x, y) : c.moveTo(x, y);
+            });
+            c.closePath();
+            c.fill();
+            c.stroke();
+          }
+        const px = c.getImageData(0, 0, S, S).data;
+        const out = new Uint8Array(S * S);
+        for (let i = 0; i < S * S; i++) out[i] = Math.min(4, Math.round(px[i * 4] / 50));
+        return out;
+      };
+      const tex = document.createElement("canvas");
+      tex.width = tex.height = S;
+      const tc = tex.getContext("2d");
+      tc.drawImage(lib.img, 0, 0, S, S);
+      const tp = tc.getImageData(0, 0, S, S).data;
+      const score = (mk) => {
+        let n = 0, hit = 0;
+        for (let i = 0; i < S * S; i++)
+          if (mk[i] === 1) {
+            n++;
+            const r = tp[i * 4], gg = tp[i * 4 + 1], b = tp[i * 4 + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+            if (mx < 95 && mx - mn < 32) hit++;
+          }
+        return n ? hit / n : 0;
+      };
+      const A = paint(bodyMi, kindB, true), B = paint(bodyMi, kindB, false), sa = score(A), sb = score(B), flip = sa >= sb;
+      mask = { S, body: flip ? A : B, head: paint(headMi, kindH, flip), score: Math.max(sa, sb) };
+      return mask;
+    }
+    const small = () => (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches) || innerWidth < 900;
+    // 選手ごとの服の絵(体と顔の2枚): もとのテクスチャの黒い生地のところだけ、選手の色にする(しわの陰はそのまま)
+    function kitTex(d) {
+      const THREE = T();
+      if (!mask) return null;
+      const rgb = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+      const C = [null, rgb(d.kit), rgb(d.shorts != null ? d.shorts : 0x16171a), rgb(d.acc), rgb(d.shoe != null ? d.shoe : 0xf2f2f2)];
+      const one = (img, M) => {
+        const S = small() ? 512 : 1024, MS = mask.S;
+        const cv = document.createElement("canvas");
+        cv.width = cv.height = S;
+        const c = cv.getContext("2d");
+        c.drawImage(img, 0, 0, S, S);
+        const im = c.getImageData(0, 0, S, S), p = im.data;
+        for (let y = 0; y < S; y++) {
+          const my = ((y * MS) / S) | 0;
+          for (let x = 0; x < S; x++) {
+            const i = (y * S + x) * 4, r = p[i], g = p[i + 1], b = p[i + 2], mx = Math.max(r, g, b);
+            if (mx > 95 || mx - Math.min(r, g, b) > 32) continue;
+            const k = M[my * MS + (((x * MS) / S) | 0)];
+            if (!k || (k === 2 && d.shorts == null)) continue;
+            const L = r * 0.3 + g * 0.59 + b * 0.11, f = Math.max(0.42, Math.min(1.45, L / 34)), q = C[k];
+            p[i] = Math.min(255, q[0] * f);
+            p[i + 1] = Math.min(255, q[1] * f);
+            p[i + 2] = Math.min(255, q[2] * f);
+          }
+        }
+        c.putImageData(im, 0, 0);
+        const t = new THREE.CanvasTexture(cv);
+        t.encoding = THREE.sRGBEncoding;
+        t.anisotropy = 4;
+        return t;
+      };
+      return { body: one(lib.img, mask.body), head: one(lib.head, mask.head) };
+    }
+    // ヘルメットの絵(つや消しの黒・深い通気口・灰色の線と文字)の、黒いところを選手の色に(通気口は暗いまま、文字はそのまま)
+    function helmetTex(src, hex) {
+      const THREE = T(), im = src && src.image;
+      if (!im || !im.width) return null;
+      const cv = document.createElement("canvas");
+      cv.width = im.width;
+      cv.height = im.height;
+      const c = cv.getContext("2d");
+      c.drawImage(im, 0, 0);
+      const d = c.getImageData(0, 0, cv.width, cv.height), p = d.data, q = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+      for (let i = 0; i < p.length; i += 4) {
+        const L = p[i] * 0.3 + p[i + 1] * 0.59 + p[i + 2] * 0.11;
+        if (L > 120) continue;
+        const f = Math.max(0.16, Math.min(1.35, L / 46));
+        for (let k = 0; k < 3; k++) p[i + k] = Math.min(255, q[k] * f);
+      }
+      c.putImageData(d, 0, 0);
+      const t = new THREE.CanvasTexture(cv);
+      t.encoding = src.encoding;
+      t.wrapS = src.wrapS;
+      t.wrapT = src.wrapT;
+      t.repeat.copy(src.repeat);
+      t.anisotropy = src.anisotropy;
+      return t;
+    }
+    // 1人分を作る。d: { bike, kit, acc, frame, h(身長m), wt(体の横幅の倍率), shoe, shorts }。作れなければ null
+    async function make(d) {
+      if (typeof View3D === "undefined" || !View3D.bakeRider || typeof Fit === "undefined" || typeof Parts === "undefined") return null;
+      // 自分のガレージのモデル(人体モデル)が読み込まれるまで待つ(最大 約30秒)
+      for (let i = 0; i < 150 && !View3D.hasRig(); i++) await new Promise((r) => setTimeout(r, 200));
+      if (!View3D.hasRig()) return null;
+      await prep();
+      const m = master(d.bike);
+      if (!m) return null;
+      kitMask(m);
+      const obj = lib.clone(m.root);
+      const inner = obj.getObjectByName("cpuInner");
+      const bones = m.bones.map((b) => obj.getObjectByName(b.name));
+      const helmet = obj.getObjectByName("helmet"), glasses = obj.getObjectByName("glasses"), rigC = obj.getObjectByName("cpuRig");
+      if (!inner || bones.some((b) => !b) || !helmet || !glasses || !rigC) return null;
+      const cranks = [], pedals = [], spins = [];
+      // 選手ごとの材質(フレームの塗装・ヘルメット・服の絵の体)。同じ見た目どうし(やり直したレース・アシスト列車の3人)は使い回す
+      const key = [d.bike, d.kit, d.acc, d.frame, d.shoe, d.shorts].join("|");
+      let lk = looks.get(key);
+      if (!lk) {
+        lk = { paint: new Map(), helmet: null, body: new Map() };
+        looks.set(key, lk);
+      }
+      obj.traverse((o) => {
+        if (o.userData.crank) cranks.push(o);
+        if (o.userData.pedal) pedals.push(o);
+        if (o.userData.spin) spins.push(o);
+        // フレームとフォークの塗装だけ、選手のフレームの色に(つやのある塗装)
+        if (o.isMesh && !o.isSkinnedMesh && o.material && o.material.userData && o.material.userData.paint) {
+          if (!lk.paint.has(o.material)) {
+            const pm = o.material.clone();
+            pm.color.setHex(d.frame);
+            Object.assign(pm, { roughness: 0.36, metalness: 0.08, clearcoat: 1, clearcoatRoughness: 0.08 });
+            lk.paint.set(o.material, pm);
+          }
+          o.material = lk.paint.get(o.material);
+        }
+      });
+      if (!lk.helmet) {
+        lk.helmet = helmet.material.clone();
+        const ht = helmetTex(helmet.material.map, d.kit);
+        if (ht) lk.helmet.map = ht;
+        else lk.helmet.color.setHex(d.kit);
+      }
+      helmet.material = lk.helmet;
+      // 体と顔(えりもと): ジャージ・グローブ・シューズの色を変えた絵
+      if (lk.tex === undefined) lk.tex = kitTex(d);
+      if (lk.tex)
+        rigC.traverse((o) => {
+          if (!o.isSkinnedMesh) return;
+          const ms = Array.isArray(o.material) ? o.material : [o.material];
+          const out = ms.map((x) => {
+            if (!lk.body.has(x)) {
+              const n = x.clone();
+              n.map = /head/i.test(x.name || "") ? lk.tex.head : lk.tex.body;
+              lk.body.set(x, n);
+            }
+            return lk.body.get(x);
+          });
+          o.material = Array.isArray(o.material) ? out : out[0];
+        });
+      // 体格: 全体の大きさ(身長。バイクも体に合わせた大きさ)と、体の横幅(がっしり・細め)
+      const sc = (d.h || H0) / H0;
+      obj.scale.setScalar(sc);
+      rigC.scale.z = d.wt || 1;
+      // こぐ姿勢: 前もって作った姿勢(クランク10度ごと × 4通り)を、いまの角度と持ち方・立ちこぎで混ぜる
+      const K = m.keys, P = m.per, nK = m.nK, nb = bones.length, extra = [helmet, glasses];
+      const ws = new Float32Array(8), base = new Int32Array(8);
+      const st = { crank: Math.random() * 360, wheel: 0, drop: 0, stand: 0, t: performance.now() };
+      const setNode = (n, o, withScale) => {
+        let px = 0, py = 0, pz = 0, qx = 0, qy = 0, qz = 0, qw = 0, sx = 0, sy = 0, sz = 0, rx = 0, ry = 0, rz = 0, rw = 0, first = true;
+        for (let k = 0; k < 8; k++) {
+          const w = ws[k];
+          if (!w) continue;
+          const b = base[k] + o;
+          px += K[b] * w;
+          py += K[b + 1] * w;
+          pz += K[b + 2] * w;
+          let x = K[b + 3], y = K[b + 4], z = K[b + 5], q = K[b + 6];
+          if (first) (rx = x), (ry = y), (rz = z), (rw = q), (first = false);
+          else if (x * rx + y * ry + z * rz + q * rw < 0) (x = -x), (y = -y), (z = -z), (q = -q);
+          qx += x * w;
+          qy += y * w;
+          qz += z * w;
+          qw += q * w;
+          if (withScale) (sx += K[b + 7] * w), (sy += K[b + 8] * w), (sz += K[b + 9] * w);
+        }
+        n.position.set(px, py, pz);
+        const l = Math.hypot(qx, qy, qz, qw) || 1;
+        n.quaternion.set(qx / l, qy / l, qz / l, qw / l);
+        if (withScale) n.scale.set(sx, sy, sz);
+      };
+      return {
+        obj,
+        st,
+        // dc: クランクの進み(ラジアン)、dw: 車輪の回転(半径0.34mとしたときのラジアン)。
+        // b2: レースの選手の見た目の入れ物(grip=下ハン・sp=スプリント・dyn.stand=立ちこぎ を読む)
+        pose(dc, dw, b2) {
+          const now = performance.now(), dt = Math.min(0.1, Math.max(0, (now - st.t) / 1000));
+          st.t = now;
+          st.crank = (((st.crank + (dc * 180) / Math.PI) % 360) + 360) % 360;
+          st.wheel = (st.wheel + (dw * 0.34) / (m.R * sc)) % (Math.PI * 2);
+          const sp = !!(b2 && b2.sp), stand = b2 && b2.dyn ? b2.dyn.stand || 0 : 0;
+          st.drop += (Math.max(sp ? 1 : 0, (b2 && b2.grip) || 0) - st.drop) * Math.min(1, dt * 4);
+          st.stand += (Math.max(stand, sp ? 1 : 0) - st.stand) * Math.min(1, dt * 6);
+          const f = st.crank / 10, i0 = Math.floor(f) % nK, i1 = (i0 + 1) % nK, t = f - Math.floor(f);
+          const dr = Math.max(0, Math.min(1, st.drop)), sd = Math.max(0, Math.min(1, st.stand));
+          const W = [(1 - dr) * (1 - sd), dr * (1 - sd), dr * sd, (1 - dr) * sd]; // [ブラケット, 下ハン, 下ハンで立ちこぎ, ブラケットで立ちこぎ]
+          for (let s = 0; s < 4; s++) {
+            ws[s * 2] = W[s] * (1 - t);
+            ws[s * 2 + 1] = W[s] * t;
+            base[s * 2] = (s * nK + i0) * P;
+            base[s * 2 + 1] = (s * nK + i1) * P;
+          }
+          let o = 0;
+          for (let j = 0; j < nb; j++, o += 7) setNode(bones[j], o, false);
+          for (let j = 0; j < 2; j++, o += 10) setNode(extra[j], o, true);
+          let rx = 0, py = 0, pz = 0;
+          for (let k = 0; k < 8; k++) {
+            const w = ws[k];
+            if (!w) continue;
+            const bb = base[k] + o;
+            rx += K[bb] * w;
+            py += K[bb + 1] * w;
+            pz += K[bb + 2] * w;
+          }
+          inner.rotation.x = rx;
+          inner.position.y = py;
+          inner.position.z = pz;
+          const cr = (st.crank * Math.PI) / 180;
+          for (const n of cranks) n.rotation.z = -cr;
+          for (const n of pedals) {
+            const th = cr + (n.userData.pedal < 0 ? Math.PI : 0);
+            n.position.set(Math.sin(th) * m.crank, Math.cos(th) * m.crank, n.userData.pedal * 0.1);
+          }
+          for (const n of spins) n.rotation.z = -st.wheel;
+        },
+        // 形と材質は、ほかの選手・次のレースと共用しているので捨てない(見た目の種類は10ほどなので、ためておく)
+        dispose() {},
+      };
+    }
+    return { make, TYPES, masters, looks, mask: () => mask };
+  })();
+
+  // レースのはじめの画面(js/race.js)の、選んだバイクの3Dの見本: ほかの選手と同じ作り(CpuBike)で1台作る。
+  // 人体モデルは自分のモデル(View3D)から作るので、まだなければ、標準の体と自転車で先に読み込み始める(走り始めるときに、ガレージの設定で作り直す)
+  let menuRig = false;
+  function menuBike(d) {
+    try {
+      if (typeof View3D === "undefined" || !View3D.headless || typeof Fit === "undefined" || typeof Parts === "undefined") return Promise.resolve(null);
+      if (!menuRig && !View3D.hasRig()) {
+        menuRig = true;
+        const body = { height: 1.72, weight: 65 }, b = { parts: {}, geo: {}, pos: {} };
+        View3D.headless(Fit.compute({ geo: b.geo, pos: b.pos, aero: Parts.aeroOf(b.parts), wheelRadius: 0.339 }, body), b, body);
+      }
+    } catch (e) {
+      console.error(e);
+      return Promise.resolve(null);
+    }
+    return CpuBike.make(d).catch((e) => (console.error(e), null));
   }
 
   // ---------- 召喚中のモンスター: 自転車の後ろについて浮かぶ ----------
@@ -16319,6 +16944,8 @@ void main() {
     if (ground) ground.material.color.setHex(c.ground);
     photoTint = c.photo;
     scene.traverse((o) => o.isMesh && o.material && o.material.isMeshBasicMaterial && o.material.map && o.userData.photo && o.material.color.setHex(c.photo));
+    // 地面の航空写真も、壁の写真と同じ割合で暗くする
+    for (const m of photos.values()) m.material.color.copy(photoGroundColor());
     const sel = $("ct-tod");
     if (sel) sel.value = timeMode;
   }
@@ -16496,7 +17123,7 @@ void main() {
     scene.add(me.g, rival.g);
     const foe = Battle.foeOf(Battle.state(sim.ride));
     rival.g.add(nameTag(foe.name, "#ff4455"));
-    GB = garageBikers(me, rival);
+    GB = garageBikers(me, rival, !!opts.race);
     for (const b of [me, rival]) b.g.traverse((o) => o.isMesh && (o.castShadow = true));
     // レース・モード(js/race.js): ハンドル操作・ほかの選手・アイテム・ブーストレーン。オフなら何もしない
     if (typeof Race !== "undefined") Race.start(raceCtx, !!opts.race);
@@ -17268,8 +17895,9 @@ void main() {
     d.stand = (d.stand || 0) + (stand - (d.stand || 0)) * Math.min(1, dt * 4);
     // 立ちこぎの振り・ゆっくりのときのふらつきは、コーナーの傾きとは別にならして足す(打ち消し合わないように)
     // ガレージの3Dモデル(ownRock)のスプリントは、クランクの角度に合わせて View3D.poseAt で振るので、ここでは振らない
+    // b.ownStand: レースのほかの選手(前もって作った姿勢)は、上りの立ちこぎも自分の姿勢で振るので、ここでは振らない
     let rock = 0;
-    if (!(b.ownRock && b.sp)) rock += Math.sin(d.ph) * 0.085 * d.stand;
+    if (!(b.ownRock && (b.sp || b.ownStand))) rock += Math.sin(d.ph) * 0.085 * d.stand;
     if (v >= 0.4 && v < 3) rock += Math.sin(d.ph * 0.5) * 0.02;
     d.rk = (d.rk || 0) + (rock - (d.rk || 0)) * Math.min(1, dt * 5);
     d.lean = d.cl.a + d.rk;
@@ -17414,10 +18042,28 @@ void main() {
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
   }
+  // 視点。レースのページ(race.html)では、レースだけの視点(一人称 fp・ハンドル bar。js/race.js がカメラを置く)も選べる。
+  // デュエルの視点を変えないよう、レースの視点は city_race_view に覚える(はじめはデュエルの視点を引きつぐ)
+  const RACE_PAGE = typeof window !== "undefined" && window.CITY_MODE === "race";
+  const VIEW_KEY = RACE_PAGE ? "city_race_view" : "city_view";
+  const isFP = (v) => v === "fp" || v === "bar";
   let viewMode = "auto";
   try {
-    viewMode = localStorage.getItem("city_view") || "auto";
+    viewMode = localStorage.getItem(VIEW_KEY) || (RACE_PAGE && localStorage.getItem("city_view")) || "auto";
   } catch (e) {}
+  if (!RACE_PAGE && isFP(viewMode)) viewMode = "auto";
+  // 後ろから見る視点のうち、最後に選んだもの(V キーで 後ろ → 一人称 → ハンドル → 後ろ と回すときに戻る先)
+  let rearView = isFP(viewMode) ? "auto" : viewMode;
+  function setView(v) {
+    if (!v || (!RACE_PAGE && isFP(v))) return;
+    viewMode = v;
+    if (!isFP(v)) rearView = v;
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch (e) {}
+    const sel = typeof document !== "undefined" && document.getElementById("ct-view-sel");
+    if (sel && sel.value !== v) sel.value = v;
+  }
   let camWant = null, camLook = null; // カメラを置きたい場所・見る所(毎コマ作り直さない)
   // 抜き去り演出に渡すもの(ゲッターなので、走るたびに作り直した sim や scene もそのまま届く)
   const otCtx = {
@@ -17451,6 +18097,12 @@ void main() {
     riderPos: (a, sd) => riderPos(a, sd),
     placeBiker: (b, a, sd, dt, v, ped) => placeBiker(b, a, sd, dt, v, ped),
     makeBiker: (c1, c2) => makeBiker(c1, c2),
+    // ほかの選手の、自分と同じ作りのモデル(Promise。作れなければ null)。d: { bike, kit, acc, frame, h, wt }
+    cpuBike: (d) => CpuBike.make(d).catch((e) => (console.error(e), null)),
+    // 視点(js/race.js の V キー・⚙ の中のボタン): いまの視点・切りかえる・後ろの視点のうち最後に選んだもの
+    view: () => viewMode,
+    setView: (v) => setView(v),
+    rearView: () => rearView,
     nameTag: (t, c) => nameTag(t, c),
     cornerV: (a, sd) => cornerV(a, sd),
     banner: (t, sec) => banner(t, sec),
@@ -17528,7 +18180,8 @@ void main() {
     // 視点: 近く(すぐ後ろ)/上から(ドローンのように)/空から。Googleの3Dは空から撮った街なので、
     // 道のすぐ上から見ると溶けたように見える。「おまかせ」では、Googleの3Dのときだけ上から見る
     // 「すぐ後ろ」は、乗り手の肩ごしに近くから見る(3人称のゲームのような見え方)。
-    const vm = viewMode === "auto" ? "close" : viewMode;
+    // (一人称・ハンドルの視点では、後ろの視点も「すぐ後ろ」で動かし続ける。落車やゴールのあとは、こちらへ切りかわる)
+    const vm = viewMode === "auto" || isFP(viewMode) ? "close" : viewMode;
     if (G3.on() && popU.uG3.value) popU.uG3.value.set(p.x, p.z, 585, 670);
     const VW = { close: [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
     s.vw = s.vw && s.vw.length === 5 ? s.vw : VW.slice();
@@ -18082,12 +18735,7 @@ void main() {
     }
     if ($("ct-view-sel")) {
       $("ct-view-sel").value = viewMode;
-      $("ct-view-sel").onchange = (e) => {
-        viewMode = e.target.value;
-        try {
-          localStorage.setItem("city_view", viewMode);
-        } catch (err) {}
-      };
+      $("ct-view-sel").onchange = (e) => setView(e.target.value);
     }
     $("ct-plateau").checked = plateauOn;
     $("ct-plateau0").checked = plateauOn;
@@ -18144,5 +18792,5 @@ void main() {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, Traffic, Trains, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
+  return { at, turnAhead, readTile, menuBike, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
 })();

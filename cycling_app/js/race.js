@@ -14,13 +14,17 @@ const Race = (() => {
   const N_AI = 6;
   const AI_DEF = [
     // pw: こぐ力(基準に掛ける)、react: GO から動き出すまでの秒、aggr: 攻める度合い(スプリント・風よけ・アイテムの思い切り)
-    { name: "アオイ", acc: 0xffffff, frame: 0x0b6f64, kit: 0x18c6b0, css: "#18c6b0", pw: 1.02, react: 0.17, aggr: 0.8, bike: "aero" },
-    { name: "ツムギ", acc: 0xffd23d, frame: 0x2a1840, kit: 0xb34dff, css: "#b34dff", pw: 0.99, react: 0.36, aggr: 0.5, bike: "crit" },
-    { name: "コマチ", acc: 0x1c1c1c, frame: 0x1c1c1c, kit: 0xffd23d, css: "#ffd23d", pw: 1.0, react: 0.27, aggr: 0.65, bike: "all" },
-    { name: "ミナト", acc: 0xff5a5a, frame: 0xdfe8ff, kit: 0x2f7bff, css: "#2f7bff", pw: 0.98, react: 0.44, aggr: 0.4, bike: "heavy" },
-    { name: "カエデ", acc: 0x2a2a2a, frame: 0x3a2214, kit: 0xff6a3d, css: "#ff6a3d", pw: 1.03, react: 0.21, aggr: 0.95, bike: "sprint" },
-    { name: "ソラ", acc: 0xffffff, frame: 0x173a1e, kit: 0x9be03a, css: "#9be03a", pw: 0.97, react: 0.52, aggr: 0.3, bike: "all" },
+    // 見た目: kit = ジャージとヘルメット、acc = グローブとシューズ、frame = フレームの色、h = 身長(m)、wt = 体の横幅(がっしり > 1 > 細め)
+    { name: "アオイ", acc: 0xffffff, frame: 0x0b6f64, kit: 0x18c6b0, css: "#18c6b0", pw: 1.02, react: 0.17, aggr: 0.8, bike: "aero", h: 1.77, wt: 0.98 },
+    { name: "ツムギ", acc: 0xffd23d, frame: 0x2a1840, kit: 0xb34dff, css: "#b34dff", pw: 0.99, react: 0.36, aggr: 0.5, bike: "crit", h: 1.62, wt: 0.93 },
+    { name: "コマチ", acc: 0x1c1c1c, frame: 0x1c1c1c, kit: 0xffd23d, css: "#ffd23d", pw: 1.0, react: 0.27, aggr: 0.65, bike: "all", h: 1.68, wt: 0.97 },
+    { name: "ミナト", acc: 0xff5a5a, frame: 0xdfe8ff, kit: 0x2f7bff, css: "#2f7bff", pw: 0.98, react: 0.44, aggr: 0.4, bike: "heavy", h: 1.86, wt: 1.08 },
+    { name: "カエデ", acc: 0x2a2a2a, frame: 0x3a2214, kit: 0xff6a3d, css: "#ff6a3d", pw: 1.03, react: 0.21, aggr: 0.95, bike: "sprint", h: 1.79, wt: 1.05 },
+    { name: "ソラ", acc: 0xffffff, frame: 0x173a1e, kit: 0x9be03a, css: "#9be03a", pw: 0.97, react: 0.52, aggr: 0.3, bike: "all", h: 1.71, wt: 0.95 },
   ];
+  // ライバル(赤)とアシスト列車(白と黄)の見た目
+  const RIVAL_LOOK = { bike: "aero", kit: 0xe2283c, acc: 0xffffff, frame: 0xb3122a, h: 1.8, wt: 1.03 };
+  const TOW_LOOK = { bike: "aero", kit: 0xffc83d, acc: 0xffffff, frame: 0xf4f6fa, h: 1.75, wt: 1 };
   // 強さ(はじめの画面で選ぶ。端末に覚える)。pw: こぐ力の基準(W。自分は こぐ=270W・スプリント=620W で、同じ式で走る)。
   // 集団がばらけすぎないようにする加減(ペース合わせ): 選手ごとに「自分(プレイヤー)から何m前・後ろにいたいか」(tg: いちばん強い選手〜いちばん弱い選手)があり、
   //   そこより前に出たら、こぐ力を抜く(down: 最大でどれだけ)。遅れたら、少しだけ上げる(up)。走りの式は全員同じで、変えるのは こぐ力 だけ。
@@ -29,11 +33,15 @@ const Race = (() => {
   //   いたい場所で 自分の速さ × lead、そこから 60m 前に出ると × (lead − fall)。ダッシュ(アイテム・スリップストリーム・ブーストレーン)も、この上限まで。
   //   だから、自分が転んでも何百mも離されない。いたい場所より後ろの選手は、上限なしで(こぐ力を up まで上げて)追いついてくる
   // spr: スプリントの思い切り、wait: アイテムを使うまでの間の長さ、err: 角で入りすぎる割合、
-  // car: 車を見落とす割合(見落とした車には、よけずにぶつかる)、save: 見えている車にぶつかりそうなとき、落車せずに持ちこたえる割合
+  // car: 車を見落とす割合(見落とした車には、よけずにぶつかる)、save: 見えている車にぶつかりそうなとき、落車せずに持ちこたえる割合、
+  // shv: 肩で押し合ったときに、ほかの選手のスタミナが減る割合(小さいほど押し合いに強い。自分の減り方は、どの強さでも同じ)
+  // 測った最終順位(補助なしで、こぎ続け・車をよけ・宝箱を取って使い・スプリントもするボット、全コース 10.3km を各10回):
+  //   やさしい 平均1.8位(10回とも表彰台)、ふつう 4.4位、つよい 5.6位(表彰台0回)。補助ありで こぐだけ(押し合いが多い)のボットでも、つよいは 4.0位(5回)。
+  //   数を変えたら、Race._diff で強さを変えて測り直す(Race._diff は、いたい場所 tg も、その強さのものにする)
   const DIFFS = {
-    easy: { name: "やさしい", k: 0.93, tg: [5, -70], down: 0.6, up: 0.1, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.018, save: 0.2 },
-    normal: { name: "ふつう", k: 0.99, tg: [36, -40], down: 0.5, up: 0.25, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.009, save: 0.5 },
-    hard: { name: "つよい", k: 1.04, tg: [60, -20], down: 0.3, up: 0.3, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.0012, save: 0.9 },
+    easy: { name: "やさしい", k: 0.93, tg: [5, -70], down: 0.6, up: 0.1, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.018, save: 0.2, shv: 1 },
+    normal: { name: "ふつう", k: 0.99, tg: [36, -40], down: 0.5, up: 0.25, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.009, save: 0.5, shv: 1 },
+    hard: { name: "つよい", k: 1.07, tg: [60, -20], down: 0.3, up: 0.5, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.0012, save: 0.9, shv: 0.6 },
   };
   let D = DIFFS.normal, diffKey = "normal", raceT = 0, vRef = 9.5;
   // バイクの型(名前と性能はこのアプリのオリジナル。メーカー・商品の名前は使わない)。性能は [最高速, 加速, ハンドリング, 重さ(当たり強さ), スタミナ](1〜6)
@@ -239,9 +247,17 @@ const Race = (() => {
       r.b.g.traverse((o) => o.isMesh && (o.castShadow = true));
       C.scene.add(r.b.g);
       R.push(r);
+      cpuModel(r.b, Object.assign({ shoe: d.acc }, d), () => R.includes(r));
     }
-    // ペース合わせの「いたい場所」: 強い選手(こぐ力と思い切り)から順に、D.tg[0] 〜 D.tg[1]
-    R.slice(1).sort((a, b) => b.pw + b.aggr * 0.05 - (a.pw + a.aggr * 0.05)).forEach((r, i, arr) => (r.tgt = D.tg[0] + ((D.tg[1] - D.tg[0]) * i) / (arr.length - 1)));
+    // ライバルも、自分の複製(同じ服)ではなく、ライバルの色と体格の選手に(ページを開いている間は使い続ける)
+    if (C.cpuBike && C.rival && !C.rival.cpu) {
+      C.rival.noClone = true;
+      // (作れなかったときは、これまでどおり自分の複製(赤いフレーム)に)
+      cpuModel(C.rival, Object.assign({ shoe: RIVAL_LOOK.acc }, RIVAL_LOOK), () => true, () => (C.rival.noClone = false));
+    }
+    // アシスト列車の3人の型と服の絵を、先に作っておく(使うときに画面が止まらないように)
+    if (C.cpuBike) C.cpuBike(Object.assign({ shoe: TOW_LOOK.acc }, TOW_LOOK)).then((m) => m && m.dispose());
+    aim();
     rank = R.length;
     layout();
     findBends();
@@ -250,6 +266,10 @@ const Race = (() => {
     build3D();
     buildHud();
     started = false;
+  }
+  // ペース合わせの「いたい場所」: 強い選手(こぐ力と思い切り)から順に、D.tg[0] 〜 D.tg[1]
+  function aim() {
+    R.slice(1).sort((a, b) => b.pw + b.aggr * 0.05 - (a.pw + a.aggr * 0.05)).forEach((r, i, arr) => (r.tgt = D.tg[0] + ((D.tg[1] - D.tg[0]) * i) / (arr.length - 1)));
   }
   // やり直し: いまのコースとバイクのまま、スタートの列からもう一度(ページは読み直さない)。R を0.6秒押し続ける・⚙ の中のボタン・ゴールの画面の「もう一度」
   let rstAt = 0;
@@ -260,6 +280,23 @@ const Race = (() => {
     const hud = C.$("ct-hud");
     if (hud) hud.classList.remove("rc-opts");
     pop("スタートの列から、もう一度!", "#7fe0ff");
+  }
+  // ほかの選手(とライバル)を、自分と同じ作りのモデル(ガレージの3Dのバイクと人体モデル)に入れかえる。
+  // 作り終わるまで(作れないときはずっと)は、簡単な形のまま。名札(板)はそのまま使う
+  function cpuModel(b, look, still, fail) {
+    if (!C || !C.cpuBike) return;
+    C.cpuBike(look).then((m) => {
+      if (!m) return fail && fail();
+      if (!on || !still() || b.cpu) return m.dispose();
+      for (const o of b.g.children) if (!o.isSprite) o.visible = false;
+      b.g.add(m.obj);
+      b.cpu = m;
+      b.up = null;
+      b.pose = (dc, dw) => m.pose(dc, dw, b);
+      b.ownRock = b.ownStand = true;
+      const sh = b.shadowOn !== false;
+      m.obj.traverse((o) => o.isMesh && (o.castShadow = sh && !o.userData.nsh));
+    });
   }
   // ジャージの柄(胸と腰の2本の帯・肩の色)とヘルメットの色を、選手ごとに(このアプリのオリジナルの柄。ロゴは描かない)
   function kit(b, d) {
@@ -326,6 +363,13 @@ const Race = (() => {
       }
   }
   function cleanup() {
+    // 一人称の視点で隠した自分の頭を戻す(次のコマで、まだ一人称ならまた隠す)
+    fpHead(false);
+    fpOn = false;
+    fpV = "";
+    // 速さのぶれも止める(シティデュエルへ戻ったときに残らないように)
+    mbK = 0;
+    if (typeof Post !== "undefined" && Post.motion) Post.motion(0);
     // レースで作った物(ほかの選手・宝箱など)は、形と材質も GPU から消す(やり直すたびに増えないように)
     const drop = (g) =>
       g.traverse((o) => {
@@ -334,7 +378,10 @@ const Race = (() => {
         for (const m of ms) m.map && m.map.dispose(), m.dispose();
         if (o.isInstancedMesh) o.dispose();
       });
-    for (const r of R) if (r.b && r.b.g.parent) r.b.g.parent.remove(r.b.g), drop(r.b.g);
+    // 自分と同じ作りのモデルは、形と材質をほかの選手・次のレースと共用しているので、捨てずに外すだけ
+    const unCpu = (b) => b && b.cpu && (b.g.remove(b.cpu.obj), b.cpu.dispose(), (b.cpu = null));
+    for (const r of R) if (r.b && r.b.g.parent) unCpu(r.b), r.b.g.parent.remove(r.b.g), drop(r.b.g);
+    if (G && G.tow) G.tow.forEach(unCpu);
     R = [];
     // 補給所の係の人は、街の人と形・材質を共用している。その人だけの小物の形だけ捨てる
     if (G && G.staffRoot) G.staffRoot.parent && G.staffRoot.parent.remove(G.staffRoot), G.staffRoot.traverse((o) => o.userData && o.userData.own && o.geometry && o.geometry.dispose());
@@ -2716,8 +2763,9 @@ const Race = (() => {
   let curU = 0;
   const addSt = (r, d) => ((r.st = Math.max(0, Math.min(1, r.st + d))), isMe(r) && (C.sim.stamina = r.st));
   function shove(a, b, dir) {
-    addSt(a, -0.1 * Math.pow(80 / a.bk.mass, 2));
-    addSt(b, -0.13 * Math.pow(80 / b.bk.mass, 2));
+    // スタミナの減り方: ほかの選手は、強さの設定(shv)を掛ける(つよい選手は押し合いでなかなか負けない)
+    addSt(a, -0.1 * Math.pow(80 / a.bk.mass, 2) * (isMe(a) ? 1 : D.shv));
+    addSt(b, -0.13 * Math.pow(80 / b.bk.mass, 2) * (isMe(b) ? 1 : D.shv));
     a.shCD = isMe(a) ? 0.5 : 0.75 + rnd() * 0.45;
     b.hitT = 2.2;
     const ka = (2 * a.bk.mass) / (a.bk.mass + b.bk.mass);
@@ -2905,7 +2953,7 @@ const Race = (() => {
     const M = R[0];
     // ほかの選手を置く(近くの人だけ。影は40m以内だけ)
     const blink = (r) => r.invT > 0 && !r.crash && Math.floor(t * 15) % 3 === 0; // 復帰の直後は点滅(その間は当たらない)。消えるのは3回に1回(見失わない)
-    C.me.g.visible = !blink(M);
+    C.me.g.visible = fpOn || !blink(M);
     C.rival.g.visible = !blink(R[1]);
     for (let i = 2; i < R.length; i++) {
       const r = R[i], d = r.along - s.along;
@@ -2916,7 +2964,7 @@ const Race = (() => {
       const tv = d > 9 || d < -14;
       if (r.tag.visible !== tv) r.tag.visible = tv;
       const sh = Math.abs(d) < 40;
-      if (sh !== r.shadow) (r.shadow = sh), r.b.g.traverse((o) => o.isMesh && (o.castShadow = sh));
+      if (sh !== r.shadow) (r.shadow = sh), (r.b.shadowOn = sh), r.b.g.traverse((o) => o.isMesh && (o.castShadow = sh && !o.userData.nsh));
       C.placeBiker(r.b, r.along, r.side + wob(r, s.t), real * s.speedX, s.paused ? 0 : r.v, !s.paused && !r.done && r.v > 0.3);
       r.b.sp = r.boostT > 0 || (r.sprOn && r.st > 0.02);
       leanAdd(r, r.b, real, s.paused ? 0 : r.v);
@@ -2939,6 +2987,8 @@ const Race = (() => {
           mergeStatic(b);
           b.g.traverse((o) => o.isMesh && (o.castShadow = true));
           G.root.add(b.g);
+          const g0 = G;
+          cpuModel(b, Object.assign({ shoe: TOW_LOOK.acc }, TOW_LOOK), () => G === g0);
           return b;
         });
       }
@@ -2991,18 +3041,21 @@ const Race = (() => {
     const fr = s.paused ? 0 : real;
     stepParticles(fr);
     camFx(real, p, s, M);
+    sycon(s, M, real);
     // カメラ: ダッシュ中は視野を広げる。ブーストレーンでは一瞬ぐっと広げる
     const bk = M.boostT > 0 ? Math.min(1, M.boostT * 2) : 0;
     kickFov += (bk * 12 + padFlash * 8 - kickFov) * Math.min(1, real * 6);
     if (padFlash > 0) padFlash = Math.max(0, padFlash - fr * 1.6);
-    if (kickFov > 0.05) (C.camera.fov += kickFov), C.camera.updateProjectionMatrix();
+    if (kickFov > 0.05) (C.camera.fov += kickFov * (fpOn ? 0.6 : 1)), C.camera.updateProjectionMatrix(); // 一人称・ハンドルはもとが広いので、広げるのは少なめ
     // 当たった・ぶつかったときは、カメラを少しゆらす
     if (shakeT > 0) {
-      const k = shakeT * 0.25;
+      const k = shakeT * (fpOn ? 0.08 : 0.25);
       C.camera.position.x += (rnd() - 0.5) * k;
       C.camera.position.y += (rnd() - 0.5) * k;
       shakeT = Math.max(0, shakeT - fr);
     }
+    blurFx(real, s, M);
+    tagFx(real);
     trail(p, bk, t);
     // R を押し続けたら、やり直し(0.6秒)
     if (el && el.rst) {
@@ -3017,12 +3070,84 @@ const Race = (() => {
     if (hitFlash > 0) hitFlash = Math.max(0, hitFlash - fr * 0.9);
     if ((hudT += real) > 0.1) (hudT = 0), hud(s);
   }
+  // 名札の重なり(集団のとき): カメラに近い選手の名札から順に置き、先に置いた名札と画面の上で重なるときは、上へずらす(3段まで。なめらかに動かす)。
+  // 遠い名札は小さく・うすく(はっきり読めるのは近くの人)。ずらしても重なるときは、うすくする
+  const TAG = { y: 2.15, w: 2.4, h: 0.6 };
+  function tagFx(real) {
+    const cam = C.camera, THREE = C.THREE;
+    if (!G.tagV) (G.tagV = new THREE.Vector3()), (G.tagL = []), (G.tagP = []);
+    const v = G.tagV, L = G.tagL, P = G.tagP;
+    cam.updateMatrixWorld();
+    const tv = Math.tan((cam.fov * Math.PI) / 360), asp = cam.aspect || 1;
+    L.length = 0;
+    for (const r of R) {
+      if (r.kind === "me") continue;
+      const tg = r.kind === "rival" ? G.rtag : r.tag, b = bikeOf(r);
+      if (!tg || !tg.isSprite || !b || !b.g.visible || !tg.visible) continue;
+      v.set(b.g.position.x, b.g.position.y + TAG.y, b.g.position.z).applyMatrix4(cam.matrixWorldInverse);
+      const z = -v.z;
+      if (!(z > 0.5)) continue;
+      const far = Math.max(0, Math.min(1, (z - 25) / 55)), k = 1 - 0.35 * far;
+      L.push({ tg, z, k, a: 1 - 0.45 * far, x: v.x / (z * tv * asp), y: v.y / (z * tv), hw: (TAG.w * k) / (2 * z * tv * asp), hh: (TAG.h * k) / (2 * z * tv), st: (TAG.h * k + 0.12) / (z * tv) });
+    }
+    L.sort((a, b) => a.z - b.z);
+    let np = 0;
+    for (const t of L) {
+      let n = 0, hit = true;
+      for (; n < 4 && hit; n++) {
+        hit = false;
+        const cy = t.y + n * t.st;
+        for (let i = 0; i < np && !hit; i++) {
+          const q = P[i];
+          hit = Math.abs(t.x - q.x) < (t.hw + q.hw) * 0.94 && Math.abs(cy - q.y) < (t.hh + q.hh) * 0.96;
+        }
+      }
+      n = hit ? 0 : n - 1; // 3段ずらしても重なるときは、ずらさずに、うすくする
+      if (!P[np]) P[np] = {};
+      Object.assign(P[np++], { x: t.x, y: t.y + n * t.st, hw: t.hw, hh: t.hh });
+      const u = t.tg.userData, lift = n * (TAG.h * t.k + 0.12);
+      u.lift = u.lift == null ? lift : u.lift + (lift - u.lift) * Math.min(1, real * 8);
+      t.tg.position.y = TAG.y + u.lift;
+      t.tg.scale.set(TAG.w * t.k, TAG.h * t.k, 1);
+      t.tg.material.opacity = t.a * (hit ? 0.55 : 1);
+    }
+  }
+  // 速さのぶれ(js/post.js。きれいな絵づくりが入のときだけ働く): 速いほど画面のはしが流れる。ダッシュ・峠おろし・アシスト列車でさらに強く。
+  // ⚙ の「速さのぶれ」で切れる。動きを減らす設定の端末では弱く(3分の1ほど)。止まっている間・ゴールの後・転んだときは流さない
+  let mbK = 0, mbUse = null;
+  function mbOn() {
+    if (mbUse === null) {
+      mbUse = true;
+      try {
+        mbUse = localStorage.getItem("city_race_mblur") !== "0";
+      } catch (e) {}
+    }
+    return mbUse;
+  }
+  function blurFx(real, s, M) {
+    if (typeof Post === "undefined" || !Post.motion) return;
+    if (!mbOn()) return void ((mbK = 0), Post.motion(0)); // 切ったら、すぐ止める
+    let want = 0;
+    if (!s.paused && !s.done && !M.crash) {
+      want = 0.04 * Math.pow(Math.max(0, Math.min(1, ((s.v || 0) - 6) / 11)), 1.2); // 22km/h から流れはじめ、61km/h でいっぱい
+      if (M.boostT > 0) want += 0.026 * Math.min(1, M.boostT * 2);
+      if (M.jetT > 0) want += 0.034 * Math.min(1, M.jetT);
+      if (M.towT > 0) want += 0.03 * Math.min(1, M.towT);
+      want = Math.min(0.075, want); // 重なっても、流しすぎない
+      if (reduce()) want *= 0.35;
+    }
+    mbK += (want - mbK) * Math.min(1, real * 5);
+    if (want === 0 && mbK < 0.002) mbK = 0;
+    // 流さない近さ: 後ろの視点は自分の体まで(+1.2m)、一人称・ハンドルは手とハンドルまで
+    const g = C.me.g, e = g.matrixWorld.elements;
+    Post.motion(mbK, e[0], e[1], e[2], fpOn ? 0.9 : C.camera.position.distanceTo(g.position) + 1.2);
+  }
   // カメラのひとふり(0.75秒): 当てた・当てられた・1位に立ったとき、横の低い所から見て、すぐ戻る。
   // ハンドルを大きく切っている間・早送り(×5以上)・抜き去りの演出の間・動きを減らす設定では、やらない
   let sw = null, swCD = 0;
   function swing(kind, tgt) {
     const s = C.sim, M = R[0];
-    if (!s || s.speedX >= 5 || reduce() || sw || swCD > 0 || M.crash) return;
+    if (!s || s.speedX >= 5 || reduce() || sw || swCD > 0 || M.crash || fpOn) return;
     if (Math.abs(M.sideV) > 1.1 || Math.abs(M.uS || 0) > 0.5 || Math.abs(input.r + input.tr - input.l - input.tl + input.gx) > 0.5) return;
     if (typeof Overtake !== "undefined" && Overtake.active()) return;
     sw = { kind, tgt, t: 0, T: 0.75, sd: 0 };
@@ -3031,6 +3156,8 @@ const Race = (() => {
   function camFx(real, p, s, M) {
     const cam = C.camera;
     if (swCD > 0) swCD -= real;
+    // 一人称・ハンドルの視点: カメラを目の前・ステムの上に置く(横からのひとふり・傾け・持つ位置の高さは、後ろの視点だけ)
+    if (fpCam(real, s, M)) return void (sw = null);
     if (sw) {
       sw.t += real;
       const a = sw.t / sw.T, hard = Math.abs(M.uS || 0) > 0.6 || Math.abs(M.sideV) > 1.4;
@@ -3065,6 +3192,168 @@ const Race = (() => {
     if (!reduce()) cam.position.y += 0.05 - 0.15 * M.posK;
   }
   let camRoll = 0;
+  // ---------- 視点: 一人称(自分の目)・ハンドル(ステムの上) ----------
+  // V キー・⚙ の中のボタン・設定の「視点」で、後ろ → 一人称 → ハンドル → 後ろ。選んだ視点は city.js が覚える(city_race_view。デュエルの視点とは別)。
+  // 落車・くるっと回る・コースへ戻る間と、ゴールのあとは、いつもの後ろの視点にする(体の中が映らないように・ゴールの演出が見えるように)
+  const VIEW_NAME = { fp: "一人称", bar: "ハンドル" };
+  let fpOn = false, fpHid = false, fpV = "", fpRoll = 0;
+  const viewOf = () => {
+    const v = C && C.view ? C.view() : "";
+    return v === "fp" || v === "bar" ? v : "";
+  };
+  function cycleView() {
+    if (!C || !C.setView) return;
+    const v = viewOf(), nx = v === "fp" ? "bar" : v === "bar" ? C.rearView() : "fp";
+    C.setView(nx);
+    pop("視点: " + (VIEW_NAME[nx] || "後ろ"), "#7fe0ff");
+    viewBtn();
+  }
+  function viewBtn() {
+    const b = typeof document !== "undefined" && document.querySelector("#rc-optb .vw b");
+    if (b) b.textContent = VIEW_NAME[viewOf()] || "後ろ";
+  }
+  // ハンドルのサイコン: 自分のバイクのハンドルの前(アウトフロントのマウント)に付ける小さな画面(このアプリのオリジナルの形。ロゴは描かない)。
+  // 速さ・時間・順位・ケイデンス・パワー・残りの距離を出す。一人称・ハンドルの視点では1秒に5回、ほかは1秒に1回だけ書きかえる
+  let scn = null;
+  function sycon(s, M, real) {
+    const V = typeof View3D !== "undefined" ? View3D : null;
+    const bg = V && V.bikeObj ? V.bikeObj() : null, bk = V && V.fitBike ? V.fitBike() : null;
+    if (!bg || !bk || !bk.barClamp || !C.me) return;
+    // 自分の乗り手の中にあるバイクだけ(ほかの選手を作っている間などは、つけない)
+    let o = bg;
+    while (o && o !== C.me.g) o = o.parent;
+    if (!o) return;
+    if (!scn || scn.bg !== bg) {
+      if (scn && scn.g.parent) scn.g.parent.remove(scn.g);
+      scn = makeSycon(bg, bk);
+    }
+    if (!scn.g.parent) bg.add(scn.g);
+    if ((scn.t -= real) > 0) return;
+    scn.t = fpOn ? 0.2 : 1;
+    drawSycon(s, M);
+  }
+  function makeSycon(bg, bk) {
+    const THREE = C.THREE;
+    const g = new THREE.Group();
+    g.name = "rcSycon";
+    g.position.set(bk.barClamp.x, bk.barClamp.y, 0);
+    const blk = new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.42, metalness: 0.35 });
+    // マウントの腕(ハンドルのまん中から前へ)
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.009, 0.018), blk);
+    arm.position.set(0.042, -0.012, 0);
+    // 本体は少し手前へ傾けて、画面が乗り手の方を向くように
+    const head = new THREE.Group();
+    head.position.set(0.088, -0.004, 0);
+    head.rotation.z = 0.28;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.017, 0.054), blk);
+    const cv = document.createElement("canvas");
+    cv.width = 256;
+    cv.height = 160;
+    const tex = new THREE.CanvasTexture(cv);
+    tex.anisotropy = 4;
+    if ("colorSpace" in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    else tex.encoding = THREE.sRGBEncoding;
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.044), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    // 画面の向き: 上(+y)を向き、文字の上が前(+x)、文字の右が乗り手の右(+z)
+    scr.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)));
+    scr.position.y = 0.0088;
+    head.add(body, scr);
+    g.add(arm, head);
+    return { g, bg, cv, ctx: cv.getContext("2d"), tex, t: 0 };
+  }
+  function drawSycon(s, M) {
+    const c = scn.ctx, W = 256, H = 160, RL = C.routeLen();
+    const rt = Math.max(0, s.t - (goAt == null ? s.t : goAt));
+    c.fillStyle = "#06090d";
+    c.fillRect(0, 0, W, H);
+    c.fillStyle = "rgba(255,255,255,.16)";
+    c.fillRect(8, 36, W - 16, 2);
+    c.fillRect(8, 112, W - 16, 2);
+    c.textBaseline = "alphabetic";
+    // 上の段: 時間と順位
+    c.font = "700 22px system-ui, sans-serif";
+    c.textAlign = "left";
+    c.fillStyle = "#9fb3c8";
+    c.fillText(fmtT(rt).slice(0, -3), 10, 27);
+    c.textAlign = "right";
+    c.fillStyle = RCOL[rank - 1] || "#ffffff";
+    c.fillText(rank + " / " + R.length, W - 10, 27);
+    // まん中: 速さ(ダッシュ中は金色)
+    c.font = "800 66px system-ui, sans-serif";
+    c.fillStyle = M.boostT > 0 ? "#ffd23d" : "#ffffff";
+    c.fillText((s.v * 3.6).toFixed(1), W - 66, 98);
+    c.font = "700 20px system-ui, sans-serif";
+    c.fillStyle = "#9fb3c8";
+    c.fillText("km/h", W - 10, 98);
+    // 下の段: ケイデンス・パワー・残りの距離
+    const cad = M.crash || s.v < 0.3 || !(M.P > 0) ? 0 : Math.round(GEAR.cad), pw = Math.round((M.P || 0) / 5) * 5;
+    c.font = "700 23px system-ui, sans-serif";
+    c.fillStyle = "#7fe0ff";
+    c.textAlign = "left";
+    c.fillText(cad + "rpm", 10, 143);
+    c.textAlign = "center";
+    c.fillText(pw + "W", W / 2 + 4, 143);
+    c.textAlign = "right";
+    c.fillText((Math.max(0, RL - s.along) / 1000).toFixed(1) + "km", W - 10, 143);
+    scn.tex.needsUpdate = true;
+  }
+  // 自分の頭(顔・ヘルメット・サングラス)を見えなくする・戻す(影は残る。js/garage/view3d.js)
+  function fpHead(on) {
+    if (on === fpHid) return;
+    fpHid = on;
+    if (typeof View3D !== "undefined" && View3D.hideHead) View3D.hideHead(on);
+  }
+  function fpCam(real, s, M) {
+    const v = viewOf(), cam = C.camera, g = C.me && C.me.g;
+    const on = !!v && !!g && !s.done && !M.crash && !(M.spinT > 0) && !(M.dropT > 0);
+    fpHead(on && v === "fp");
+    fpOn = on;
+    if (!on) {
+      if (cam.near !== 0.3) (cam.near = 0.3), cam.updateProjectionMatrix();
+      fpV = "";
+      return false;
+    }
+    const THREE = C.THREE, V3 = G.fpP || (G.fpP = new THREE.Vector3()), L = G.fpL || (G.fpL = new THREE.Vector3());
+    g.updateWorldMatrix(true, false);
+    let ok = null;
+    const V = typeof View3D !== "undefined" ? View3D : null;
+    if (v === "fp") ok = V && V.eyeWorld ? V.eyeWorld(V3) : null;
+    else {
+      // ステムの上: ハンドルの付け根(barClamp)から 11cm 後ろ・15cm 上
+      const bk = V && V.fitBike ? V.fitBike() : null, bg = V && V.bikeObj ? V.bikeObj() : null;
+      if (bk && bk.barClamp && bg && bg.parent) bg.updateWorldMatrix(true, false), (ok = V3.set(bk.barClamp.x - 0.11, bk.barClamp.y + 0.15, 0).applyMatrix4(bg.matrixWorld));
+    }
+    // 3Dのモデルがないとき(簡単な形の乗り手): 目・ハンドルの上の、だいたいの位置
+    if (!ok) g.localToWorld(v === "fp" ? V3.set(0.42, 1.52, 0) : V3.set(0.5, 1.2, 0));
+    // 体の揺れはそのまま使うが、細かいぶれはならす(自転車に対する位置で)。立ちこぎの左右の振れは、一人称では小さく
+    g.worldToLocal(V3);
+    if (v === "fp") {
+      V3.z *= 0.35;
+      // 一人称は、目から頭のすぐ後ろ上へ下げる(ロードバイクでは手がほぼ目の真下にあって、目からだと手とハンドルが画面に入らない)。
+      // 頭は隠してあるので前は見え、体(首・背中)の中には入らない高さ。下ハンでは手が低く前になるので、少し多く下げる
+      V3.x -= 0.25 + 0.06 * (M.posK || 0);
+      V3.y += 0.04;
+    }
+    if (fpV !== v) L.copy(V3), (fpV = v), (fpRoll = 0);
+    else L.lerp(V3, 1 - Math.exp(-real * 28));
+    cam.position.copy(L);
+    g.localToWorld(cam.position);
+    // 向き: 自転車の向きと坂の傾き。コーナーの傾きは、一人称は半分ほど・ハンドルは8割(画面が回りすぎないように)
+    const e = G.fpE || (G.fpE = new THREE.Euler()), q = G.fpQ || (G.fpQ = new THREE.Quaternion());
+    fpRoll += (g.rotation.x * (v === "fp" ? 0.5 : 0.8) - fpRoll) * Math.min(1, real * 10);
+    e.set(reduce() ? 0 : fpRoll, g.rotation.y, g.rotation.z, "YXZ");
+    cam.quaternion.setFromEuler(e);
+    // カメラの前(-z)を自転車の前(+x)へ。少し下を向けて、手とハンドル(とサイコン)が画面の下に入るように
+    const pitch = v === "fp" ? 0.4 : 0.17;
+    e.set(-pitch, -Math.PI / 2, 0, "YXZ");
+    cam.quaternion.multiply(q.setFromEuler(e));
+    // 画角: 縦 80・68度から(速いほど少し広く)。一人称は広め(手とブラケットが画面の下に入るように)。縦長の画面(スマホ)では、横に70度は入るように広げる(最大 92度)
+    const fromW = (2 * Math.atan(Math.tan((70 * Math.PI) / 360) / Math.max(0.3, cam.aspect || 1)) * 180) / Math.PI;
+    cam.fov = Math.min(92, Math.max((v === "fp" ? 80 : 68) + Math.min(8, s.v * 0.45), fromW));
+    cam.near = 0.06;
+    cam.updateProjectionMatrix();
+    return true;
+  }
   function leanAdd(r, b, real, v) {
     const w = r.wobT > 0 ? Math.sin(C.sim.t * 17 + r.ix) * 0.12 * Math.min(1, r.wobT) : 0;
     const sg = r.kr > 0 ? 1 : -1;
@@ -3829,6 +4118,8 @@ body.rc .bd{display:none!important}
 .rc-optb button{padding:9px 8px;border-radius:10px;border:1px solid rgba(127,224,255,.6);background:rgba(20,40,60,.85);color:#fff;font:inherit;font-weight:800;font-size:.86rem;cursor:pointer;pointer-events:auto}
 .rc-optb button small{display:block;font-weight:400;font-size:.66rem;opacity:.7}
 .rc-optb button.rb{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.08)}
+.rc-optb button.vw{grid-column:1/-1;border-color:rgba(255,210,61,.6);background:rgba(60,48,10,.8)}
+.rc-optb button.vw b{color:#ffd23d}
 .rc-zone{left:50%;top:calc(202px + env(safe-area-inset-top));transform:translateX(-50%);padding:5px 16px;border-radius:12px;background:linear-gradient(90deg,rgba(255,140,40,.94),rgba(255,61,122,.94));border:2px solid rgba(255,255,255,.7);font-weight:900;font-size:1rem;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums;z-index:6}
 .rc-zone small{font-weight:700;margin-left:10px;color:#fff;font-size:.74rem}
 .rc-miss{left:10px;top:calc(120px + env(safe-area-inset-top));max-width:min(72vw,380px);padding:6px 12px;border-radius:10px;background:rgba(8,12,22,.82);border-left:4px solid #7dffb0;font-size:.82rem;font-weight:800;pointer-events:none}
@@ -3857,23 +4148,77 @@ body.rc .bd{display:none!important}
 .rc-edge.l{left:0;background:linear-gradient(90deg,rgba(255,70,40,.75),rgba(255,160,40,.25) 45%,transparent)}
 .rc-edge.r{right:0;background:linear-gradient(270deg,rgba(255,70,40,.75),rgba(255,160,40,.25) 45%,transparent)}
 @media (max-width:899px){.rc-turn{top:calc(176px + env(safe-area-inset-top));font-size:.74rem}.rc-feed{width:150px}.rc-list .row s{display:none}}
-.rc-setup{margin:2px 0 10px;padding:12px;border:1px solid rgba(255,160,40,.6);border-radius:12px;background:#121722;color:#eef1f6}
-.rc-setup select{max-width:100%}
+/* はじめの画面(レース): 1 コース・2 バイク(回る3Dの見本・性能の棒・ひとこと)・3 強さ。スマホは縦に1列、広い画面は左にバイク・右にコースと強さ */
+body.race .ct-setup.rm{max-width:none;justify-content:flex-start;align-items:center;gap:12px;padding:calc(12px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));background:radial-gradient(120% 70% at 50% 0%,#1b2438 0%,#0b0e16 58%,#050608 100%)}
+body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
+.rm-top{display:grid;gap:2px}
+.rm-top h1{font-size:2.1rem}
+.rm-top .ct-lead{margin:0}
+.rm-grid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.rm-card{background:linear-gradient(180deg,rgba(26,32,47,.94),rgba(14,18,28,.94));border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.35);min-width:0}
+.rm-card h2{margin:0 0 8px;padding:0;border:0;font-size:1rem;letter-spacing:.08em;display:flex;align-items:baseline;gap:8px;color:#fff}
+.rm-card h2 i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#ff9a2e;color:#111;font-size:.8rem;font-weight:800;align-self:center}
+.rm-card h2 small{font-weight:400;font-size:.72rem;color:#9aa3b2;letter-spacing:0}
+.rm-route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:end}
+.rm-route select{width:100%}
+.rm-swap{height:42px;width:42px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;font-size:1.1rem;cursor:pointer}
+.rm-swap:hover{background:rgba(255,154,46,.25)}
+.rm-dist{margin:8px 0 4px;font-size:.8rem;color:#cfd5df;line-height:1.5}
+.rm-dist b{color:#fff}
+.rm-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.rm-seg button{padding:9px 4px;border-radius:10px;border:2px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:#eef1f6;font:inherit;cursor:pointer;display:grid;gap:1px;justify-items:center}
+.rm-seg button b{font-size:.98rem}
+.rm-seg button span{font-size:.7rem;color:#ffd23d;letter-spacing:.12em}
+.rm-seg button.on{border-color:#ff9a2e;background:rgba(255,150,30,.2);box-shadow:0 0 14px rgba(255,150,30,.4)}
+.rm-dnote{margin:8px 0 0;font-size:.8rem;color:#cfd5df;line-height:1.5}
+.rm-go{display:grid;gap:6px;align-content:start}
+.rm-go .btn.start{font-size:1.25rem;padding:15px;letter-spacing:.24em;background:linear-gradient(115deg,#ff7a1f 0%,#ff4f6a 100%);color:#fff;box-shadow:0 6px 20px rgba(255,100,40,.35)}
+.rm-go .btn.start:disabled{opacity:.6}
+.rm-course .ct-note a{color:#7fe0ff}
+.rm-keys{margin:0;font-size:.72rem;color:#9aa3b2;text-align:center;line-height:1.9}
+.rm-keys:empty{display:none}
+.rm-keys kbd{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 4px;margin:0 1px;box-sizing:border-box;font:700 .68rem/1 system-ui,sans-serif;color:#fff;background:linear-gradient(180deg,#3a4152,#232834);border:1px solid #59627a;border-bottom-width:2px;border-radius:4px}
+.rm-more{border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:8px 12px;background:rgba(12,15,22,.8);display:grid;gap:10px}
+.rm-more>summary{cursor:pointer;color:#cfd5df;font-size:.86rem}
+.rm-more[open]>summary{margin-bottom:6px}
+.rm :focus-visible{outline:2px solid #ffd23d;outline-offset:2px}
+.rc-setup{color:#eef1f6}
+.rc-setup select{max-width:100%;width:100%}
 .rc-setup label{color:#cfd5df}
-.rc-setup .rs-h{font-weight:800;margin-bottom:8px;color:#fff}
-.rc-setup .rs-h small{display:block;font-weight:400;opacity:.7;font-size:.76rem}
-.rc-setup .rs-types{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:6px}
-.rc-setup .rs-types button{padding:8px 6px;border-radius:10px;border:2px solid rgba(255,255,255,.22);background:rgba(255,255,255,.07);color:#eef1f6;font:inherit;cursor:pointer;text-align:center}
-.rc-setup .rs-types button b{display:block;font-size:.92rem}
-.rc-setup .rs-types button small{display:block;font-size:.68rem;opacity:.7}
-.rc-setup .rs-types button.on{border-color:#ff9a2e;background:rgba(255,150,30,.22);box-shadow:0 0 12px rgba(255,150,30,.45)}
-.rc-setup .rs-bars{margin:10px 0 2px;display:grid;gap:5px}
-.rc-setup .rs-row{display:grid;grid-template-columns:9.5em 1fr;align-items:center;gap:8px;font-size:.78rem}
-.rc-setup .rs-row i{display:block;height:9px;border-radius:5px;background:rgba(255,255,255,.12);overflow:hidden}
-.rc-setup .rs-row u{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#ffb020,#ff5fa8);transition:width .25s cubic-bezier(.3,1.4,.5,1)}
-.rc-setup .rs-note{margin:4px 0 8px;font-size:.76rem;opacity:.8}
-.rc-setup .rs-parts{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:6px}
-.rc-setup .rs-parts label{font-size:.76rem;margin:0}
+.rs-stage{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:radial-gradient(85% 90% at 50% 38%,#2c3854 0%,#141a29 62%,#0a0d14 100%);border:1px solid rgba(255,255,255,.08)}
+.rs-cv{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity .4s}
+.rs-stage.on .rs-cv{opacity:1}
+.rs-load{position:absolute;inset:0;display:grid;place-items:center;color:#9aa3b2;font-size:.84rem;text-align:center;padding:0 40px}
+.rs-name{position:absolute;left:14px;top:10px;text-shadow:0 2px 10px #000;pointer-events:none}
+.rs-name b{display:block;font-size:1.45rem;font-style:italic;letter-spacing:.05em;line-height:1.1}
+.rs-name small{font-size:.76rem;color:#ffd23d;letter-spacing:.08em}
+.rs-arw{position:absolute;top:50%;transform:translateY(-50%);width:38px;height:54px;border:0;border-radius:10px;background:rgba(0,0,0,.38);color:#fff;font-size:1rem;cursor:pointer}
+.rs-arw:hover{background:rgba(255,154,46,.45)}
+.rs-arw.l{left:6px}.rs-arw.r{right:6px}
+.rs-types{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-top:8px}
+.rs-types button{padding:8px 2px;border-radius:9px;border:2px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:#eef1f6;font:inherit;cursor:pointer;min-width:0}
+.rs-types button b{display:block;font-size:.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs-types button.on{border-color:#ff9a2e;background:rgba(255,150,30,.22);box-shadow:0 0 12px rgba(255,150,30,.45)}
+.rs-note{margin:8px 0 6px;font-size:.84rem;color:#fff;line-height:1.5}
+.rs-bars{display:grid;gap:4px}
+.rs-row{display:grid;grid-template-columns:8.6em minmax(0,1fr) 2.2em;align-items:center;gap:8px;font-size:.76rem;color:#cfd5df}
+.rs-row i{position:relative;display:block;height:10px;border-radius:5px;background:rgba(255,255,255,.1);overflow:hidden}
+.rs-row i::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(100%/6 - 2px),#121725 calc(100%/6 - 2px) calc(100%/6))}
+.rs-row u{display:block;height:100%;background:linear-gradient(90deg,#ffb020,#ff5fa8);transition:width .3s cubic-bezier(.3,1.4,.5,1)}
+.rs-row i.up u{background:linear-gradient(90deg,#ffb020,#7dffb0)}
+.rs-row i.dn u{background:linear-gradient(90deg,#ffb020,#ff6a5a)}
+.rs-row em{font-style:normal;font-weight:800;color:#fff;text-align:right;font-variant-numeric:tabular-nums}
+.rs-parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.rs-parts label{font-size:.76rem;margin:0}
+.rs-parts label.as{grid-column:1/-1}
+@media (max-width:899px){.rm-go{position:sticky;bottom:calc(-16px - env(safe-area-inset-bottom));z-index:2;padding:10px 0 calc(12px + env(safe-area-inset-bottom));background:linear-gradient(rgba(5,6,8,0),#06080d 28%)}}
+@media (min-width:900px){
+.rm-grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);grid-template-areas:"bike course" "bike diff" "bike go";grid-template-rows:auto auto 1fr;align-items:start}
+.rm-course{grid-area:course}.rm-bike{grid-area:bike}.rm-diff{grid-area:diff}.rm-go{grid-area:go}
+.rs-stage{aspect-ratio:auto;height:clamp(210px,36vh,330px)}
+.rs-parts{grid-template-columns:repeat(4,minmax(0,1fr))}
+.rs-parts label.as{grid-column:auto}
+}
 .rc-resb{min-width:min(92vw,460px)}
 .rc-res{margin:12px auto 0;border-collapse:separate;border-spacing:0 4px;font-size:.92rem;width:100%}
 .rc-res td{padding:5px 10px;text-align:left;color:#dfe4ec;background:rgba(255,255,255,.05)}
@@ -3938,10 +4283,23 @@ body.rc .bd{display:none!important}
       const ob = document.createElement("div");
       ob.id = "rc-optb";
       ob.className = "rc-optb";
-      ob.innerHTML = `<button type="button" class="rs">↺ レースをやり直す<small>R を押し続けても同じ</small></button><button type="button" class="rb">コース・バイクを選び直す</button>`;
+      ob.innerHTML = `<button type="button" class="rs">↺ レースをやり直す<small>R を押し続けても同じ</small></button><button type="button" class="rb">コース・バイクを選び直す</button><button type="button" class="vw">視点: <b>後ろ</b><small>押すたびに 後ろ → 一人称 → ハンドル(V キーでも)</small></button>`;
       opts.prepend(ob);
       ob.querySelector(".rs").addEventListener("click", restart);
+      ob.querySelector(".vw").addEventListener("click", cycleView);
+      viewBtn();
       ob.querySelector(".rb").addEventListener("click", () => location.reload());
+    }
+    // 速さのぶれの入・切(race.html の ⚙ の中。レースだけに覚える)
+    const mbc = document.getElementById("ct-mblur");
+    if (mbc) {
+      mbc.checked = mbOn();
+      mbc.onchange = (e) => {
+        mbUse = !!e.target.checked;
+        try {
+          localStorage.setItem("city_race_mblur", mbUse ? "1" : "0");
+        } catch (err) {}
+      };
     }
     el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), sec: hud.querySelector("#rc-sec"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, zone: zoneEl, miss: missEl, edge, feed: fd, rst, rstBar: rst.querySelector("u"), stb: hud.querySelector("#rc-stb"), cad: hud.querySelector("#rc-cad"), gear: hud.querySelector("#rc-gear"), gearb: hud.querySelector("#rc-gearb"), pw: hud.querySelector("#rc-pw"), strate: hud.querySelector("#rc-strate"), posr: hud.querySelector("#rc-posr"), posn: hud.querySelector("#rc-posn"), post: hud.querySelector("#rc-post"), posg: hud.querySelector("#rc-posg") };
     for (const row of el.rows) (row._em = row.querySelector("em")), (row._fx = row.querySelector(".fx"));
@@ -4191,6 +4549,7 @@ body.rc .bd{display:none!important}
       else if (k === "x" || k === "X" || k === "c" || k === "C" || k === "/") (input.d = 1), e.preventDefault();
       else if ((k === "r" || k === "R") && !e.repeat && !e.ctrlKey && !e.metaKey) rstAt = performance.now();
       else if ((k === "q" || k === "Q") && !e.repeat) togglePos(), e.preventDefault();
+      else if ((k === "v" || k === "V") && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) cycleView(), e.preventDefault();
     });
     window.addEventListener("keyup", (e) => {
       const k = e.key;
@@ -4216,6 +4575,7 @@ body.rc .bd{display:none!important}
         const k = localStorage.getItem("city_race_diff");
         if (df && DIFFS[k]) df.value = k;
       } catch (e) {}
+      if (menu && df) menu.setDiff(df.value);
       show();
       cb.addEventListener("change", () => {
         show();
@@ -4240,30 +4600,63 @@ body.rc .bd{display:none!important}
       assist = a === "on" ? true : a === "off" ? false : !(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
     } catch (e) {}
   }
+  // はじめの画面(race.html): 1 コース・2 バイク・3 強さ。バイクは、選んだ型の3Dの見本(回る)・性能の棒・ひとことの説明。
+  // パソコンはキーボードだけで選べる(← → バイク、Tab で項目を移り、強さの所では ← → 、Enter でスタート)
+  const DIFF_NOTE = {
+    easy: "はじめての人に。ほかの選手はゆっくりめで、ミスも多い。表彰台をねらえる",
+    normal: "いい勝負。アイテムと近道をうまく使えば、上位に入れる",
+    hard: "ほかの選手が速く、うまい。押し合いにも強く、1位はなかなか取れない",
+  };
+  const BKEYS = Object.keys(BIKES);
+  let menu = null;
   function setupUI() {
     const box = document.getElementById("ct-rsetup");
     if (!box) return;
     css();
     loadPick();
     box.innerHTML =
-      `<div class="rs-h">バイクを選ぶ<small>型で走りが変わります。ほかの選手も、それぞれの型で同じ決まりで走ります</small></div>` +
-      `<div class="rs-types">${Object.keys(BIKES).map((k) => `<button type="button" data-t="${k}"><b>${BIKES[k].name}</b><small>${BIKES[k].sub}</small></button>`).join("")}</div>` +
-      `<div class="rs-bars">${STAT.map((n, i) => `<div class="rs-row"><span>${n}</span><i><u data-b="${i}"></u></i></div>`).join("")}</div><p class="rs-note"></p>` +
-      `<div class="rs-parts">${Object.keys(PARTS).map((k) => `<label>${PARTS[k].name}<select data-p="${k}">${Object.keys(PARTS[k].opts).map((o) => `<option value="${o}">${PARTS[k].opts[o][0]}</option>`).join("")}</select></label>`).join("")}</div>` +
-      `<label>ハンドル補助<select id="ct-rassist"><option value="off">なし(自由に走る・近道もできる)</option><option value="on">あり(道に沿って自動で曲がる)</option></select></label>`;
+      `<div class="rs-stage"><canvas class="rs-cv" aria-hidden="true"></canvas><div class="rs-load">3Dの見本を用意しています…</div>` +
+      `<button type="button" class="rs-arw l" aria-label="前のバイク" tabindex="-1">◀</button><button type="button" class="rs-arw r" aria-label="次のバイク" tabindex="-1">▶</button>` +
+      `<div class="rs-name" aria-live="polite"><b></b><small></small></div></div>` +
+      `<div class="rs-types" role="radiogroup" aria-label="バイクの型">${BKEYS.map((k) => `<button type="button" role="radio" data-t="${k}" title="${BIKES[k].name}(${BIKES[k].sub})"><b>${BIKES[k].tag}</b></button>`).join("")}</div>` +
+      `<p class="rs-note"></p>` +
+      `<div class="rs-bars">${STAT.map((n, i) => `<div class="rs-row"><span>${n}</span><i><u data-b="${i}"></u></i><em data-n="${i}"></em></div>`).join("")}</div>` +
+      `<div class="rs-parts">${Object.keys(PARTS).map((k) => `<label>${PARTS[k].name}<select data-p="${k}">${Object.keys(PARTS[k].opts).map((o) => `<option value="${o}">${PARTS[k].opts[o][0]}</option>`).join("")}</select></label>`).join("")}` +
+      `<label class="as">ハンドル補助<select id="ct-rassist"><option value="off">なし(自由に走る・近道も)</option><option value="on">あり(道に沿って自動で曲がる)</option></select></label></div>`;
     const upd = () => {
-      const st = statsOf(pick);
-      box.querySelectorAll("[data-t]").forEach((b) => b.classList.toggle("on", b.dataset.t === pick.type));
-      box.querySelectorAll("[data-b]").forEach((u) => (u.style.width = (st[+u.dataset.b] / 6) * 100 + "%"));
-      box.querySelector(".rs-note").textContent = BIKES[pick.type].note;
+      const st = statsOf(pick), B = BIKES[pick.type];
+      box.querySelectorAll("[data-t]").forEach((b) => {
+        const on = b.dataset.t === pick.type;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", on ? "true" : "false");
+        b.tabIndex = on ? 0 : -1;
+      });
+      box.querySelectorAll("[data-b]").forEach((u) => {
+        const i = +u.dataset.b, d = st[i] - B.st[i];
+        u.style.width = (st[i] / 6) * 100 + "%";
+        u.parentNode.classList.toggle("up", d > 0);
+        u.parentNode.classList.toggle("dn", d < 0);
+      });
+      box.querySelectorAll("[data-n]").forEach((e) => (e.textContent = (+st[+e.dataset.n].toFixed(1)).toString()));
+      box.querySelector(".rs-note").textContent = B.note;
+      box.querySelector(".rs-name b").textContent = B.name;
+      box.querySelector(".rs-name small").textContent = B.sub;
       box.querySelectorAll("[data-p]").forEach((s) => (s.value = pick[s.dataset.p]));
+      Prev.show(pick.type);
       try {
         localStorage.setItem("city_race_bike", JSON.stringify(pick));
       } catch (e) {}
     };
+    const stepBike = (d) => {
+      const i = BKEYS.indexOf(pick.type);
+      pick.type = BKEYS[(i + d + BKEYS.length) % BKEYS.length];
+      upd();
+    };
     box.addEventListener("click", (e) => {
       const b = e.target.closest("[data-t]");
       if (b) (pick.type = b.dataset.t), upd();
+      const ar = e.target.closest(".rs-arw");
+      if (ar) stepBike(ar.classList.contains("l") ? -1 : 1);
     });
     box.addEventListener("change", (e) => {
       const p = e.target.dataset && e.target.dataset.p;
@@ -4276,8 +4669,250 @@ body.rc .bd{display:none!important}
       }
     });
     box.querySelector("#ct-rassist").value = assist ? "on" : "off";
+    // 3 強さ: 3つのボタン(隠した選択肢 #ct-rdiff と同じ値にする。走り始めるときは、そちらを読む)
+    const df = document.getElementById("ct-rdiff"), dg = document.getElementById("rm-diff"), dn = document.getElementById("rm-dnote");
+    const dKeys = Object.keys(DIFFS);
+    const setDiff = (k, focus) => {
+      if (!df || !DIFFS[k]) return;
+      if (df.value !== k) (df.value = k), df.dispatchEvent(new Event("change"));
+      if (dg)
+        dg.querySelectorAll("[data-d]").forEach((b) => {
+          const on = b.dataset.d === k;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-checked", on ? "true" : "false");
+          b.tabIndex = on ? 0 : -1;
+          if (on && focus) b.focus();
+        });
+      if (dn) dn.textContent = DIFF_NOTE[k] || "";
+    };
+    if (dg) {
+      dg.innerHTML = dKeys.map((k, i) => `<button type="button" role="radio" data-d="${k}" class="d${i}"><b>${DIFFS[k].name}</b><span>${"★".repeat(i + 1)}${"☆".repeat(2 - i)}</span></button>`).join("");
+      dg.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-d]");
+        if (b) setDiff(b.dataset.d);
+      });
+    }
+    // 1 コース: 出発と目的地を入れかえる・まっすぐ測った距離
+    const fr = document.getElementById("ct-from"), to = document.getElementById("ct-to"), dist = document.getElementById("rm-dist");
+    const showDist = () => {
+      if (!dist || !fr || !to || typeof City === "undefined" || !City.places) return;
+      const L = City.places(), A = L[+fr.value], B = L[+to.value];
+      if (!A || !B) return void (dist.textContent = "");
+      const km = (Math.hypot((B.lat - A.lat) * 110.54, (B.lon - A.lon) * 111.32 * Math.cos((A.lat * Math.PI) / 180)) || 0);
+      dist.innerHTML = A === B ? "出発と目的地が同じです" : `<b>${esc(A.name.replace(/^\S+ /, ""))}</b> → <b>${esc(B.name.replace(/^\S+ /, ""))}</b> ・ まっすぐ測って約 ${km.toFixed(1)}km(走る道は、もう少し長くなります)`;
+    };
+    if (fr && to) {
+      fr.addEventListener("change", showDist);
+      to.addEventListener("change", showDist);
+      setTimeout(showDist, 0);
+    }
+    const sw = document.getElementById("rm-swap");
+    if (sw && fr && to)
+      sw.addEventListener("click", () => {
+        const a = fr.value;
+        fr.value = to.value;
+        to.value = a;
+        if (fr.onchange) fr.onchange({ target: fr });
+        showDist();
+      });
+    // 操作の案内(マウスのある端末だけ)
+    const keys = document.getElementById("rm-keys");
+    if (keys && window.matchMedia && window.matchMedia("(pointer: fine)").matches)
+      keys.innerHTML = `<kbd>←</kbd><kbd>→</kbd> バイク ・ <kbd>Tab</kbd> 項目を移る(強さは <kbd>←</kbd><kbd>→</kbd>) ・ <kbd>Enter</kbd> スタート`;
+    menu = { upd, stepBike, setDiff, dKeys, df };
+    // 3Dの見本
+    Prev.init(box.querySelector(".rs-stage"));
     upd();
   }
+  // はじめの画面のキーボード: ← → (A・D)でバイク、強さのボタンにいるときは強さ。Enter でスタート(ボタン・リンクの上では、それを押す)
+  if (typeof window !== "undefined")
+    window.addEventListener("keydown", (e) => {
+      const st = document.getElementById("ct-setup");
+      if (!menu || on || !st || st.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target, tag = (t && t.tagName) || "";
+      if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
+      const k = e.key, inD = !!(t && t.closest && t.closest("#rm-diff")), inT = !!(t && t.closest && t.closest(".rs-types"));
+      const d = k === "ArrowLeft" || k === "a" || k === "A" || (k === "ArrowUp" && (inD || inT)) ? -1 : k === "ArrowRight" || k === "d" || k === "D" || (k === "ArrowDown" && (inD || inT)) ? 1 : 0;
+      if (d) {
+        e.preventDefault();
+        if (inD) {
+          const i = menu.dKeys.indexOf(menu.df.value);
+          menu.setDiff(menu.dKeys[Math.max(0, Math.min(menu.dKeys.length - 1, i + d))], true);
+        } else {
+          menu.stepBike(d);
+          if (inT) {
+            const b = document.querySelector(`.rs-types [data-t="${pick.type}"]`);
+            if (b) b.focus();
+          }
+        }
+      } else if (k === "Enter" && !/BUTTON|^A$|SUMMARY/.test(tag)) {
+        e.preventDefault();
+        const go = document.getElementById("ct-go");
+        if (go && !go.disabled) go.click();
+      }
+    });
+  // 選んだバイクの3Dの見本: ほかの選手と同じ作り(js/city.js の City.menuBike)。ゆっくり回りながら、ペダルをこぐ。
+  // 自分の色(オレンジのジャージ・紺のフレーム)で、型ごとの形(パイプ・リムの高さ・ハンドル)が分かる。始めたら(はじめの画面が消えたら)捨てる
+  const Prev = (() => {
+    const LOOK = { kit: 0xff8a1f, acc: 0xffffff, frame: 0x1b2f6b, shoe: 0xf2f2f2, h: 1.76, wt: 1 };
+    let rd = null, sc = null, cam = null, turn = null, stage = null, cv = null, ld = null, raf = 0, last = 0, want = "", cur = null, failed = false, W = 0, H = 0, ang = -0.65;
+    const ms = new Map(); // 型 → { p: Promise, m: 見本 }
+    const ride = { sp: false, grip: 0, dyn: { stand: 0 } };
+    function init(el) {
+      if (rd || failed || !el) return;
+      stage = el;
+      cv = el.querySelector("canvas");
+      ld = el.querySelector(".rs-load");
+      const THREE = window.THREE;
+      if (!THREE || typeof City === "undefined" || !City.menuBike) return fail();
+      try {
+        rd = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, powerPreference: "low-power" });
+      } catch (e) {
+        return fail();
+      }
+      rd.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+      rd.outputEncoding = THREE.sRGBEncoding;
+      rd.toneMapping = THREE.ACESFilmicToneMapping;
+      rd.toneMappingExposure = 1.0;
+      rd.setClearColor(0x000000, 0);
+      sc = new THREE.Scene();
+      cam = new THREE.PerspectiveCamera(24, 16 / 9, 0.1, 40);
+      // ショールームのような光: 上からの主な光・横からの青い光・後ろからの縁の光と、写り込む周りの景色(空と床のグラデーション)
+      sc.add(new THREE.HemisphereLight(0xdfe8ff, 0x302820, 0.45));
+      const key = new THREE.DirectionalLight(0xfff2e0, 1.5);
+      key.position.set(2.2, 4, 3);
+      const fill = new THREE.DirectionalLight(0x9cc0ff, 0.55);
+      fill.position.set(-3, 2, 1.5);
+      const rim = new THREE.DirectionalLight(0xffd0a0, 0.9);
+      rim.position.set(-1, 2.5, -3.5);
+      sc.add(key, fill, rim);
+      try {
+        const ec = document.createElement("canvas");
+        (ec.width = 64), (ec.height = 32);
+        const x = ec.getContext("2d"), gr = x.createLinearGradient(0, 0, 0, 32);
+        gr.addColorStop(0, "#5a6f90");
+        gr.addColorStop(0.47, "#e9edf2");
+        gr.addColorStop(0.53, "#5a5048");
+        gr.addColorStop(1, "#1a1816");
+        x.fillStyle = gr;
+        x.fillRect(0, 0, 64, 32);
+        const et = new THREE.CanvasTexture(ec);
+        et.mapping = THREE.EquirectangularReflectionMapping;
+        et.encoding = THREE.sRGBEncoding;
+        const pm = new THREE.PMREMGenerator(rd);
+        sc.environment = pm.fromEquirectangular(et).texture;
+        pm.dispose();
+        et.dispose();
+      } catch (e) {}
+      // 足もとの丸い影と、光る輪(台)
+      const fc = document.createElement("canvas");
+      (fc.width = 256), (fc.height = 256);
+      const g2 = fc.getContext("2d"), rg = g2.createRadialGradient(128, 128, 8, 128, 128, 128);
+      rg.addColorStop(0, "rgba(0,0,0,.62)");
+      rg.addColorStop(0.55, "rgba(0,0,0,.28)");
+      rg.addColorStop(0.86, "rgba(255,154,46,.0)");
+      rg.addColorStop(0.93, "rgba(255,154,46,.55)");
+      rg.addColorStop(1, "rgba(255,154,46,0)");
+      g2.fillStyle = rg;
+      g2.fillRect(0, 0, 256, 256);
+      const ft = new THREE.CanvasTexture(fc);
+      ft.encoding = THREE.sRGBEncoding;
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), new THREE.MeshBasicMaterial({ map: ft, transparent: true, depthWrite: false }));
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = 0.002;
+      sc.add(floor);
+      turn = new THREE.Group();
+      sc.add(turn);
+      // はじめの画面が消えたら(走り始めたら)捨てる
+      const st = document.getElementById("ct-setup");
+      if (st && window.MutationObserver) new MutationObserver(() => st.hidden && dispose()).observe(st, { attributes: true, attributeFilter: ["hidden"] });
+      document.addEventListener("visibilitychange", () => !document.hidden && kick());
+      window.addEventListener("resize", kick);
+      kick();
+    }
+    function fail() {
+      failed = true;
+      if (stage) stage.classList.add("no3d");
+      if (ld) ld.textContent = "この端末では3Dの見本を出せません";
+    }
+    function show(type) {
+      want = type;
+      if (!rd) return;
+      let e = ms.get(type);
+      if (!e) {
+        e = { m: null, p: City.menuBike(Object.assign({ bike: type }, LOOK)) };
+        ms.set(type, e);
+        e.p.then((m) => {
+          if (!rd) return;
+          e.m = m;
+          if (!m) {
+            if (![...ms.values()].some((x) => x.m)) fail();
+            return;
+          }
+          m.obj.position.set(-0.12, 0, 0); // 前後のまん中を回る軸に
+          if (want === type) place(e);
+        });
+      }
+      if (e.m) place(e);
+      else if (ld) (ld.hidden = false), (ld.textContent = cur ? "読み込み中…" : "3Dの見本を用意しています…");
+      kick();
+    }
+    function place(e) {
+      if (cur === e.m) return;
+      if (cur) turn.remove(cur.obj);
+      cur = e.m;
+      turn.add(cur.obj);
+      if (ld) ld.hidden = true;
+      stage.classList.add("on");
+      // 型を替えたときは、少しはずむ
+      turn.userData.pop = 1;
+      kick();
+    }
+    function kick() {
+      if (!rd || raf || document.hidden) return;
+      last = performance.now();
+      raf = requestAnimationFrame(loop);
+    }
+    function loop(now) {
+      raf = 0;
+      const st = document.getElementById("ct-setup");
+      if (!rd || !st || st.hidden || document.hidden) return;
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      const w = stage.clientWidth, h = stage.clientHeight;
+      if (w && h && (w !== W || h !== H)) {
+        (W = w), (H = h);
+        rd.setSize(w, h, false);
+        cam.aspect = w / h;
+        // 乗り手とバイクが、縦(高さ 約1.5m)にも横(回ると長さ 約1.8m)にも入るように
+        const fv = (cam.fov * Math.PI) / 360, fh = Math.atan(Math.tan(fv) * cam.aspect), dist = Math.max(1.02 / Math.tan(fv), 1.12 / Math.tan(fh));
+        cam.position.set(0, 0.84 + dist * 0.1, dist);
+        cam.lookAt(0, 0.82, 0);
+        cam.updateProjectionMatrix();
+      }
+      const slow = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      ang += dt * (slow ? 0.18 : 0.42);
+      turn.rotation.y = ang;
+      const pp = turn.userData.pop || 0;
+      if (pp > 0) (turn.userData.pop = Math.max(0, pp - dt * 3)), turn.scale.setScalar(1 + Math.sin(pp * Math.PI) * 0.04);
+      if (cur) cur.pose(dt * 8.5, dt * 26, ride);
+      rd.render(sc, cam);
+      raf = requestAnimationFrame(loop);
+    }
+    function dispose() {
+      if (!rd) return;
+      if (raf) cancelAnimationFrame(raf), (raf = 0);
+      // 形と材質はレースのほかの選手と共用しているので捨てない(描き先だけ捨てる)
+      if (cur) turn.remove(cur.obj);
+      cur = null;
+      try {
+        rd.dispose();
+        rd.forceContextLoss();
+      } catch (e) {}
+      rd = null;
+    }
+    return { init, show, dispose, _st: () => ({ rd: !!rd, cur: !!cur, want, failed, n: ms.size }) };
+  })();
   // ゲームパッド: 左スティックでハンドル、A(下のボタン)でアイテム
   let padSeen = false, padA = false, padD = false, padY = false;
   if (typeof window !== "undefined") window.addEventListener("gamepadconnected", () => (padSeen = true));
@@ -4509,7 +5144,7 @@ body.rc .bd{display:none!important}
     near: nearMiss,
     BIKES,
     _choose: (rk, gap) => choose(rk, gap),
-    _diff: (k) => DIFFS[k] && ((diffKey = k), (D = DIFFS[k])),
+    _diff: (k) => DIFFS[k] && ((diffKey = k), (D = DIFFS[k]), aim(), true), // 試験用(いたい場所も、その強さのものにする)
     _give: (k) => R.length && ((R[0].item = k), (rollT = 0)),
     _drop: (i) => R[i] && dropItem(R[i], true),
     _hit: (i, kind, by) => R[i] && hit(R[i], kind, by == null ? null : R[by]),

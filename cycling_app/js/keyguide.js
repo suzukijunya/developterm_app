@@ -26,7 +26,7 @@ const KeyGuide = (() => {
     return touched || !fine();
   }
   // キー → 光らせる札(data-k)
-  const CAP = { ArrowLeft: "l", a: "l", A: "l", ArrowRight: "r", d: "r", D: "r", ArrowUp: "p", w: "p", W: "p", " ": "p", ArrowDown: "b", s: "b", S: "b", Shift: "sp", e: "it", E: "it", Enter: "it", x: "dr", X: "dr", c: "dr", C: "dr", h: "h", H: "h", r: "rs", R: "rs", q: "ps", Q: "ps" };
+  const CAP = { ArrowLeft: "l", a: "l", A: "l", ArrowRight: "r", d: "r", D: "r", ArrowUp: "p", w: "p", W: "p", " ": "p", ArrowDown: "b", s: "b", S: "b", Shift: "sp", e: "it", E: "it", Enter: "it", x: "dr", X: "dr", c: "dr", C: "dr", h: "h", H: "h", r: "rs", R: "rs", q: "ps", Q: "ps", v: "vw", V: "vw" };
   function css() {
     if (document.getElementById("kg-css")) return;
     const st = document.createElement("style");
@@ -70,6 +70,7 @@ const KeyGuide = (() => {
       (race ? `<div class="g st">${K("Q", "ps")}<span>持ち方</span><span class="or">下ハン⇄ブラケット</span></div>` : "") +
       (race ? `<div class="g it">${K("E", "it")}<span class="or">Enter</span><span>アイテム</span></div>` : "") +
       (race ? `<div class="g">${K("R", "rs")}<span>コースへ戻る</span><span class="or">長押し: やり直し</span></div>` : "") +
+      (race ? `<div class="g">${K("V", "vw")}<span>視点</span></div>` : "") +
       `<div class="g">${K("H", "h")}<span>たたむ</span></div><span class="hint">H で開く</span>`
     );
   }
