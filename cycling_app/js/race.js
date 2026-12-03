@@ -116,21 +116,65 @@ const Race = (() => {
   // (自由に走る人は、外から入って内へ切る・歩道をかすめる、で同じくらいの速さで曲がれる)
   const RAIL = 1.3;
   // アイテム(名前・説明・アイコンはこのアプリのオリジナル)
-  const SVG = (d) => `<svg viewBox="0 0 32 32" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-  const ITEMS = {
-    wind: { name: "追い風", note: "3秒ダッシュ", col: "#7fe0ff", ic: SVG('<path d="M4 11h14a4 4 0 1 0-4-4"/><path d="M4 17h20a4 4 0 1 1-4 4"/><path d="M4 23h9"/>') },
-    gel: { name: "エナジージェル", note: "スタミナ満タン+小ダッシュ", col: "#ffb84d", ic: SVG('<path d="M11 4h10l-1 4v15a5 5 0 0 1-8 0V8z"/><path d="M13 14h6M13 18h6"/>') },
-    draft: { name: "スリップストリーム", note: "前の選手へ吸い寄せ→飛び出し", col: "#c58bff", ic: SVG('<path d="M5 9l7 7-7 7"/><path d="M14 9l7 7-7 7"/><circle cx="26" cy="16" r="2.5"/>') },
-    splash: { name: "水しぶきボトル", note: "前の選手に投げる(ふらつく)", col: "#4dc3ff", ic: SVG('<path d="M13 3h6v4l2 3v17a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2V10l2-3z"/><path d="M11 15h10"/><path d="M26 8l2-2M27 13h3M4 8L2 6M5 13H2"/>') },
-    cone: { name: "紙吹雪コーン", note: "後ろに置く(当たると減速)", col: "#ff5fa8", ic: SVG('<path d="M16 4l8 22H8z"/><path d="M10.5 19h11M13 12h6"/><path d="M4 27h24"/>') },
-    vest: { name: "ウインドベスト", note: "1回だけ攻撃・衝突を防ぐ", col: "#7dffb0", ic: SVG('<path d="M11 4l5 5 5-5 6 4-2 8v12H7V16L5 8z"/><path d="M16 9v19"/>') },
+  // アイテムのアイコン(このアプリのオリジナルの絵)。ひと目で分かるように: 太い黒いふち・明るい色・上からのつやの光(立体に見える)。64×64
+  // g: [上の色, 下の色]。中の id は、アイテムごとに分ける(同じページに何枚あっても混ざらない)
+  const OL = "#1b1030";
+  const ICO = (k, g, body) =>
+    `<svg viewBox="0 0 64 64" width="100%" height="100%" fill="none" stroke-linecap="round" stroke-linejoin="round"><defs>` +
+    `<linearGradient id="ri-${k}a" gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="0" y2="58"><stop offset="0" stop-color="${g[0]}"/><stop offset="1" stop-color="${g[1]}"/></linearGradient>` +
+    `<linearGradient id="ri-${k}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>` +
+    `</defs>${body.replace(/§a/g, `url(#ri-${k}a)`).replace(/§g/g, `url(#ri-${k}g)`)}</svg>`;
+  // 太い線(黒いふち → 色 → 細い光)
+  const FAT = (d, w = 6) => `<path d="${d}" stroke="${OL}" stroke-width="${w + 5}"/><path d="${d}" stroke="§a" stroke-width="${w}"/><path d="${d}" stroke="#fff" stroke-opacity=".55" stroke-width="${Math.max(1.4, w / 3.5)}" transform="translate(-0.8 -1.2)"/>`;
+  // ふちどりした面
+  const FILL = (d, fill = "§a", w = 3.4) => `<path d="${d}" fill="${fill}" stroke="${OL}" stroke-width="${w}"/>`;
+  const ICONS = {
+    // 追い風: 先が丸まった3本の風(水色)と、飛ばされる葉っぱ
+    wind: ICO("wind", ["#d4fbff", "#16a6e0"], FAT("M7 21H33a8 8 0 1 0-8-8") + FAT("M7 33H45a8 8 0 1 1-8 8") + FAT("M7 45H25") + FILL("M44 55c5-9 12-11 16-8c-4 7-10 10-16 8z", "#7dff8a", 3) + `<path d="M46 54l10-6" stroke="${OL}" stroke-width="1.8"/>`),
+    // エナジージェル: 切り口のある袋(オレンジ)に、黄色の稲妻
+    gel: ICO("gel", ["#ffe08a", "#ff6a12"], FILL("M17 12h30l-3 7v29a9 9 0 0 1-9 9h-6a9 9 0 0 1-9-9V19z") + FILL("M22 12l3-6h14l3 6z", "#fff6e0", 3) + `<path d="M31 6v6" stroke="${OL}" stroke-width="2"/>` + FILL("M35 21l-10 15h8l-4 14 13-18h-8l5-11z", "#fff35a", 3) + `<ellipse cx="23" cy="27" rx="3.2" ry="9" fill="§g" opacity=".85"/>`),
+    // スリップストリーム: 前の人の後ろにできる、空気のすき間(しずく形・紫)に、白い ≫
+    draft: ICO("draft", ["#f0d4ff", "#8a34ff"], FILL("M6 32C8 17 30 11 58 32C30 53 8 47 6 32z") + `<path d="M20 23l9 9-9 9M32 23l9 9-9 9" stroke="${OL}" stroke-width="9"/><path d="M20 23l9 9-9 9M32 23l9 9-9 9" stroke="#fff" stroke-width="4.5"/>` + `<ellipse cx="22" cy="21" rx="11" ry="4" fill="§g" opacity=".8"/>`),
+    // 水しぶきボトル: 自転車の補給ボトル(青)と、飛びちる水
+    splash: ICO("splash", ["#b8eeff", "#1680e0"], FILL("M21 19h22v32a7 7 0 0 1-7 7h-8a7 7 0 0 1-7-7z") + FILL("M23 11h18v8H23z", "#f4f7fb", 3) + FILL("M29 4h6v7h-6z", "#ff5a7a", 2.6) + `<path d="M22 31h20M22 37h20" stroke="${OL}" stroke-width="2" opacity=".55"/>` + `<rect x="24.5" y="21" width="4" height="30" rx="2" fill="§g" opacity=".9"/>` + FILL("M53 15c3 4 4 6 4 8a4 4 0 0 1-8 0c0-2 1-4 4-8z", "#bff3ff", 2.6) + FILL("M10 24c2.4 3 3 4.6 3 6a3 3 0 0 1-6 0c0-1.4.6-3 3-6z", "#bff3ff", 2.4) + FILL("M54 34c2 2.6 2.6 4 2.6 5.2a2.6 2.6 0 0 1-5.2 0c0-1.2.6-2.6 2.6-5.2z", "#bff3ff", 2.2)),
+    // 紙吹雪コーン: しまのとんがり(ピンク)から、紙吹雪が飛び出す
+    cone: ICO("cone", ["#ffb0d8", "#e01e78"], FILL("M8 57L22 21l21 21z") + `<path d="M13.5 43l14 14M18 32l18 18" stroke="#ffe14a" stroke-width="4.5"/>` + FILL("M27 15l5-2 2 5-5 2z", "#ffe14a", 2.4) + FILL("M42 10l5 1-1 5-5-1z", "#5ef0ff", 2.4) + FILL("M50 24l5 2-2 5-5-2z", "#7dff8a", 2.4) + `<circle cx="37" cy="21" r="3" fill="#fff" stroke="${OL}" stroke-width="2.4"/><circle cx="55" cy="13" r="2.6" fill="#ffe14a" stroke="${OL}" stroke-width="2.2"/><circle cx="46" cy="32" r="2.6" fill="#ff6ad5" stroke="${OL}" stroke-width="2.2"/>` + `<path d="M31 9l-1-5M52 38l5 2M38 4l1 3" stroke="${OL}" stroke-width="2.6"/>`),
+    // ウインドベスト: 前あきのベスト(緑)と、守りのきらめき
+    vest: ICO("vest", ["#c8ffe0", "#14b85c"], FILL("M19 7l13 11 13-11 10 7-4 14v24a4 4 0 0 1-4 4H17a4 4 0 0 1-4-4V28L9 14z") + `<path d="M32 18v38" stroke="${OL}" stroke-width="3"/><path d="M32 22v4M32 31v4M32 40v4M32 49v4" stroke="#fff" stroke-width="2"/>` + `<path d="M16 17l6 5" stroke="#fff" stroke-opacity=".8" stroke-width="3"/>` + FILL("M51 33l2.5 6.5L60 42l-6.5 2.5L51 51l-2.5-6.5L42 42l6.5-2.5z", "#fffbe0", 2.4)),
+    // アシスト列車: 先頭を引く金色の自転車と、後ろに続く2台(列で走る)
+    train: ICO("train", ["#fff6b0", "#ffa800"],
+      `<g opacity=".55"><circle cx="9" cy="44" r="5" stroke="${OL}" stroke-width="5"/><circle cx="9" cy="44" r="5" stroke="#ffd23d" stroke-width="2.4"/><circle cx="20" cy="33" r="5" stroke="${OL}" stroke-width="5"/><circle cx="20" cy="33" r="5" stroke="#ffd23d" stroke-width="2.4"/></g>` +
+      `<circle cx="27" cy="46" r="9" stroke="${OL}" stroke-width="9"/><circle cx="27" cy="46" r="9" stroke="§a" stroke-width="4.5"/><circle cx="51" cy="46" r="9" stroke="${OL}" stroke-width="9"/><circle cx="51" cy="46" r="9" stroke="§a" stroke-width="4.5"/>` +
+      FAT("M27 46l9-15h12l3 15M36 31l-2-6h-5M48 31l2-7h6", 4) + FILL("M5 15h17M2 23h13", OL, 0) + `<path d="M4 16h16M2 24h12" stroke="#fff" stroke-width="3.4"/>` + `<circle cx="40" cy="15" r="7" fill="§a" stroke="${OL}" stroke-width="3"/><path d="M34 14h12" stroke="${OL}" stroke-width="3"/>`),
+    // 峠おろし: 雪をかぶった山(緑)と、山から吹きおろす強い風
+    jet: ICO("jet", ["#b8ffd0", "#1c9a5c"], FILL("M3 57L24 19l9 13 8-9 20 34z") + FILL("M24 19l6 9-3-1-3 4-3-4-3 1z", "#ffffff", 2.6) + `<path d="M5 12C22 7 38 18 46 30" stroke="${OL}" stroke-width="11"/><path d="M5 12C22 7 38 18 46 30" stroke="#5ef0ff" stroke-width="6"/>` + FILL("M50 22l3 15-14-6z", "#5ef0ff", 3) + `<path d="M6 11C16 8 26 10 32 14" stroke="#fff" stroke-width="2" stroke-opacity=".8"/>`),
+    // 逆風: 前の人たちへ向かい風を吹きつける、重たい雲(青紫)
+    head: ICO("head", ["#e8ecff", "#6f7cff"], FILL("M14 33a10 10 0 0 1 9-13a13 13 0 0 1 24 1a9 9 0 0 1 4 17H20a7 7 0 0 1-6-5z") + `<ellipse cx="27" cy="23" rx="8" ry="3.4" fill="§g" opacity=".9"/>` + FAT("M58 46H18M58 55H30", 4.5) + FILL("M22 41l-10 5 10 5z", "#9fb0ff", 2.8) + FILL("M34 50l-10 5 10 5z", "#9fb0ff", 2.8) + `<path d="M40 30l-3 4 3 1-2 4" stroke="#ffe14a" stroke-width="3"/>`),
   };
-  const KEYS = Object.keys(ITEMS);
+  const ITEMS = {
+    wind: { name: "追い風", note: "3秒ダッシュ", col: "#7fe0ff", ic: ICONS.wind },
+    gel: { name: "エナジージェル", note: "スタミナ満タン+小ダッシュ", col: "#ffb84d", ic: ICONS.gel },
+    draft: { name: "スリップストリーム", note: "前の選手へ吸い寄せ→飛び出し", col: "#c58bff", ic: ICONS.draft },
+    splash: { name: "水しぶきボトル", note: "前の選手に投げる(ふらつく)", col: "#4dc3ff", ic: ICONS.splash },
+    cone: { name: "紙吹雪コーン", note: "後ろに置く(当たると減速)", col: "#ff5fa8", ic: ICONS.cone },
+    vest: { name: "ウインドベスト", note: "1回だけ攻撃・衝突を防ぐ", col: "#7dffb0", ic: ICONS.vest },
+    // 一発逆転のアイテム(big)。3位より下で、先頭との差が大きいほど出やすい(choose)。1位・2位には出ない
+    train: { name: "アシスト列車", note: "チームの列が前へ運ぶ(差が大きいほど長い。その間は落車しない)", col: "#ffd23d", big: true, ic: ICONS.train },
+    jet: { name: "峠おろし", note: "8秒の強い追い風", col: "#7dffb0", big: true, ic: ICONS.jet },
+    head: { name: "逆風", note: "前の全員に向かい風(前にいる人ほど強い)", col: "#9fb4ff", big: true, ic: ICONS.head },
+  };
+  const KEYS = Object.keys(ITEMS), BIGK = KEYS.filter((k) => ITEMS[k].big), SMALLK = KEYS.filter((k) => !ITEMS[k].big);
+  // 先頭との差(m)。自分が先頭なら 0
+  const gapLead = (r) => {
+    let g = 0;
+    for (const o of R) if (o !== r) g = Math.max(g, (o.done ? C.routeLen() : o.along) - r.along);
+    return g;
+  };
 
   // ---------- 状態 ----------
   let R = []; // 走る人: [0]=自分, [1]=ライバル, [2..]=ほかの選手
   let rows = [], pads = [], cones = [], shots = [], bends = [];
-  let rollT = 0, rollPick = null, rollIx = 0;
+  let rollT = 0, rollPick = null, rollIx = 0, rollBig = false;
   let input = { l: 0, r: 0, tl: 0, tr: 0, gx: 0, d: 0, lastT: -99 };
   let draftT = 0, draftCD = 0, draftOn = false, padFlash = 0, hitFlash = 0, kickFov = 0, passCD = 0, bumpCD = 0;
   let rank = 8, rankShown = 0, hudT = 0, started = false, lastRank = 8;
@@ -144,7 +188,7 @@ const Race = (() => {
   let G = null;
 
   function mkRacer(kind, name, css) {
-    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, curbT: 0, curbS: 0, inC: false, shCD: 0, duelT: 0, duelHit: 0, loseT: 0, hitT: 0, pushV: 0, touch: null, leanT: 0, leanCD: 3, leanO: null, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
+    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, towT: 0, towT0: 0, jetT: 0, headT: 0, headK: 0, slickT: 0, tailT: 0, windT: 0, windDir: 0, wkT: 0, pA: null, train: 0, gi: 0, zoneG: null, curbT: 0, curbS: 0, inC: false, shCD: 0, duelT: 0, duelHit: 0, loseT: 0, hitT: 0, pushV: 0, touch: null, leanT: 0, leanCD: 3, leanO: null, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
   }
   const isMe = (r) => r.kind === "me";
   const sfxOn = () => !!(C && C.$("ct-bgm") && C.$("ct-bgm").checked);
@@ -201,6 +245,8 @@ const Race = (() => {
     rank = R.length;
     layout();
     findBends();
+    layoutGims();
+    layoutTheme();
     build3D();
     buildHud();
     started = false;
@@ -290,6 +336,8 @@ const Race = (() => {
       });
     for (const r of R) if (r.b && r.b.g.parent) r.b.g.parent.remove(r.b.g), drop(r.b.g);
     R = [];
+    // 補給所の係の人は、街の人と形・材質を共用している。その人だけの小物の形だけ捨てる
+    if (G && G.staffRoot) G.staffRoot.parent && G.staffRoot.parent.remove(G.staffRoot), G.staffRoot.traverse((o) => o.userData && o.userData.own && o.geometry && o.geometry.dispose());
     if (G && G.root && G.root.parent) G.root.parent.remove(G.root), drop(G.root);
     G = null;
     lineC = null;
@@ -300,10 +348,12 @@ const Race = (() => {
     cones = [];
     shots = [];
     bends = [];
+    (gims = []), (loose = []), (zoneHud = null), (mission = null), (missT = 35);
+    (secs = []), (deco = []), (dI = 0), (secIx = -1), (xsT = -99), (secQ = null), (shoutT = 0);
     rollT = 0;
     rollPick = null;
     draftT = 0;
-    for (const id of ["rc-hud", "rc-prog", "rc-slotw", "rc-list", "rc-gauge", "rc-cd", "rc-shout", "rc-turn", "rc-edgeL", "rc-edgeR", "rc-feed", "rc-off", "rc-rst", "rc-optb"]) {
+    for (const id of ["rc-hud", "rc-prog", "rc-slotw", "rc-list", "rc-gauge", "rc-cd", "rc-shout", "rc-turn", "rc-edgeL", "rc-edgeR", "rc-feed", "rc-off", "rc-zone", "rc-miss", "rc-rst", "rc-optb"]) {
       const h = document.getElementById(id);
       if (h) h.remove();
     }
@@ -357,6 +407,10 @@ const Race = (() => {
     r.W = W;
     r.hi = dt > 0 ? r.hi + (hi - r.hi) * Math.min(1, dt * 2) : hi;
     r.lo = -0.55;
+    if (gims.length) {
+      const e = Math.max(worksEdge(r.along + 3), worksEdge(r.along + 9));
+      if (e > -0.6) r.lo = Math.min(r.hi - 0.2, Math.max(r.lo, e + 0.45));
+    }
     r.eR = W - 1.5 > 7.5 ? 99 : r.hi + 0.6; // 車道の右の端(とても広い道は、端まで行かせない)
   }
   // 物を置く横の位置(自転車が走る左寄りの範囲: 右端か3.6mの近い方まで)
@@ -564,6 +618,8 @@ const Race = (() => {
     (dmBg.renderOrder = 30), (dmFill.renderOrder = 31);
     const dmC = new THREE.Color(1, 1, 1);
     for (let i = 0; i < 8; i++) dmFill.setColorAt(i, dmC);
+    const gm = buildGims(THREE, root, mergeG, chevG), tm = buildTheme(THREE, root, mergeG), staffRoot = new THREE.Group();
+    C.scene.add(staffRoot);
     // 紙吹雪コーン: しま模様の円すい+てっぺんの金の玉(8個まで)
     const coneG = new THREE.ConeGeometry(0.24, 0.6, 14);
     coneG.translate(0, 0.3, 0);
@@ -617,7 +673,7 @@ const Race = (() => {
     root.add(pts);
     C.scene.add(root);
     G = {
-      root, cBody, cLid, cSeamB, cSeamL, dRoot, dLid, dGear, halo, beam, gear, ring, trM, boardR, boardL, posts, dmBg, dmFill,
+      root, cBody, cLid, cSeamB, cSeamL, dRoot, dLid, dGear, halo, beam, gear, ring, trM, boardR, boardL, posts, dmBg, dmFill, gm, tm, staffRoot,
       stars, NS, sPos, sCol, sv: new Float32Array(NS * 3), sl: new Float32Array(NS), sAlive: 0, sNext: 0, waves, wNext: 0, TN, th: new Float32Array(TN * 5), thN: 0, chev, strip, conesM, bots, shields, pts, NP, pPos, pCol,
       pv: new Float32Array(NP * 3), pl: new Float32Array(NP), alive: 0, pNext: 0,
       cA: new THREE.Color(0xff2d95).convertSRGBToLinear(), cB: new THREE.Color(0xffd23d).convertSRGBToLinear(),
@@ -626,14 +682,1057 @@ const Race = (() => {
     };
   }
 
-  // ---------- アイテムを決める(後ろの人ほど強いもの) ----------
-  function choose(rk) {
+  // ---------- コースの仕掛け(レースだけ) ----------
+  // 平らで長い区間でも何かが起きるように、120〜220m ごとに1つ置く。形・名前・決まりは、このアプリのオリジナル(本物の自転車レースや街の場面から):
+  //  sprint 区間スプリント(150m): 入口と出口に門。入口から出口までの時間を計り、それまでで一番速い人に「区間賞」(アイテム。持っていればスタミナ +30%)
+  //  tail   追い風の区間(70m): 空気の抵抗が 35% 減る(みんな速くなる。前を引いても損が小さい)
+  //  cross  横風の区間(45m): 横へ流される(下ハン・人の後ろは流されにくい)
+  //  works  工事の車線規制(車線が2本ある広い道だけ・36m): 左の端がバリケードでふさがる。手前で右へ出る(車も右へよける)。ぶつかると、ふらついて遅れる
+  //  feed   補給所(30m): 道の左の外で、係の人が補給の袋を持って立っている。すぐ横(左の端)を通ると受け取れる(エナジージェル。持っていればスタミナ +40%)
+  //  puddle 水たまり: 1.5秒、タイヤがすべりやすい(グリップ ×0.6)
+  // ほかに: ミッション(この先で、すぐ前の選手を抜く)・落とし物(落車・被弾・競り負けで、持っていたアイテムがボトルになって道に落ちる。後ろの人が拾える)・
+  //  トレイン(3人以上の列の後ろは、空気の抵抗がさらに減り、スリップストリームも早くたまる)
+  let gims = [], loose = [], zoneHud = null, mission = null, missT = 35;
+  const GLEN = { sprint: 150, tail: 70, cross: 45, works: 36, feed: 30, puddle: 0 };
+  const GDECK = ["tail", "puddle", "works", "cross", "feed", "puddle", "tail", "sprint", "works", "cross", "puddle", "tail", "feed", "works"];
+  const WK_IN = 12, WK_OUT = 5; // 工事: 入口で寄せる長さ・出口で戻す長さ(m)
+  function layoutGims() {
+    const L = C.routeLen(), bendIn = (a0, a1, ang) => bends.some((b) => b.along > a0 && b.along < a1 && Math.abs(b.ang) > ang);
+    let a = 140, k = Math.floor(rnd() * GDECK.length), lastFeed = -1e9, lastSprint = -1e9;
+    while (a < L - 180) {
+      let type = GDECK[k++ % GDECK.length];
+      // 宝箱の列・ブーストレーンと重ならないように、ずらす
+      for (const row of rows) if (row.along > a - 22 && row.along < a + GLEN[type] + 12) a = row.along + 24;
+      for (const p of pads) if (a > p.along - 16 && a < p.along + 26) a = p.along + 28;
+      // 区間スプリントは、きつい角のない 150m だけ(1.4km に1回まで)。補給所は 1.1km に1回まで。工事・風は、きつい角の近くには置かない
+      if (type === "sprint" && (a - lastSprint < 1400 || a > L - 450 || bendIn(a - 12, a + 152, 0.55))) type = "tail";
+      if (type === "feed" && (a - lastFeed < 1100 || bendIn(a - 20, a + 40, 0.45))) type = bendIn(a - 5, a + GLEN.tail, 1.0) ? "puddle" : "tail";
+      if (type === "works" && bendIn(a - WK_IN - 25, a + GLEN.works + 15, 0.45)) type = "puddle";
+      if ((type === "tail" || type === "cross") && bendIn(a - 5, a + GLEN[type], 1.0)) type = "puddle";
+      if (a + GLEN[type] > L - 140) break;
+      gims.push({ type, along: a, len: GLEN[type], u: rnd(), dir: rnd() < 0.5 ? -1 : 1, ph: rnd() * 6.28, side: 0, W: 0, lo: -0.3, hi: 2, cut: 0.85, posT: -99, ok: false, pts: [], st: { got: new Set(), fl: [] }, seen: new Map(), obj: null });
+      if (type === "sprint") lastSprint = a;
+      if (type === "feed") lastFeed = a;
+      a += GLEN[type] + 70 + rnd() * 90;
+    }
+  }
+  // 場所を決める(道幅が届いてから。近い間は2秒ごとに決め直す)。工事は、車線が2本ある広い道だけ(狭い道では、水たまりに替える)
+  function gimPos(g, s) {
+    const rd = C.Roads.ride(g.along);
+    if (!rd) return;
+    g.posT = s.t;
+    const W = (g.W = rd.W), hi = (g.hi = Math.max(0.5, Math.min(W - 1.5, 3.6)));
+    if (!g.ok && g.type === "works" && W < 6.4) {
+      // 狭い道の工事は、風の区間に替える(きつい角があれば水たまり)
+      const ty = g.u < 0.5 ? "cross" : "tail";
+      g.type = bends.some((b) => b.along > g.along - 5 && b.along < g.along + GLEN[ty] && Math.abs(b.ang) > 1.0) ? "puddle" : ty;
+      g.len = GLEN[g.type];
+    }
+    g.ok = true;
+    g.side = g.lo + g.u * (hi - g.lo);
+    const put = (i, al, sd) => {
+      const q = C.riderPos(al, sd), pt = g.pts[i] || (g.pts[i] = {});
+      (pt.x = q.x), (pt.y = q.y), (pt.z = q.z), (pt.a = al), (pt.s = sd), (pt.yaw = -Math.atan2(q.tz, q.tx)), (pt.tx = q.tx), (pt.tz = q.tz);
+      return pt;
+    };
+    if (g.type === "tail" || g.type === "cross") for (let i = 0; i < 5; i++) put(i, g.along + 4 + (i * (g.len - 8)) / 4, 0.4 + (i % 2) * Math.min(1.6, hi - 0.6));
+    else if (g.type === "sprint") {
+      (g.eL = -1.5), (g.eR = Math.min(W, 16) - 0.3);
+      put(0, g.along, (g.eL + g.eR) / 2), put(1, g.along + g.len, (g.eL + g.eR) / 2);
+    } else if (g.type === "works") {
+      // バリケード(3mごと)・入口と出口のコーン(ななめに並べる)・入口の矢印板
+      let i = 0;
+      for (let al = g.along; al <= g.along + g.len + 0.01; al += 3) put(i++, al, g.cut - 0.12);
+      g.nPan = i;
+      for (let k = 0; k <= 4; k++) put(i++, g.along - WK_IN + (k * WK_IN) / 4.4, -0.9 + ((g.cut + 0.9) * k) / 4.4);
+      for (let k = 1; k <= 2; k++) put(i++, g.along + g.len + (k * WK_OUT) / 2.4, g.cut + ((-0.9 - g.cut) * k) / 2.4);
+      g.nCone = i - g.nPan;
+      put(i++, g.along - WK_IN - 4, -0.35);
+    } else if (g.type === "feed") for (let i = 0; i < 4; i++) put(i, g.along + 3 + i * 8, -1.5);
+    else put(0, g.along, g.side);
+  }
+  // 工事の車線規制: その場所で、左の端からどこまでふさがっているか(走る線から右へ何m。ふさがっていなければ -99)。入口と出口は、ななめに寄せる
+  function worksEdge(al) {
+    for (const g of gims) {
+      if (g.along - WK_IN > al) return -99; // gims は along の順
+      if (g.type !== "works" || !g.ok || al > g.along + g.len + WK_OUT) continue;
+      if (al < g.along) return -0.9 + (g.cut + 0.9) * ((al - (g.along - WK_IN)) / WK_IN);
+      if (al <= g.along + g.len) return g.cut;
+      return g.cut + (-0.9 - g.cut) * ((al - g.along - g.len) / WK_OUT);
+    }
+    return -99;
+  }
+  const nudge = (r, d) => ((r.side += d), r.free && ((r.fx -= r.rtz * d), (r.fz += r.rtx * d)));
+  // 落とし物(補給ボトルに入ったアイテム。14秒で消える。落とした本人は 2.5秒は拾えない)
+  function spawnLoose(along, side, from, key, fall) {
+    const t = C.sim.t;
+    let o = loose.find((x) => x.until < t);
+    if (!o) {
+      if (loose.length < 12) loose.push((o = {}));
+      else o = loose.reduce((a, b) => (a.until < b.until ? a : b));
+    }
+    Object.assign(o, { along: Math.max(1, Math.min(C.routeLen() - 2, along)), side, from, key, t0: t, until: t + 14, safe: t + 2.5, fall: fall || 0, x: null });
+  }
+  // 落とす: 持っていたアイテムを、ボトルにして少し前の道へ。落車のときは、持っていなくても半分の割合で(中身は、拾った人の順位で決まる)
+  function dropItem(r, crash) {
+    const key = r.item;
+    if (!key && !(crash && rnd() < 0.5)) return;
+    r.item = null;
+    spawnLoose(r.along + 2.5 + rnd() * 3 + r.v * 0.25, Math.max(-0.4, Math.min(r.hi, r.side + (rnd() - 0.5) * 1.6)), r, key, 0.55);
+    if (isMe(r)) key && pop(`${ITEMS[key].name}を落とした…(後ろの人が拾える)`, "#ff9a8a");
+    else if (near(r)) feed(`${r.kind === "rival" ? short(r.name) : r.name} がボトルを落とした(拾える)`, key ? ITEMS[key].col : "#c9b8ff");
+  }
+  function gimStep(s, dt) {
+    const M = R[0], L = C.routeLen(), t = s.t;
+    for (const r of R) {
+      if (r.slickT > 0) r.slickT -= dt;
+      if (r.tailT > 0) r.tailT -= dt;
+      if (r.windT > 0) r.windT -= dt;
+      if (r.wkT > 0) r.wkT -= dt;
+    }
+    for (const g of gims) {
+      if (g.along > M.along + 420) break;
+      if (g.along + g.len < M.along - 500) continue;
+      if (!g.ok || (t - g.posT > 2 && Math.abs(g.along - M.along) < 320)) gimPos(g, s);
+      if (!g.ok) continue;
+      if (g.type === "feed" && !g.st.warned && M.along > g.along - 75) (g.st.warned = true), pop("この先 補給所: 左の端を通ると、補給の袋を受け取れる", "#ffb84d");
+      if (g.type === "works" && !g.st.warned && M.along > g.along - WK_IN - 45) (g.st.warned = true), pop("この先 工事: 左の端がふさがっている → 右へ", "#ffb020");
+      for (const r of R) {
+        if (r.done || r.crash) continue;
+        const d = r.along - g.along, pA = r.pA == null ? r.along : r.pA;
+        if (d < -WK_IN - 2 || d > g.len + WK_OUT + 2) continue;
+        if (g.type === "sprint") {
+          if (pA < g.along && r.along >= g.along) {
+            g.seen.set(r, t);
+            r.zoneG = g;
+            if (isMe(r)) (zoneHud = { g, t0: t }), snd("beep"), pop("区間スプリント! 出口の門までのタイムを競う", "#ffd23d");
+          } else if (pA < g.along + g.len && r.along >= g.along + g.len && g.seen.has(r)) {
+            const tm = t - g.seen.get(r), best = g.st.best;
+            g.seen.delete(r);
+            r.zoneG = null;
+            const top = !(best <= tm), times = g.st.times || (g.st.times = []), place = 1 + times.filter((x) => x < tm).length;
+            times.push(tm);
+            let bonus = "";
+            if (top) {
+              (g.st.best = tm), (g.st.who = r);
+              // 区間賞: アイテム(持っていれば、スタミナ +30%)
+              if (!r.item && !(isMe(r) && rollT > 0)) (r.item = rnd() < 0.5 ? "wind" : "gel"), (r.useT = 1 + rnd() * 2), (r.holdT = 0), (bonus = ITEMS[r.item].name);
+              else addSt(r, 0.3), (bonus = "スタミナ +30%");
+            }
+            const nm = r.kind === "rival" ? short(r.name) : r.name;
+            if (isMe(r)) (zoneHud = null), shout(top ? "区間賞!" : `区間 ${place}位`, `${tm.toFixed(2)}秒` + (top ? `  ごほうび: ${bonus}` : `  トップは ${best.toFixed(2)}秒`), top ? "#ffd23d" : "#7fe0ff"), snd(top ? "rank" : "pass");
+            else if (top && near(r)) feed(`${nm} 区間賞 ${tm.toFixed(2)}秒`, r.css), rowFx(r, "⏱");
+          }
+        } else if (g.type === "tail") {
+          if (d < 0 || d > g.len) continue;
+          if (isMe(r) && !(r.tailT > 0)) snd("whoosh"), pop("追い風の区間! 空気の抵抗 −35%", "#9dffd0");
+          r.tailT = 0.25;
+        } else if (g.type === "cross") {
+          if (d < 0 || d > g.len) continue;
+          // 横風: 下ハン・人の後ろは、流されにくい。強さはゆっくり波うつ
+          const w = g.dir * 1.7 * (r.pos ? 0.6 : 1) * (r.drafting ? 0.5 : 1) * (0.75 + 0.25 * Math.sin(t * 2.6 + g.ph)) * Math.min(1, d / 5, (g.len - d) / 5 + 0.2);
+          if (isMe(r) && !(r.windT > 0)) snd("whoosh"), pop(`横風! ${g.dir > 0 ? "右" : "左"}へ流される(下ハンだと流されにくい)`, "#cff6ff");
+          nudge(r, w * dt);
+          r.windT = 0.25;
+          r.windDir = g.dir;
+        } else if (g.type === "puddle") {
+          const pt = g.pts[0];
+          if (!pt || Math.abs(r.along - pt.a) > 2.1 || Math.abs(r.side - pt.s) > 1.3) continue;
+          if (!(r.slickT > 0.6)) {
+            mulV(r, 0.96);
+            if (near(r)) burst(r, "splash"), isMe(r) && (snd("splash", 0.6), pop("水たまり! すべる", "#6fd0ff"));
+            if (!isMe(r) && r.cv < 60) r.mist = Math.max(r.mist, 1.1); // 角の手前で踏むと、ふくらむ
+          }
+          r.slickT = 1.5;
+        } else if (g.type === "works") {
+          // バリケード・コーンに当たった: ふらついて遅れ、右へはじかれる(1.2秒に1回まで)。その間も、ふさがった所へは入れない
+          const e = worksEdge(r.along);
+          if (e > -0.6 && r.side < e + 0.05 && r.side > -1.4) {
+            if (r.wkT > 0) nudge(r, e + 0.05 - r.side);
+            else {
+              r.wkT = 1.2;
+              mulV(r, 0.78);
+              r.wobT = Math.max(r.wobT, 1);
+              nudge(r, e + 0.5 - r.side);
+              r.sideV = Math.max(0, r.sideV);
+              if (near(r)) burst(r, "spark"), burst(r, "dust");
+              if (isMe(r)) (shakeT = 0.45), snd("clank"), pop("バリケードに接触!", "#ffb020");
+              else if (near(r)) snd("clank", 0.4), feed(`${r.kind === "rival" ? short(r.name) : r.name} がバリケードに接触`, "#ffb020");
+            }
+          }
+        } else if (g.type === "feed") {
+          // 補給所: 係の人のすぐ横(左の端)を通ると、袋を受け取れる(1つの補給所で1回)
+          if (g.st.got.has(r) || r.side > -0.05) continue;
+          for (let i = 0; i < g.pts.length; i++) {
+            const pt = g.pts[i];
+            if (Math.abs(r.along - pt.a) > 1.3 || g.st.fl[i] > t) continue;
+            g.st.got.add(r);
+            g.st.fl[i] = t + 2.5; // 渡した人は、2.5秒で次の袋を持つ
+            let what;
+            if (!r.item && !(isMe(r) && rollT > 0)) (r.item = "gel"), (r.useT = (0.6 + rnd() * 2) * D.wait), (r.holdT = 0), (what = ITEMS.gel.name);
+            else addSt(r, 0.4), (what = "スタミナ +40%");
+            if (near(r)) burst(r, "pick");
+            if (isMe(r)) snd("feed"), pop(`補給! ${what}`, "#ffb84d");
+            break;
+          }
+        }
+      }
+    }
+    // 落とし物を拾う(持っていない人だけ。逆転アイテムは、出ない順位の人が拾うと、ふつうのアイテムに変わる)
+    for (const o of loose) {
+      if (o.until < t || t - o.t0 < o.fall) continue;
+      for (const r of R) {
+        if (r.done || r.crash || r.item || (isMe(r) && rollT > 0) || (r === o.from && t < o.safe) || Math.abs(r.along - o.along) > 1.1 || Math.abs(r.side - o.side) > 0.8) continue;
+        const rk = rankOf(r), gp = gapLead(r);
+        r.item = o.key && !(ITEMS[o.key].big && bigP(rk, gp) <= 0) ? o.key : choose(rk, gp);
+        (r.useT = (0.6 + rnd() * 2) * D.wait), (r.holdT = 0);
+        if (isMe(r)) snd("got"), pop(`ボトルを拾った: ${ITEMS[r.item].name}`, ITEMS[r.item].col);
+        if (near(r)) burst(r, "pick");
+        o.until = -1;
+        break;
+      }
+    }
+    // ミッション: この先(次の角か 280m 先)までに、すぐ前の選手を抜く。成功: 追い風のアイテム(持っていればスタミナ +35%)
+    if (!mission) {
+      if ((missT -= dt) <= 0 && raceT > 18 && L - M.along > 700 && !M.crash && cdT <= 0) {
+        missT = 6;
+        const a = aheadOf(M, 34);
+        if (a && a.along - M.along > 5) {
+          const b = bends.find((x) => x.along > M.along + 110 && Math.abs(x.ang) > 0.45);
+          mission = { r: a, end: Math.min(M.along + 300, b ? b.along : M.along + 280), corner: !!(b && b.along < M.along + 300) };
+          snd("beep");
+          feed(`${a.kind === "rival" ? short(a.name) : a.name}:「${["ここは ゆずらない!", "ついてこられるかな", "前は わたさないよ"][Math.floor(rnd() * 3)]}」`, a.css);
+        }
+      }
+    } else {
+      const a = mission.r;
+      if (M.along > a.along + 0.5) {
+        let bonus = "スタミナ +35%";
+        if (!M.item && rollT <= 0) (M.item = "wind"), (bonus = ITEMS.wind.name);
+        else addSt(M, 0.35);
+        shout("ミッション成功!", `ごほうび: ${bonus}`, "#7dffb0");
+        snd("rank");
+        (mission = null), (missT = 45 + rnd() * 25);
+      } else if (M.along >= mission.end || a.done || L - M.along < 300) pop("ミッション失敗…", "#ff9a8a"), (mission = null), (missT = 30 + rnd() * 20);
+    }
+    if (zoneHud && (M.along > zoneHud.g.along + zoneHud.g.len + 6 || M.along < zoneHud.g.along - 6 || M.crash)) zoneHud = null;
+    for (const r of R) r.pA = r.along;
+  }
+
+  // ---------- 仕掛けの形(はじめに1回だけ作る。同じ形は、まとめて1回で描く) ----------
+  function buildGims(THREE, root, mergeG, chevG) {
+    const inst = (geo, mat, n, shadow) => {
+      const m = new THREE.InstancedMesh(geo, mat, n);
+      (m.count = 0), (m.frustumCulled = false), m.instanceMatrix.setUsage(THREE.DynamicDrawUsage), (m.castShadow = !!shadow), root.add(m);
+      return m;
+    };
+    const lin = (hex, k) => new THREE.Color(hex).convertSRGBToLinear().multiplyScalar(k || 1);
+    const glow = (hex, k, op) => new THREE.MeshBasicMaterial({ color: lin(hex, k), toneMapped: false, transparent: op != null, opacity: op == null ? 1 : op, depthWrite: op == null, blending: op == null ? THREE.NormalBlending : THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const canvasTex = (w, h, draw, rep) => {
+      const cv = document.createElement("canvas");
+      (cv.width = w), (cv.height = h);
+      draw(cv.getContext("2d"), w, h);
+      const tx = new THREE.CanvasTexture(cv);
+      (tx.encoding = THREE.sRGBEncoding), (tx.anisotropy = 4);
+      if (rep) (tx.wrapS = THREE.RepeatWrapping), tx.repeat.set(rep, 1);
+      return tx;
+    };
+    const steel = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.42, metalness: 0.75 });
+    const gm = { steel }, cW = new THREE.Color(1, 1, 1);
+    // 風の筋(流れる白い線)・路面の矢じるし(色は区間ごと)
+    gm.streak = inst(new THREE.PlaneGeometry(1, 0.07), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }), 80);
+    for (let i = 0; i < 80; i++) gm.streak.setColorAt(i, cW);
+    // 区間の入口の看板(左の道ばた。柱つき): 追い風区間(緑)・横風注意(黄と黒)
+    const signTex = (txt, bg, fg) =>
+      canvasTex(256, 128, (c, w, h) => {
+        c.fillStyle = bg;
+        c.fillRect(0, 0, w, h);
+        (c.strokeStyle = fg), (c.lineWidth = 8), c.strokeRect(8, 8, w - 16, h - 16);
+        c.fillStyle = fg;
+        c.font = "900 50px system-ui, sans-serif";
+        (c.textAlign = "center"), (c.textBaseline = "middle");
+        c.fillText(txt, w / 2, h / 2 + 3);
+      });
+    const signG = new THREE.PlaneGeometry(1.5, 0.75).rotateY(-Math.PI / 2).translate(0, 2.35, 0);
+    gm.signT = inst(signG, new THREE.MeshStandardMaterial({ map: signTex("追い風区間", "#12a866", "#ffffff"), roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.25, side: THREE.DoubleSide }), 4, true);
+    gm.signC = inst(signG, new THREE.MeshStandardMaterial({ map: signTex("横風注意", "#ffd21a", "#16181d"), roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.25, side: THREE.DoubleSide }), 4, true);
+    gm.signPole = inst(mergeG([new THREE.CylinderGeometry(0.045, 0.055, 2.75, 8).translate(0.05, 1.37, 0), new THREE.BoxGeometry(0.06, 0.8, 1.56).translate(0.035, 2.35, 0)]), steel, 8, true);
+    gm.arr = inst(chevG, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }), 24);
+    gm.arr.renderOrder = 4;
+    for (let i = 0; i < 24; i++) gm.arr.setColorAt(i, cW);
+    // 吹き流し: 柱 + しまの布(風の向きへ伸びる)
+    gm.sockPole = inst(mergeG([new THREE.CylinderGeometry(0.035, 0.05, 3.3, 8).translate(0, 1.65, 0), new THREE.CylinderGeometry(0.16, 0.2, 0.08, 10).translate(0, 0.04, 0), new THREE.TorusGeometry(0.2, 0.018, 6, 16).rotateY(Math.PI / 2).translate(0.02, 3.2, 0)]), steel, 6, true);
+    const sockTex = canvasTex(256, 32, (c, w, h) => {
+      for (let i = 0; i < 5; i++) (c.fillStyle = i % 2 ? "#ffffff" : "#ff5a1e"), c.fillRect((i * w) / 5, 0, w / 5 + 1, h);
+    });
+    gm.sock = inst(new THREE.CylinderGeometry(0.2, 0.07, 1.25, 14, 1, true).rotateZ(Math.PI / 2).translate(0.66, 3.2, 0), new THREE.MeshStandardMaterial({ map: sockTex, roughness: 0.7, side: THREE.DoubleSide, emissive: 0x331100, emissiveIntensity: 0.4 }), 6, true);
+    // 水たまり: つやのある暗い水 + 広がる輪
+    gm.pud = inst(new THREE.CircleGeometry(1, 30).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1c4660, roughness: 0.03, metalness: 0.8, transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, emissive: 0x0c3050, emissiveIntensity: 0.6 }), 10);
+    gm.rip = inst(new THREE.RingGeometry(0.88, 1, 30).rotateX(-Math.PI / 2), glow(0x9fe6ff, 1, 0.45), 20);
+    // 工事: バリケード(しまの板2枚 + 白い脚)・赤白のコーン・点滅する工事灯・矢印板(右へ寄れ)
+    const stripeTex = canvasTex(256, 32, (c, w, h) => {
+      c.fillStyle = "#ffd21a";
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = "#16181d";
+      for (let x = -32; x < w + 32; x += 48) c.beginPath(), c.moveTo(x, h), c.lineTo(x + 24, h), c.lineTo(x + 48, 0), c.lineTo(x + 24, 0), c.fill();
+    });
+    const stripeM = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.45, metalness: 0.1, emissive: 0x2a2000, emissiveIntensity: 0.5 });
+    const whiteM = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.5, metalness: 0.1 });
+    gm.panel = inst(mergeG([new THREE.BoxGeometry(2.6, 0.22, 0.04).translate(0, 0.95, 0), new THREE.BoxGeometry(2.6, 0.22, 0.04).translate(0, 0.5, 0)]), stripeM, 16, true);
+    gm.legs = inst(mergeG([-1.15, 1.15].flatMap((x) => [new THREE.BoxGeometry(0.06, 1.15, 0.06).rotateX(0.22).translate(x, 0.56, 0.12), new THREE.BoxGeometry(0.06, 1.15, 0.06).rotateX(-0.22).translate(x, 0.56, -0.12)])), whiteM, 16, true);
+    gm.lamp = inst(new THREE.SphereGeometry(0.075, 10, 8).translate(0, 1.16, 0), glow(0xffa020, 2.2), 16);
+    gm.lampBase = inst(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 8).translate(0, 1.08, 0), steel, 16);
+    gm.wcone = inst(mergeG([new THREE.ConeGeometry(0.16, 0.7, 14).translate(0, 0.37, 0), new THREE.BoxGeometry(0.4, 0.04, 0.4).translate(0, 0.02, 0)]), new THREE.MeshStandardMaterial({ color: 0xff3a1a, roughness: 0.5, emissive: 0x3a0800, emissiveIntensity: 0.6 }), 24, true);
+    gm.wband = inst(new THREE.CylinderGeometry(0.093, 0.118, 0.14, 14, 1, true).translate(0, 0.42, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, emissive: 0x555555, side: THREE.DoubleSide }), 24);
+    const ledTex = canvasTex(256, 192, (c, w, h) => {
+      c.fillStyle = "#0b0c10";
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = "#ffd21a";
+      c.font = "900 30px system-ui, sans-serif";
+      (c.textAlign = "center"), (c.textBaseline = "middle");
+      c.fillText("工事中", w / 2, 26);
+      // 点の矢じるし(右へ寄れ): 横の棒と、右の先で集まる2本のななめの列
+      const on = (x, y) => (c.beginPath(), c.arc(x, y, 6.5, 0, 6.283), c.fill());
+      c.fillStyle = "#ffb21a";
+      for (let x = 36; x <= 196; x += 16) on(x, 120);
+      for (let k = 1; k <= 4; k++) on(212 - k * 15, 120 - k * 15), on(212 - k * 15, 120 + k * 15);
+      on(212, 120);
+    });
+    gm.board = inst(new THREE.PlaneGeometry(1.7, 1.28).rotateY(-Math.PI / 2).translate(0, 1.75, 0), new THREE.MeshStandardMaterial({ map: ledTex, emissiveMap: ledTex, emissive: 0xffffff, emissiveIntensity: 1, roughness: 0.6, side: THREE.DoubleSide }), 4);
+    gm.boardFrame = inst(mergeG([new THREE.BoxGeometry(0.1, 1.42, 1.84).translate(0.06, 1.75, 0), new THREE.CylinderGeometry(0.05, 0.05, 1.1, 8).translate(0.08, 0.55, -0.5), new THREE.CylinderGeometry(0.05, 0.05, 1.1, 8).translate(0.08, 0.55, 0.5), new THREE.BoxGeometry(0.9, 0.08, 1.4).translate(0.3, 0.04, 0)]), steel, 4, true);
+    // 落とし物: 補給ボトル(ふた・飲み口つき。中身のアイテムの色)+ まわりの光 + 足もとの輪
+    gm.bottle = inst(mergeG([new THREE.CylinderGeometry(0.085, 0.08, 0.24, 16).translate(0, 0.12, 0), new THREE.CylinderGeometry(0.06, 0.085, 0.05, 16).translate(0, 0.265, 0), new THREE.CylinderGeometry(0.02, 0.025, 0.05, 8).translate(0, 0.31, 0), new THREE.TorusGeometry(0.083, 0.012, 6, 16).rotateX(Math.PI / 2).translate(0, 0.06, 0)]), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22, metalness: 0.2, emissive: 0x222222 }), 12, true);
+    gm.bHalo = inst(new THREE.SphereGeometry(0.42, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.3, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending }), 12);
+    gm.bRing = inst(new THREE.RingGeometry(0.34, 0.5, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 12);
+    // 遠くからでも分かる、細い光の柱
+    gm.bBeam = inst(new THREE.CylinderGeometry(0.05, 0.16, 4, 8, 1, true).translate(0, 2, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), 12);
+    for (let i = 0; i < 12; i++) for (const m of [gm.bottle, gm.bHalo, gm.bRing, gm.bBeam]) m.setColorAt(i, cW);
+    // 門・補給所のテントの幕(近づいたときに作る)
+    const banner = (txt, c0, c1) =>
+      canvasTex(1024, 128, (c, w, h) => {
+        const gr = c.createLinearGradient(0, 0, w, 0);
+        gr.addColorStop(0, c0), gr.addColorStop(1, c1);
+        c.fillStyle = gr;
+        c.fillRect(0, 0, w, h);
+        c.fillStyle = "rgba(255,255,255,.18)";
+        for (let x = -40; x < w; x += 56) c.beginPath(), c.moveTo(x, h), c.lineTo(x + 18, h), c.lineTo(x + 58, 0), c.lineTo(x + 40, 0), c.fill();
+        c.fillStyle = "rgba(255,255,255,.9)";
+        c.fillRect(0, 0, w, 7), c.fillRect(0, h - 7, w, 7);
+        c.font = "italic 900 74px system-ui, sans-serif";
+        (c.textAlign = "center"), (c.textBaseline = "middle"), (c.lineWidth = 10), (c.lineJoin = "round");
+        c.strokeStyle = "#1a0a2a";
+        c.strokeText(txt, w / 2, h / 2 + 4);
+        c.fillStyle = "#fff";
+        c.fillText(txt, w / 2, h / 2 + 4);
+      });
+    const bm = (tx) => new THREE.MeshStandardMaterial({ map: tx, emissiveMap: tx, emissive: 0xffffff, emissiveIntensity: 0.7, roughness: 0.5, side: THREE.DoubleSide });
+    gm.gateIn = bm(banner("区間スプリント", "#ff9a2e", "#ff3d7a"));
+    gm.gateOut = bm(banner("区間スプリント ここまで", "#2f7bff", "#18c6b0"));
+    gm.feedBan = bm(banner("補給所", "#ff8a1e", "#ffc23a"));
+    gm.lineM = glow(0xffd23d, 1.2, 0.75);
+    gm.gatePostA = new THREE.MeshStandardMaterial({ color: 0xff5a2e, roughness: 0.35, metalness: 0.3, emissive: 0x401000, emissiveIntensity: 0.6 });
+    gm.gatePostB = new THREE.MeshStandardMaterial({ color: 0x2f8bff, roughness: 0.35, metalness: 0.3, emissive: 0x001840, emissiveIntensity: 0.6 });
+    gm.tentM = new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.8, side: THREE.DoubleSide });
+    gm.bagM = [0xff5a1e, 0x2f7bff, 0x18c6b0, 0xffc23a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75 }));
+    return gm;
+  }
+  // 区間スプリントの門: 2本の柱 + はり + 幕 + 路面の線(道幅に合わせて作る。入口と出口)
+  function mkGate(g) {
+    const THREE = C.THREE, gm = G.gm, grp = new THREE.Group();
+    for (let k = 0; k < 2; k++) {
+      const a = C.riderPos(g.pts[k].a, g.eL), b = C.riderPos(g.pts[k].a, g.eR), span = Math.hypot(b.x - a.x, b.z - a.z);
+      if (!(span > 1)) continue;
+      const one = new THREE.Group();
+      for (const sx of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 4.7, 12), k ? gm.gatePostB : gm.gatePostA);
+        post.position.set((sx * span) / 2, 2.35, 0);
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 0.12, 12), gm.steel);
+        foot.position.set((sx * span) / 2, 0.06, 0);
+        one.add(post, foot);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 0.3, 0.2, 0.2), k ? gm.gatePostB : gm.gatePostA);
+      beam.position.y = 4.62;
+      const ban = new THREE.Mesh(new THREE.PlaneGeometry(span - 0.3, Math.min(1.1, span * 0.14)), k ? gm.gateOut : gm.gateIn);
+      ban.position.y = 3.95;
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(span, 0.5).rotateX(-Math.PI / 2), gm.lineM);
+      line.position.y = 0.07;
+      one.add(beam, ban, line);
+      one.position.set((a.x + b.x) / 2, Math.min(a.y, b.y) - 0.06, (a.z + b.z) / 2);
+      one.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
+      one.traverse((o) => o.isMesh && o !== line && (o.castShadow = true));
+      grp.add(one);
+    }
+    G.root.add(grp);
+    return grp;
+  }
+  // 補給所: 道の左の外にテント(屋根 + 幕)。係の人(街の人のモデル。袋を持つ)は、用意できたら立たせる
+  function mkFeed(g) {
+    const THREE = C.THREE, gm = G.gm, grp = new THREE.Group();
+    const a = C.riderPos(g.along + 2, -3.4), b = C.riderPos(g.along + 28, -3.4);
+    const len = Math.hypot(b.x - a.x, b.z - a.z), one = new THREE.Group();
+    for (const [x, z] of [[-len / 2, -1.1], [len / 2, -1.1], [-len / 2, 1.1], [len / 2, 1.1]]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.5, 8), gm.steel);
+      post.position.set(x, 1.25, z);
+      one.add(post);
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 0.3, 0.12, 2.6), gm.tentM);
+    roof.position.y = 2.56;
+    const ban = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.5), gm.feedBan);
+    ban.position.set(0, 2.25, 1.31);
+    ban.rotation.y = 0;
+    one.add(roof, ban);
+    one.position.set((a.x + b.x) / 2, Math.min(a.y, b.y), (a.z + b.z) / 2);
+    // はりの向き: 道に沿う(幕は道の方を向く)
+    one.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
+    one.traverse((o) => o.isMesh && (o.castShadow = true));
+    grp.add(one);
+    G.root.add(grp);
+    return grp;
+  }
+  // 係の人(街の人のモデルを借りる。形は街と共用なので、片づけるときは、その人だけの小物だけ捨てる)
+  function feedStaff(g) {
+    if (g.staff || !C.person || !G.staffRoot) return;
+    const list = [];
+    for (let i = 0; i < g.pts.length; i++) {
+      const p = C.person(rnd, "carry");
+      if (!p) return list.forEach((q) => G.staffRoot.remove(q.obj));
+      const pt = g.pts[i];
+      p.obj.position.set(pt.x, pt.y, pt.z);
+      p.obj.rotation.y = Math.atan2(-pt.tx, -pt.tz); // 道の方を向く
+      p.step(0, 0);
+      G.staffRoot.add(p.obj);
+      list.push(p);
+    }
+    g.staff = list;
+  }
+  function setX(im, i, x, y, z, yaw, rx, rz, sx, sy, sz) {
+    G.e.set(rx, yaw, rz, "YXZ");
+    G.q.setFromEuler(G.e);
+    G.v3.set(x, y, z);
+    G.s3.set(sx, sy, sz);
+    G.m4.compose(G.v3, G.q, G.s3);
+    im.setMatrixAt(i, G.m4);
+  }
+  function drawGims(s, t) {
+    const gm = G.gm;
+    let ns = 0, na = 0, nk = 0, np = 0, nq = 0, nb = 0, nl = 0, nc = 0, nw = 0, no = 0, ng = 0, ngT = 0, ngC = 0;
+    const night = !!(C.timeMode && C.timeMode() !== "day");
+    for (const g of gims) {
+      const d = g.along - s.along;
+      const vis = g.ok && d > -45 - g.len && d < 300;
+      if (g.obj && g.obj.visible !== vis) g.obj.visible = vis;
+      if (g.staff) for (const p of g.staff) p.obj.visible = vis;
+      if (!vis) continue;
+      if (g.type === "tail" || g.type === "cross") {
+        // 流れる筋(追い風は前へ、横風は道を横切る)・路面の矢じるし・入口の吹き流し
+        const tail = g.type === "tail", col = tail ? 0x1eff7a : 0x2ec8ff, scol = tail ? 0x9dffcc : 0xe8f8ff;
+        for (let i = 0; i < g.pts.length; i++) {
+          const pt = g.pts[i];
+          if (na < 24) gm.arr.setColorAt(na, G.col.set(col)), setX(gm.arr, na++, pt.x, pt.y + 0.05, pt.z, pt.yaw + (tail ? 0 : g.dir > 0 ? -Math.PI / 2 : Math.PI / 2), 0, 0, 1.4, 1.4, 1.4);
+          for (let k = 0; k < 3 && ns < 80; k++) {
+            const u = (t * (tail ? 0.7 : 0.9) + i * 0.37 + k * 0.33 + g.ph) % 1;
+            if (tail) {
+              const off = (k - 1) * 1.3 + Math.sin(i * 2.1 + k) * 0.4, al = (u - 0.5) * 12;
+              const x = pt.x - pt.tz * off + pt.tx * al, z = pt.z + pt.tx * off + pt.tz * al;
+              gm.streak.setColorAt(ns, G.col.set(scol));
+              setX(gm.streak, ns++, x, pt.y + 0.45 + k * 0.5 + Math.sin(u * 6.28 + k) * 0.12, z, pt.yaw, 0, 0, 2.4 + u * 1.8, Math.sin(u * Math.PI), 1);
+            } else {
+              const off = (u - 0.5) * 9 * g.dir, al = (k - 1) * 2.6;
+              const x = pt.x - pt.tz * off + pt.tx * al, z = pt.z + pt.tx * off + pt.tz * al;
+              gm.streak.setColorAt(ns, G.col.set(scol));
+              setX(gm.streak, ns++, x, pt.y + 0.5 + k * 0.55 + Math.sin(u * 6.28) * 0.1, z, pt.yaw + Math.PI / 2, 0, 0, 1.8 + u * 2, Math.sin(u * Math.PI), 1);
+            }
+          }
+        }
+        // 吹き流し(左の道ばたに2本。風の向きへ伸びる)と、入口の看板
+        for (const k of [0, 3]) {
+          const q = g.pts[k];
+          if (!q || nk >= 6) continue;
+          const sd = -1.75 - q.s, x = q.x + q.tz * -sd, z = q.z - q.tx * -sd;
+          const yw = q.yaw + (tail ? 0 : g.dir > 0 ? -Math.PI / 2 : Math.PI / 2) + Math.sin(t * 3 + g.ph + k) * 0.16;
+          setX(gm.sockPole, nk, x, q.y - 0.07, z, 0, 0, 0, 1, 1, 1);
+          setX(gm.sock, nk++, x, q.y - 0.07, z, yw, 0, Math.sin(t * 5 + g.ph + k) * 0.06 - 0.06, 1, 1, 1);
+        }
+        const q0 = g.pts[0];
+        if (q0 && ng < 4) {
+          const sd = -1.6 - q0.s, x = q0.x + q0.tz * -sd - q0.tx * 6, z = q0.z - q0.tx * -sd - q0.tz * 6;
+          setX(tail ? gm.signT : gm.signC, tail ? ngT++ : ngC++, x, q0.y - 0.07, z, q0.yaw, 0, 0, 1, 1, 1);
+          setX(gm.signPole, ng++, x, q0.y - 0.07, z, q0.yaw, 0, 0, 1, 1, 1);
+        }
+      } else if (g.type === "puddle") {
+        const pt = g.pts[0];
+        if (!pt) continue;
+        if (np < 10) setX(gm.pud, np++, pt.x, pt.y + 0.025, pt.z, pt.yaw, 0, 0, 2.2, 1, 1.35);
+        for (let k = 0; k < 2 && nq < 20; k++) {
+          const u = (t * 0.5 + k * 0.5 + g.ph) % 1;
+          setX(gm.rip, nq++, pt.x, pt.y + 0.035, pt.z, pt.yaw, 0, 0, 2.2 * u, Math.max(0.01, 1 - u), 1.35 * u);
+        }
+      } else if (g.type === "works") {
+        for (let i = 0; i < g.nPan && nb < 16; i++) {
+          const pt = g.pts[i];
+          setX(gm.panel, nb, pt.x, pt.y, pt.z, pt.yaw, 0, 0, 1, 1, 1);
+          setX(gm.legs, nb, pt.x, pt.y, pt.z, pt.yaw, 0, 0, 1, 1, 1);
+          setX(gm.lampBase, nb++, pt.x, pt.y, pt.z, pt.yaw, 0, 0, 1, 1, 1);
+          // 工事灯: となりどうしで、かわりばんこに点滅
+          const lit = Math.floor(t * 2.4 + i) % 2 === 0;
+          setX(gm.lamp, nl++, pt.x, pt.y, pt.z, 0, 0, 0, lit ? 1.25 : 0.001, lit ? 1.25 : 0.001, lit ? 1.25 : 0.001);
+        }
+        for (let i = g.nPan; i < g.nPan + g.nCone && nc < 24; i++) {
+          const pt = g.pts[i];
+          setX(gm.wcone, nc, pt.x, pt.y, pt.z, pt.yaw, 0, 0, 1, 1, 1);
+          setX(gm.wband, nc++, pt.x, pt.y, pt.z, pt.yaw, 0, 0, 1, 1, 1);
+        }
+        const bp = g.pts[g.nPan + g.nCone];
+        if (bp && nw < 4) setX(gm.board, nw, bp.x, bp.y, bp.z, bp.yaw, 0, 0, 1, 1, 1), setX(gm.boardFrame, nw++, bp.x, bp.y, bp.z, bp.yaw, 0, 0, 1, 1, 1);
+      } else if (g.type === "sprint") {
+        if (!g.obj && g.pts.length > 1) g.obj = mkGate(g);
+      } else if (g.type === "feed") {
+        if (!g.obj && g.pts.length) g.obj = mkFeed(g);
+        if (!g.staff && d < 160 && !(g.staffT > s.t)) (g.staffT = s.t + 2), feedStaff(g);
+        // 袋を渡した人は、少しの間 手ぶら
+        if (g.staff) g.staff.forEach((p, i) => p.obj.children.forEach((c) => c.userData.own && (c.visible = !(g.st.fl[i] > s.t))));
+      }
+    }
+    // 落とし物(落ちてくる間は、上から)。消える前の3秒は点滅
+    for (const o of loose) {
+      if (o.until < s.t || Math.abs(o.along - s.along) > 220 || no >= 12) continue;
+      if (o.x == null) {
+        const q = C.riderPos(o.along, o.side);
+        (o.x = q.x), (o.y = q.y), (o.z = q.z);
+      }
+      if (o.until - s.t < 3 && Math.floor(t * 8) % 2) continue;
+      const f = o.fall ? Math.max(0, 1 - (s.t - o.t0) / o.fall) : 0, y = o.y + f * f * 2.2, sc = 2.2;
+      G.col.set(o.key && ITEMS[o.key] ? ITEMS[o.key].col : "#c9b8ff").convertSRGBToLinear();
+      for (const m of [gm.bottle, gm.bHalo, gm.bRing, gm.bBeam]) m.setColorAt(no, G.col);
+      setX(gm.bBeam, no, o.x, o.y, o.z, 0, 0, 0, 1, 1, 1);
+      setX(gm.bottle, no, o.x, y + 0.42 + Math.sin(t * 2.2 + o.along) * 0.07, o.z, t * 1.8 + o.along, 0.25, 0, sc, sc, sc);
+      setX(gm.bHalo, no, o.x, y + 0.75, o.z, 0, 0, 0, 1.3, 1.3, 1.3);
+      setX(gm.bRing, no++, o.x, o.y + 0.04, o.z, 0, 0, 0, 1 + 0.15 * Math.sin(t * 4), 1, 1 + 0.15 * Math.sin(t * 4));
+    }
+    const set = (m, n) => ((m.count = n), (m.instanceMatrix.needsUpdate = true));
+    set(gm.streak, ns), set(gm.arr, na), set(gm.sockPole, nk), set(gm.sock, nk), set(gm.pud, np), set(gm.rip, nq), set(gm.signT, ngT), set(gm.signC, ngC), set(gm.signPole, ng);
+    if (ns && gm.streak.instanceColor) gm.streak.instanceColor.needsUpdate = true;
+    set(gm.panel, nb), set(gm.legs, nb), set(gm.lampBase, nb), set(gm.lamp, nl), set(gm.wcone, nc), set(gm.wband, nc), set(gm.board, nw), set(gm.boardFrame, nw);
+    set(gm.bottle, no), set(gm.bHalo, no), set(gm.bRing, no), set(gm.bBeam, no);
+    if (na && gm.arr.instanceColor) gm.arr.instanceColor.needsUpdate = true;
+    if (no) for (const m of [gm.bottle, gm.bHalo, gm.bRing, gm.bBeam]) m.instanceColor && (m.instanceColor.needsUpdate = true);
+    gm.board.material.emissiveIntensity = Math.floor(t * 2) % 2 ? 1.1 : 0.35; // 矢印板は点滅
+    gm.lamp.material.color.setScalar(night ? 2.6 : 2.2);
+  }
+
+  // ---------- コースの世界(レースだけ): 区間ごとのテーマと飾り ----------
+  // 本物の街の道は、そのまま。その上に、レースの飾りだけを足す(形も名前も、このアプリのオリジナル)。
+  // コースを 3〜5 の区間に分けて、区間ごとにテーマを変える。2つめからの区間の入口には、名前を書いた門と、さくの後ろで応援する人
+  //  sakura  桜吹雪ストリート: 桃色ののぼり旗・道の両側のぼんぼり(紙の灯り)・舞う花びら
+  //  neon    ネオン・ライン: 道をまたぐ光の輪(水色と紫。走る向きへ光が流れる)・光るのぼり・光の粒
+  //  matsuri 夏祭りロード: 道をまたぐちょうちんの綱(赤と白)・赤と黄色ののぼり
+  //  sky     星くずハイウェイ: 道の両側に浮かぶ光の玉・青いのぼり・きらめく粒
+  // 飾りは車道の端(道の中)に置くので、建物や塀にめりこまない。交差点の中には置かない。応援の人は、道の形(歩道など)の中だけに立たせる
+  const THEMES = {
+    sakura: { name: "桜吹雪ストリート", c: [0xff6fae, 0xffd6e8], ban: ["#ff5fa2", "#ffb8d8"], dust: [1, 0.72, 0.85], fall: 0.75, size: 0.2 },
+    neon: { name: "ネオン・ライン", c: [0x18d8ff, 0xb84dff], ban: ["#120c34", "#5e22e6"], dust: [0.45, 0.95, 1], fall: 0.12, size: 0.1 },
+    matsuri: { name: "夏祭りロード", c: [0xff3a2a, 0xffc21a], ban: ["#e3261c", "#ffa61a"], dust: null },
+    sky: { name: "星くずハイウェイ", c: [0x3a7bff, 0xaef0ff], ban: ["#0c1f62", "#3a7bff"], dust: [1, 0.96, 0.72], fall: 0.08, size: 0.11 },
+  };
+  const hexOf = (c) => "#" + c.toString(16).padStart(6, "0");
+  let secs = [], deco = [], dI = 0, secIx = -1, xsC = [], xsT = -99, secQ = null, shoutT = 0;
+  const bendNear = (a0, a1, ang) => bends.some((b) => b.along > a0 && b.along < a1 && Math.abs(b.ang) > ang);
+  function layoutTheme() {
+    const L = C.routeLen(), n = Math.max(3, Math.min(5, Math.round(L / 2300))), keys = Object.keys(THEMES), k0 = Math.floor(rnd() * keys.length);
+    secs = [];
+    // 区間の境め(門の場所)は、角のない所へずらす。仕掛け(スプリントの門・補給所・工事など)と重ならない所を先にさがす
+    const gimNear = (a) => gims.some((g) => a > g.along - 40 && a < g.along + g.len + 35);
+    const cut = [0];
+    for (let i = 1; i < n; i++) {
+      const a0 = (L * i) / n;
+      let best = a0;
+      look: for (const pass of [0, 1])
+        for (let k = 0; k <= 50; k++) {
+          const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 10;
+          if (!bendNear(a - 60, a + 30, 0.3) && (pass || !gimNear(a))) {
+            best = a;
+            break look;
+          }
+        }
+      cut.push(best);
+    }
+    cut.push(L);
+    for (let i = 0; i < n; i++) secs.push({ key: keys[(k0 + i) % keys.length], a0: cut[i], a1: cut[i + 1], gate: null });
+    deco = [];
+    const add = (k, a, o) => deco.push(Object.assign({ k, a, st: 0, ph: rnd() * 6.28 }, o));
+    secs.forEach((sc, i) => {
+      const T = sc.key, b0 = sc.a0 + (i ? 24 : 70), b1 = sc.a1 - 12;
+      for (let a = b0, j = 0; a < b1; a += 30, j++) add("nob", a, { T, r: j % 2, n: j });
+      if (T === "sakura") for (let a = b0 + 7, j = 0; a < b1; a += 14, j++) add("bon", a, { T, r: j % 2, n: j });
+      if (T === "neon") for (let a = b0 + 20, j = 0; a < b1; a += 40, j++) add("ring", a, { T, n: j });
+      if (T === "matsuri") for (let a = b0 + 15, j = 0; a < b1; a += 36, j++) add("lan", a, { T, n: j });
+      if (T === "sky") for (let a = b0 + 4, j = 0; a < b1; a += 14, j++) add("orb", a, { T, r: j % 2, n: j });
+      if (i) for (const r of [0, 1]) add("fans", sc.a0 - 17, { T, r, len: 14 });
+    });
+    for (const r of [0, 1]) add("fans", L - 40, { T: secs[n - 1].key, r, len: 24 }); // ゴール前
+    deco.sort((x, y) => x.a - y.a);
+    (dI = 0), (secIx = -1);
+  }
+  const secOf = (a) => secs.find((x) => a < x.a1) || secs[secs.length - 1];
+  // 交差点の中か(交差点の区間は、2秒ごとに読み直す)
+  function inCross(a, m) {
+    const t = C.sim.t;
+    if (t - xsT > 2 || t < xsT) (xsT = t), (xsC = C.Roads.crossings ? C.Roads.crossings() : []);
+    for (const x of xsC) if (a > x[0] - m && a < x[1] + m) return true;
+    return false;
+  }
+  // 置き場所を決める(道幅が分かってから)。車道の左の端 = 走る線から左へ0.9m、右の端 = 道幅 − 0.9m
+  function decoPos(d) {
+    const rd = C.Roads.ride(d.a);
+    if (!rd) return;
+    if (inCross(d.a, d.k === "ring" || d.k === "lan" || d.k === "fans" ? 5 : 2.5)) return void (d.st = -1);
+    // 角の所は、道の端の線が走る所に食いこむので置かない
+    if (d.k === "fans" ? bendNear(d.a - 20, d.a + d.len + 20, 0.3) : bendNear(d.a - 22, d.a + 22, 0.3)) return void (d.st = -1);
+    const W = rd.W, eL = -0.86, eR = W - 0.94;
+    if (d.k === "ring" || d.k === "lan") {
+      if (W > 24) return void (d.st = -1);
+      const a = C.riderPos(d.a, eL), b = C.riderPos(d.a, eR), span = Math.hypot(b.x - a.x, b.z - a.z);
+      if (!(span > 2.5)) return void (d.st = -1);
+      Object.assign(d, { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y), z: (a.z + b.z) / 2, ax: a.x, az: a.z, bx: b.x, bz: b.z, span, yaw: -Math.atan2(b.z - a.z, b.x - a.x) });
+    } else if (d.k === "fans") {
+      // さく(2mごと)と、その後ろに立つ人の場所。どちらも道の形の中(交差点の外)だけ
+      const kd = (x, z) => (C.Roads.kindAt ? C.Roads.kindAt(x, z) : -1), okK = (k) => k === 0 || k === 2 || k === 3 || k === 4;
+      const sF = d.r ? W - 0.72 : -1.08, sP = d.r ? W - 0.1 : -1.7;
+      (d.bar = []), (d.spots = []);
+      for (let u = 1; u < d.len; u += 2) {
+        const q = C.riderPos(d.a + u, sF);
+        if (okK(kd(q.x, q.z))) d.bar.push({ x: q.x, y: q.y, z: q.z, yaw: -Math.atan2(q.tz, q.tx) + (d.r ? Math.PI : 0), n: d.bar.length });
+      }
+      for (let u = 0.7; u < d.len; u += 1.25) {
+        const q = C.riderPos(d.a + u + (rnd() - 0.5) * 0.3, sP + (rnd() - 0.5) * 0.3);
+        if (!okK(kd(q.x, q.z))) continue;
+        // 道の方を向く(少し、来る選手の方へ)。人の形は +X が前
+        const rx = -q.tz, rz = q.tx, s = d.r ? -1 : 1, fx = rx * s * 0.85 - q.tx * 0.5, fz = rz * s * 0.85 - q.tz * 0.5;
+        d.spots.push({ x: q.x, y: q.y, z: q.z, ry: Math.atan2(-fz, fx), ph: rnd() * 6.28 });
+      }
+      d.ppl = null;
+    } else {
+      // ぼんぼりの笠は太いので、少しだけ外へ(走る人の頭にかからない)
+      const o = d.k === "bon" ? 0.12 : 0, q = C.riderPos(d.a, d.r ? eR + o : eL - o);
+      Object.assign(d, { x: q.x, y: q.y, z: q.z, yaw: -Math.atan2(q.tz, q.tx) });
+    }
+    d.st = 1;
+  }
+  // 応援の人を立たせる・帰す(街の人のモデルを借りる。形は街と共用なので、帰すときは、その人だけの小物だけ捨てる)
+  function fansUp(d, t) {
+    if (d.ppl || !C.person || !G.staffRoot || d.upT > t) return;
+    const list = [];
+    for (const sp of d.spots) {
+      const p = C.person(rnd);
+      if (!p) {
+        list.forEach((q) => G.staffRoot.remove(q.obj));
+        return void (d.upT = t + 2);
+      }
+      p.obj.position.set(sp.x, sp.y, sp.z);
+      p.obj.rotation.y = sp.ry;
+      p.step(0, 0);
+      G.staffRoot.add(p.obj);
+      list.push(p);
+    }
+    d.ppl = list;
+  }
+  function fansDown(d) {
+    if (!d.ppl) return;
+    for (const p of d.ppl) G.staffRoot.remove(p.obj), p.obj.traverse((o) => o.userData && o.userData.own && o.geometry && o.geometry.dispose());
+    d.ppl = null;
+  }
+  // のぼり旗の布(テーマごとの柄。左右どちらから見ても同じに見える柄)
+  function nobTex(k) {
+    const cv = document.createElement("canvas");
+    (cv.width = 64), (cv.height = 192);
+    const c = cv.getContext("2d"), th = THEMES[k];
+    const gr = c.createLinearGradient(0, 0, 0, 192);
+    gr.addColorStop(0, th.ban[1]), gr.addColorStop(1, th.ban[0]);
+    c.fillStyle = gr;
+    c.fillRect(0, 0, 64, 192);
+    c.fillStyle = k === "neon" ? "#18d8ff" : "#fff";
+    c.fillRect(0, 0, 64, 16), c.fillRect(0, 186, 64, 6);
+    const star = (x, y, r, col) => {
+      c.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r;
+        c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+      }
+      c.closePath();
+      (c.fillStyle = col), c.fill();
+    };
+    if (k === "sakura")
+      for (const [y, r] of [[48, 17], [100, 14], [148, 17]]) {
+        // 桜の花(5まいの花びら)
+        c.fillStyle = "#fff";
+        for (let i = 0; i < 5; i++) {
+          const a = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+          c.beginPath();
+          c.ellipse(32 + Math.cos(a) * r * 0.55, y + Math.sin(a) * r * 0.55, r * 0.42, r * 0.3, a, 0, Math.PI * 2);
+          c.fill();
+        }
+        c.fillStyle = "#ffd23d";
+        c.beginPath(), c.arc(32, y, r * 0.18, 0, Math.PI * 2), c.fill();
+      }
+    else if (k === "neon") {
+      c.strokeStyle = "#18d8ff";
+      c.lineWidth = 3;
+      c.strokeRect(6, 22, 52, 160);
+      for (let i = 0; i < 4; i++) {
+        const y = 48 + i * 36;
+        c.strokeStyle = i % 2 ? "#18d8ff" : "#d870ff";
+        c.lineWidth = 4;
+        c.beginPath(), c.moveTo(32, y - 14), c.lineTo(46, y), c.lineTo(32, y + 14), c.lineTo(18, y), c.closePath(), c.stroke();
+      }
+    } else if (k === "matsuri") {
+      // 波の柄(半円を重ねる)
+      c.strokeStyle = "rgba(255,240,200,.85)";
+      c.lineWidth = 3;
+      for (let row = 0; row < 7; row++)
+        for (let i = -1; i < 4; i++) {
+          const x = i * 22 + (row % 2 ? 11 : 0), y = 44 + row * 20;
+          for (const r of [10, 6]) c.beginPath(), c.arc(x, y, r, Math.PI, 0), c.stroke();
+        }
+      c.fillStyle = "#fff6e0";
+      c.fillRect(0, 16, 64, 6);
+    } else {
+      for (const [x, y, r, col] of [[32, 50, 15, "#ffe14a"], [22, 96, 8, "#fff"], [44, 118, 10, "#ffe14a"], [28, 152, 13, "#fff6c0"]]) star(x, y, r, col);
+    }
+    return cv;
+  }
+  function buildTheme(THREE, root, mergeG) {
+    const inst = (geo, mat, n, shadow) => {
+      const m = new THREE.InstancedMesh(geo, mat, n);
+      (m.count = 0), (m.frustumCulled = false), m.instanceMatrix.setUsage(THREE.DynamicDrawUsage), (m.castShadow = !!shadow);
+      root.add(m);
+      return m;
+    };
+    const cW = new THREE.Color(1, 1, 1), tm = { nob: {}, nobM: {} };
+    const tint = (m, n) => {
+      for (let i = 0; i < n; i++) m.setColorAt(i, cW);
+      return m;
+    };
+    const glowM = (o) => new THREE.MeshBasicMaterial(Object.assign({ color: 0xffffff, toneMapped: false }, o || {}));
+    const addM = (o) => glowM(Object.assign({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }, o));
+    const metal = new THREE.MeshStandardMaterial({ color: 0xd4d8e0, roughness: 0.38, metalness: 0.65 });
+    // のぼり旗(テーマごとに1つ)と柱(上の横棒・足の重りつき)
+    const nobG = new THREE.PlaneGeometry(0.6, 1.8).translate(0.33, 2.4, 0);
+    for (const k of Object.keys(THEMES)) {
+      const tx = new THREE.CanvasTexture(nobTex(k));
+      (tx.encoding = THREE.sRGBEncoding), (tx.anisotropy = 4);
+      tm.nobM[k] = new THREE.MeshStandardMaterial({ map: tx, emissiveMap: tx, emissive: 0xffffff, emissiveIntensity: 0.15, roughness: 0.8, side: THREE.DoubleSide });
+      tm.nob[k] = inst(nobG, tm.nobM[k], 16, true);
+    }
+    tm.nobPole = inst(mergeG([new THREE.CylinderGeometry(0.026, 0.03, 3.36, 6).translate(0, 1.68, 0), new THREE.CylinderGeometry(0.016, 0.016, 0.64, 5).rotateZ(Math.PI / 2).translate(0.32, 3.31, 0), new THREE.CylinderGeometry(0.15, 0.17, 0.12, 10).translate(0, 0.06, 0)]), metal, 64, true);
+    // ぼんぼり(紙の灯り。骨の線の模様)
+    const rib = document.createElement("canvas");
+    (rib.width = 64), (rib.height = 64);
+    {
+      const c = rib.getContext("2d");
+      (c.fillStyle = "#fff"), c.fillRect(0, 0, 64, 64);
+      c.fillStyle = "rgba(120,60,70,.55)";
+      for (let i = 0; i < 6; i++) c.fillRect(i * 10.67, 0, 2, 64);
+      c.fillRect(0, 0, 64, 3), c.fillRect(0, 61, 64, 3);
+    }
+    const ribT = new THREE.CanvasTexture(rib);
+    ribT.encoding = THREE.sRGBEncoding;
+    tm.bonShade = tint(inst(new THREE.CylinderGeometry(0.17, 0.15, 0.42, 6).translate(0, 1.79, 0), glowM({ map: ribT }), 48), 48);
+    tm.bonPost = inst(mergeG([new THREE.CylinderGeometry(0.032, 0.036, 1.58, 6).translate(0, 0.79, 0), new THREE.ConeGeometry(0.22, 0.14, 6).translate(0, 2.07, 0), new THREE.SphereGeometry(0.035, 8, 6).translate(0, 2.17, 0), new THREE.BoxGeometry(0.26, 0.06, 0.26).translate(0, 0.03, 0)]), new THREE.MeshStandardMaterial({ color: 0x6e1018, roughness: 0.45, metalness: 0.1 }), 48, true);
+    // 光の輪(道をまたぐ半円): 細い芯 + まわりの光。
+    // 道幅と高さに合わせて横と縦にのばすが、管の太さは変わらないようにする(管の中心 aC だけをのばし、中心からのずれは回すだけ)
+    const arch = (r) => {
+      const g = new THREE.TorusGeometry(1, r, 8, 56, Math.PI), p = g.attributes.position, c = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), l = Math.hypot(x, y) || 1;
+        (c[i * 3] = x / l), (c[i * 3 + 1] = y / l);
+      }
+      g.setAttribute("aC", new THREE.BufferAttribute(c, 3));
+      return g;
+    };
+    const archM = (m) => {
+      m.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 aC;").replace(
+          "#include <project_vertex>",
+          "vec4 mvPosition = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\nmvPosition = instanceMatrix * vec4(aC, 1.0) + vec4(mat3(normalize(instanceMatrix[0].xyz), normalize(instanceMatrix[1].xyz), normalize(instanceMatrix[2].xyz)) * (transformed - aC), 0.0);\n#endif\nmvPosition = modelViewMatrix * mvPosition;\ngl_Position = projectionMatrix * mvPosition;"
+        );
+      };
+      return m;
+    };
+    tm.ring = tint(inst(arch(0.06), archM(glowM()), 12), 12);
+    tm.ringGlow = tint(inst(arch(0.2), archM(addM({ opacity: 0.45 })), 12), 12);
+    tm.ringFoot = tint(inst(new THREE.CylinderGeometry(0.16, 0.2, 0.3, 10).translate(0, 0.15, 0), glowM(), 24), 24);
+    // ちょうちんの綱: 両端の柱・綱・ちょうちん(骨の線)・上下のふち
+    const lrib = document.createElement("canvas");
+    (lrib.width = 64), (lrib.height = 64);
+    {
+      const c = lrib.getContext("2d");
+      (c.fillStyle = "#fff"), c.fillRect(0, 0, 64, 64);
+      c.fillStyle = "rgba(90,30,20,.35)";
+      for (let i = 0; i < 9; i++) c.fillRect(0, 4 + i * 7, 64, 1.6);
+    }
+    const lribT = new THREE.CanvasTexture(lrib);
+    lribT.encoding = THREE.sRGBEncoding;
+    tm.lan = tint(inst(new THREE.SphereGeometry(0.2, 14, 10).scale(1, 1.3, 1), glowM({ map: lribT }), 96), 96);
+    tm.lanCap = inst(mergeG([new THREE.CylinderGeometry(0.11, 0.11, 0.06, 10).translate(0, 0.27, 0), new THREE.CylinderGeometry(0.11, 0.11, 0.06, 10).translate(0, -0.27, 0), new THREE.CylinderGeometry(0.006, 0.006, 0.12, 4).translate(0, 0.36, 0)]), new THREE.MeshStandardMaterial({ color: 0x18181c, roughness: 0.6 }), 96);
+    tm.rope = inst(new THREE.CylinderGeometry(0.012, 0.012, 1, 4).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 0.8 }), 48);
+    tm.lanPole = inst(mergeG([new THREE.CylinderGeometry(0.05, 0.06, 4.8, 8).translate(0, 2.4, 0), new THREE.CylinderGeometry(0.2, 0.22, 0.12, 10).translate(0, 0.06, 0)]), new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.7 }), 24, true);
+    // 光の玉(浮かぶ)と、まわりの光
+    tm.orb = tint(inst(new THREE.SphereGeometry(0.2, 14, 10), glowM(), 56), 56);
+    tm.orbHalo = tint(inst(new THREE.SphereGeometry(0.5, 14, 10), addM({ opacity: 0.28 }), 56), 56);
+    // さく(金属の枠 + テーマの色の幕)
+    tm.bar = inst(mergeG([new THREE.BoxGeometry(1.98, 0.05, 0.05).translate(0, 1.05, 0), new THREE.BoxGeometry(1.98, 0.05, 0.05).translate(0, 0.26, 0), new THREE.BoxGeometry(0.05, 1.05, 0.05).translate(-0.97, 0.55, 0), new THREE.BoxGeometry(0.05, 1.05, 0.05).translate(0.97, 0.55, 0), new THREE.BoxGeometry(0.06, 0.04, 0.62).translate(-0.97, 0.02, 0), new THREE.BoxGeometry(0.06, 0.04, 0.62).translate(0.97, 0.02, 0)]), metal, 48, true);
+    const pcv = document.createElement("canvas");
+    (pcv.width = 128), (pcv.height = 48);
+    {
+      const c = pcv.getContext("2d");
+      (c.fillStyle = "#fff"), c.fillRect(0, 0, 128, 48);
+      c.fillStyle = "#e9e9ee";
+      for (let i = 0; i < 8; i++) c.beginPath(), c.arc(8 + i * 16, 24, 5, 0, Math.PI * 2), c.fill();
+      c.fillStyle = "#fff";
+      c.fillRect(0, 0, 128, 5), c.fillRect(0, 43, 128, 5);
+    }
+    const pT = new THREE.CanvasTexture(pcv);
+    pT.encoding = THREE.sRGBEncoding;
+    tm.barPanel = tint(inst(new THREE.PlaneGeometry(1.9, 0.6).translate(0, 0.66, 0.035), new THREE.MeshStandardMaterial({ map: pT, roughness: 0.7, side: THREE.DoubleSide }), 48), 48);
+    // 舞う粒(花びら・光の粒): カメラのまわり 40m の箱の中を、ゆっくり落ちる・流れる(世界に止まっていて、走ると横を流れていく)
+    const NP = 300, pos = new Float32Array(NP * 3);
+    for (let i = 0; i < NP; i++) (pos[i * 3] = (rnd() - 0.5) * 40), (pos[i * 3 + 1] = rnd() * 16 - 4), (pos[i * 3 + 2] = (rnd() - 0.5) * 40);
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    // 粒の形: ふちがぼやけた丸
+    const dcv = document.createElement("canvas");
+    (dcv.width = 32), (dcv.height = 32);
+    {
+      const c = dcv.getContext("2d"), gr = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+      gr.addColorStop(0, "rgba(255,255,255,1)"), gr.addColorStop(0.45, "rgba(255,255,255,.9)"), gr.addColorStop(1, "rgba(255,255,255,0)");
+      (c.fillStyle = gr), c.fillRect(0, 0, 32, 32);
+    }
+    const dm = new THREE.PointsMaterial({ size: 0.16, map: new THREE.CanvasTexture(dcv), color: 0xffffff, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false });
+    // カメラのすぐそばを通る粒が、大きな丸に見えないように(画面の高さの 3.5% まで)
+    dm.onBeforeCompile = (sh) => (sh.vertexShader = sh.vertexShader.replace("#include <fog_vertex>", "gl_PointSize = min(gl_PointSize, scale * 0.07);\n#include <fog_vertex>"));
+    tm.dust = new THREE.Points(pg, dm);
+    (tm.dust.frustumCulled = false), (tm.dust.visible = false), (tm.dustP = pos), (tm.NP = NP), (tm.dust0 = false);
+    root.add(tm.dust);
+    return tm;
+  }
+  // 区間の門: 2本の柱(テーマの色)+ はり + 幕(区間の番号と名前)+ 柱の上の光
+  function mkSecGate(sc, i) {
+    const THREE = C.THREE, th = THEMES[sc.key], rd = C.Roads.ride(sc.a0 + 4);
+    if (!rd) return null;
+    const a = C.riderPos(sc.a0 + 4, -0.82), b = C.riderPos(sc.a0 + 4, rd.W - 0.98), span = Math.hypot(b.x - a.x, b.z - a.z);
+    if (!(span > 2)) return false;
+    const cv = document.createElement("canvas");
+    (cv.width = 1024), (cv.height = 192);
+    const c = cv.getContext("2d"), gr = c.createLinearGradient(0, 0, 1024, 0);
+    gr.addColorStop(0, th.ban[0]), gr.addColorStop(0.5, th.ban[1]), gr.addColorStop(1, th.ban[0]);
+    c.fillStyle = gr;
+    c.fillRect(0, 0, 1024, 192);
+    c.fillStyle = "rgba(255,255,255,.9)";
+    c.fillRect(0, 0, 1024, 9), c.fillRect(0, 183, 1024, 9);
+    (c.textAlign = "center"), (c.textBaseline = "middle"), (c.lineJoin = "round");
+    c.font = "italic 900 38px system-ui, sans-serif";
+    (c.lineWidth = 8), (c.strokeStyle = "rgba(10,6,30,.8)");
+    const t1 = `SECTION ${i + 1} / ${secs.length}`;
+    c.strokeText(t1, 512, 44), (c.fillStyle = "#fff"), c.fillText(t1, 512, 44);
+    c.font = "900 84px system-ui, sans-serif";
+    (c.lineWidth = 12), c.strokeText(th.name, 512, 122), c.fillText(th.name, 512, 122);
+    const tx = new THREE.CanvasTexture(cv);
+    (tx.encoding = THREE.sRGBEncoding), (tx.anisotropy = 4);
+    const banM = new THREE.MeshStandardMaterial({ map: tx, emissiveMap: tx, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.5, side: THREE.DoubleSide });
+    const postM = new THREE.MeshStandardMaterial({ color: th.c[0], roughness: 0.32, metalness: 0.35, emissive: th.c[0], emissiveIntensity: 0.22 });
+    const topM = new THREE.MeshBasicMaterial({ color: new THREE.Color(th.c[1]).convertSRGBToLinear().multiplyScalar(1.4), toneMapped: false });
+    const g = new THREE.Group();
+    g.userData.ends = [];
+    for (const sx of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 5.7, 12), postM);
+      post.position.set((sx * span) / 2, 2.85, 0);
+      const top = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), topM);
+      top.position.set((sx * span) / 2, 5.95, 0);
+      g.add(post, top);
+      const e = sx < 0 ? a : b;
+      g.userData.ends.push([e.x, e.z, post, top]); // カメラと自分の間に入ったら、その柱だけ消す
+    }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 0.4, 0.26, 0.26), postM);
+    beam.position.y = 5.55;
+    const bh = Math.min(1.6, (span - 0.5) * 0.19), ban = new THREE.Mesh(new THREE.PlaneGeometry(span - 0.5, bh), banM);
+    ban.position.y = 5.3 - bh / 2;
+    g.add(beam, ban);
+    g.position.set((a.x + b.x) / 2, Math.min(a.y, b.y), (a.z + b.z) / 2);
+    g.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
+    g.traverse((o) => o.isMesh && o.material !== topM && (o.castShadow = true));
+    G.root.add(g);
+    return g;
+  }
+  function drawTheme(s, t, real) {
+    const tm = G.tm, A = s.along, col = G.col, cp = C.camera.position;
+    if (!tm || !secs.length || !R[0]) return;
+    // 自分の選手がカメラから見えなくならないように: カメラと自分の間にある柱・のぼり・さくと、カメラのすぐ横を通る物は描かない
+    const me = R[0], mp = me.free ? null : C.riderPos(A, me.side), px = mp ? mp.x : me.fx, pz = mp ? mp.z : me.fz;
+    const vx = px - cp.x, vz = pz - cp.z, vl = vx * vx + vz * vz || 1;
+    const hide = (x, z, r, rc) => {
+      const dx = x - cp.x, dz = z - cp.z, u = (dx * vx + dz * vz) / vl;
+      if (dx * dx + dz * dz < rc * rc) return true;
+      if (u < 0 || u > 1.15) return false;
+      const qx = dx - vx * u, qz = dz - vz * u;
+      return qx * qx + qz * qz < r * r;
+    };
+    const night = !!(C.timeMode && C.timeMode() !== "day");
+    // 区間: 入ったら名前を出す(左上の箱にも)
+    const si = secs.indexOf(secOf(A));
+    if (si !== secIx) {
+      const th = THEMES[secs[si].key];
+      if (secIx >= 0 && si > secIx && cdT <= 0) secQ = [`SECTION ${si + 1}`, th.name, hexOf(th.c[0])];
+      secIx = si;
+      if (el && el.sec) (el.sec.textContent = `${si + 1}/${secs.length} ${th.name}`), (el.sec.style.color = hexOf(th.c[1]));
+    }
+    // 区間の名前は、「抜いた!」の大きな演出と重ならないように、それが終わってから出す
+    if (secQ && !(typeof Overtake !== "undefined" && Overtake.active())) shout(...secQ), snd("pass"), (secQ = null);
+    if (tm.night !== night) {
+      tm.night = night;
+      tm.orbHalo.material.opacity = night ? 0.3 : 0.1;
+      tm.ringGlow.material.opacity = night ? 0.55 : 0.4;
+      for (const k in tm.nobM) tm.nobM[k].emissiveIntensity = night ? (k === "neon" ? 0.95 : 0.5) : k === "neon" ? 0.4 : 0.15;
+    }
+    // 門(近づいたら作る)
+    for (let i = 1; i < secs.length; i++) {
+      const sc = secs[i], d = sc.a0 - A;
+      if (sc.gate === null && d < 330 && d > -30) sc.gate = mkSecGate(sc, i);
+      if (sc.gate) sc.gate.visible = d < 380 && d > -60;
+      if (sc.gate && sc.gate.visible) for (const e of sc.gate.userData.ends) e[2].visible = e[3].visible = !hide(e[0], e[1], 0.7, 2.2);
+    }
+    // 飾り(dI: いま見る範囲の始まり。コースへ戻る・やり直しで後ろへ戻ったときは、さかのぼる)
+    while (dI > 0 && deco[dI - 1].a > A - 50) dI--;
+    while (dI < deco.length && deco[dI].a < A - 50) {
+      const d = deco[dI++];
+      if (d.k === "fans") fansDown(d);
+    }
+    const cnt = { sakura: 0, neon: 0, matsuri: 0, sky: 0 };
+    let np = 0, nbo = 0, nr = 0, nf = 0, nl = 0, nro = 0, nlp = 0, no = 0, nb = 0;
+    for (let i = dI; i < deco.length; i++) {
+      const d = deco[i], rel = d.a - A;
+      if (rel > 340) break;
+      if (!d.st) decoPos(d);
+      if (d.st !== 1) continue;
+      const th = THEMES[d.T];
+      if (d.k === "nob") {
+        const m = tm.nob[d.T];
+        if (cnt[d.T] >= 16 || np >= 64 || hide(d.x, d.z, 1, 2.6)) continue;
+        // 布は、カメラの方へゆっくり向く(風で回るように)。いつも柱の、道の外の側に出す(走る所にかからない)
+        const fl = Math.hypot(d.x - cp.x, d.z - cp.z) || 1, ux = (d.x - cp.x) / fl, uz = (d.z - cp.z) / fl;
+        const o = (-uz * Math.sin(d.yaw) + ux * Math.cos(d.yaw)) * (d.r ? 1 : -1) > 0 ? 1 : -1, want = Math.atan2(-o * ux, -o * uz);
+        if (d.cy == null) d.cy = want;
+        d.cy += Math.atan2(Math.sin(want - d.cy), Math.cos(want - d.cy)) * Math.min(1, real * 2.5);
+        const yw = d.cy;
+        setX(tm.nobPole, np++, d.x, d.y, d.z, yw, 0, 0, 1, 1, 1);
+        setX(m, cnt[d.T]++, d.x, d.y, d.z, yw + Math.sin(t * 2.3 + d.ph) * 0.07, 0, Math.sin(t * 3.1 + d.ph) * 0.015, 1, 1, 1);
+      } else if (d.k === "bon" && nbo < 48 && !hide(d.x, d.z, 0.7, 2.2)) {
+        col.set(d.n % 2 ? th.c[1] : th.c[0]).convertSRGBToLinear().multiplyScalar(night ? 1.5 : 1.15);
+        tm.bonShade.setColorAt(nbo, col);
+        setX(tm.bonPost, nbo, d.x, d.y, d.z, d.yaw, 0, 0, 1, 1, 1);
+        setX(tm.bonShade, nbo++, d.x, d.y, d.z, d.yaw, 0, 0, 1, 1, 1);
+      } else if (d.k === "ring" && nr < 12) {
+        // 光が走る向きへ流れる
+        const pulse = Math.max(0, Math.sin(t * 5 - d.n * 0.9));
+        col.set(th.c[d.n % 2]).convertSRGBToLinear().multiplyScalar(0.9 + pulse * 0.9);
+        if (nf < 24) for (const [x, z] of [[d.ax, d.az], [d.bx, d.bz]]) tm.ringFoot.setColorAt(nf, col), setX(tm.ringFoot, nf++, x, d.y, z, d.yaw, 0, 0, 1, 1, 1);
+        tm.ring.setColorAt(nr, col);
+        // カメラが輪の足のすぐ横を通るときは、まわりの光をうすくする(画面をふさがない)
+        const dl = Math.min(Math.hypot(d.ax - cp.x, d.az - cp.z), Math.hypot(d.bx - cp.x, d.bz - cp.z));
+        tm.ringGlow.setColorAt(nr, col.multiplyScalar(Math.min(1, Math.max(0, (dl - 2) / 4))));
+        // 狭い道でも、てっぺんは 3.6m より上(選手や車に当たって見えない高さ)
+        const k = d.span / 2 + 0.2, ky = Math.max(k, 3.6);
+        setX(tm.ring, nr, d.x, d.y, d.z, d.yaw, 0, 0, k, ky, 1);
+        setX(tm.ringGlow, nr++, d.x, d.y, d.z, d.yaw, 0, 0, k, ky, 1);
+      } else if (d.k === "lan" && nlp < 24 && nl < 96 - 9) {
+        const top = 4.65, sag = Math.min(0.55, d.span * 0.045), nL = Math.max(4, Math.min(9, Math.round(d.span / 1.5)));
+        const dx = (d.bx - d.ax) / d.span, dz = (d.bz - d.az) / d.span, yAt = (u) => d.y + top - 4 * sag * u * (1 - u);
+        if (!hide(d.ax, d.az, 0.7, 2.2)) setX(tm.lanPole, nlp++, d.ax, d.y, d.az, d.yaw, 0, 0, 1, 1, 1);
+        if (!hide(d.bx, d.bz, 0.7, 2.2)) setX(tm.lanPole, nlp++, d.bx, d.y, d.bz, d.yaw, 0, 0, 1, 1, 1);
+        for (let k = 0; k < 4 && nro < 48; k++) {
+          const u0 = k / 4, u1 = (k + 1) / 4, um = (u0 + u1) / 2, y0 = yAt(u0), y1 = yAt(u1), len = d.span / 4;
+          setX(tm.rope, nro++, d.ax + dx * d.span * um, (y0 + y1) / 2, d.az + dz * d.span * um, d.yaw, 0, Math.atan2(y1 - y0, len), Math.hypot(len, y1 - y0), 1, 1);
+        }
+        for (let k = 0; k < nL; k++) {
+          const u = (k + 0.5) / nL, sw = Math.sin(t * 1.7 + d.ph + k * 0.7) * 0.07;
+          col.set(k % 2 ? 0xfff0dc : 0xff3a24).convertSRGBToLinear().multiplyScalar(night ? 1.45 : 1.1);
+          tm.lan.setColorAt(nl, col);
+          setX(tm.lan, nl, d.ax + dx * d.span * u, yAt(u) - 0.38, d.az + dz * d.span * u, d.yaw, sw, 0, 1, 1, 1);
+          setX(tm.lanCap, nl++, d.ax + dx * d.span * u, yAt(u) - 0.38, d.az + dz * d.span * u, d.yaw, sw, 0, 1, 1, 1);
+        }
+      } else if (d.k === "orb" && no < 56) {
+        // 頭の上 4m あたりに浮かぶ(カメラの横を通るときは、まわりの光を消す。昼は青と水色、夜は水色と星の黄色)
+        const y = d.y + 4.2 + Math.sin(t * 1.2 + d.ph) * 0.28, k = 1 + 0.14 * Math.sin(t * 3 + d.ph);
+        const fade = Math.min(1, Math.max(0, (Math.hypot(d.x - cp.x, y - cp.y, d.z - cp.z) - 3) / 8));
+        col.set(d.n % 4 < 2 ? (night ? th.c[1] : 0x4aa8ff) : night ? 0xfff0a0 : 0x8fe0ff).convertSRGBToLinear().multiplyScalar(night ? 1.6 : 1.1);
+        tm.orb.setColorAt(no, col), tm.orbHalo.setColorAt(no, col.multiplyScalar(fade));
+        setX(tm.orb, no, d.x, y, d.z, 0, 0, 0, 1, 1, 1);
+        setX(tm.orbHalo, no++, d.x, y, d.z, 0, 0, 0, k, k, k);
+      } else if (d.k === "fans") {
+        for (const b of d.bar) {
+          if (nb >= 48) break;
+          if (hide(b.x, b.z, 0.8, 2.2)) continue;
+          col.set(th.c[b.n % 2]);
+          tm.barPanel.setColorAt(nb, col);
+          setX(tm.bar, nb, b.x, b.y, b.z, b.yaw, 0, 0, 1, 1, 1);
+          setX(tm.barPanel, nb++, b.x, b.y, b.z, b.yaw, 0, 0, 1, 1, 1);
+        }
+        if (rel < 170 && rel > -40) fansUp(d, s.t);
+        if (d.ppl) {
+          // 選手が近いほど、よくはねる
+          const ex = Math.max(0, 1 - Math.abs(rel) / 45);
+          d.ppl.forEach((p, j) => {
+            const sp = d.spots[j];
+            p.obj.position.y = sp.y + Math.max(0, Math.sin(t * 7.5 + sp.ph)) * (0.02 + 0.08 * ex);
+          });
+        }
+      }
+    }
+    const set = (m, n, c) => ((m.count = n), (m.instanceMatrix.needsUpdate = true), c && n && m.instanceColor && (m.instanceColor.needsUpdate = true));
+    for (const k in tm.nob) set(tm.nob[k], cnt[k]);
+    set(tm.nobPole, np), set(tm.bonPost, nbo), set(tm.bonShade, nbo, 1), set(tm.ring, nr, 1), set(tm.ringGlow, nr, 1), set(tm.ringFoot, nf, 1);
+    set(tm.lanPole, nlp), set(tm.rope, nro), set(tm.lan, nl, 1), set(tm.lanCap, nl), set(tm.orb, no, 1), set(tm.orbHalo, no, 1), set(tm.bar, nb), set(tm.barPanel, nb, 1);
+    // 舞う粒(桜吹雪の区間は花びら、星くず・ネオンの区間は光の粒)
+    const th = THEMES[secs[Math.max(0, secIx)].key], cam = cp, P = tm.dustP;
+    tm.dust.visible = !!th.dust;
+    if (tm.dust.visible) {
+      tm.dust.material.color.setRGB(th.dust[0], th.dust[1], th.dust[2]);
+      tm.dust.material.size = th.size;
+      tm.dust.material.opacity = night && th !== THEMES.sakura ? 1 : 0.9;
+      const wrap = (v, c, h) => c + ((((v - c + h) % (2 * h)) + 2 * h) % (2 * h)) - h;
+      for (let i = 0; i < tm.NP; i++) {
+        const j = i * 3;
+        P[j] = wrap(P[j] + Math.sin(t * 0.7 + i) * real * 0.7 + real * 0.4, cam.x, 20);
+        P[j + 1] = wrap(P[j + 1] - th.fall * real * (0.6 + (i % 5) * 0.18), cam.y + 3, 8);
+        P[j + 2] = wrap(P[j + 2] + Math.cos(t * 0.6 + i * 1.3) * real * 0.7, cam.z, 20);
+      }
+      tm.dust.geometry.attributes.position.needsUpdate = true;
+    }
+  }
+
+  // ---------- アイテムを決める(後ろの人ほど強いもの。自分もほかの選手も、同じ決まりで引く) ----------
+  // 順位(rk)と、先頭との差(gap m)の両方で決める。
+  // 1) 一発逆転のアイテム(アシスト列車・峠おろし・逆風)が出る割合(bigP) = 差の重み × 順位の重み。1位・2位には出ない。
+  //    差の重み: 先頭から 30m までは 0。そこから増えて、220m で頭打ち。順位の重み(頭打ちの高さ): 3位 32% 〜 最下位 78%。
+  //    だから、最下位でも先頭のすぐ後ろなら出ない(50m 差で約5%)。大きく離された最下位なら、4回に3回は逆転アイテム
+  // 2) 出なかったときは、ふつうのアイテム。上位ほど守り(ベスト・コーン)、下位ほどダッシュ(追い風・スリップストリーム)が多い
+  const BIGW = { train: 0.45, jet: 0.3, head: 0.25 };
+  function bigP(rk, gap) {
+    if (rk < 3 || R.length < 4) return 0;
+    const n = Math.max(0, Math.min(1, ((gap || 0) - 30) / 190));
+    return Math.pow(n, 1.2) * (0.32 + (0.46 * (rk - 3)) / Math.max(1, R.length - 3));
+  }
+  function choose(rk, gap) {
+    if (rnd() < bigP(rk, gap)) {
+      let x = rnd();
+      for (const k of BIGK) if ((x -= BIGW[k]) <= 0) return k;
+      return BIGK[0];
+    }
     const q = (rk - 1) / Math.max(1, R.length - 1); // 0=1位、1=最下位
     const w = { wind: 0.8 + 4 * q, gel: 2 + q, draft: rk === 1 ? 0 : 0.3 + 4 * q, splash: rk === 1 ? 0.4 : 2 + q, cone: 3 - 2 * q, vest: 3 - 2.2 * q };
     let sum = 0;
-    for (const k of KEYS) sum += w[k];
+    for (const k of SMALLK) sum += w[k];
     let x = rnd() * sum;
-    for (const k of KEYS) if ((x -= w[k]) <= 0) return k;
+    for (const k of SMALLK) if ((x -= w[k]) <= 0) return k;
     return "wind";
   }
   function rankOf(r) {
@@ -675,7 +1774,7 @@ const Race = (() => {
 
   // 当たった(水しぶき・コーン・ぶつかった)。ベストがあれば1回だけ防ぐ
   function hit(r, kind, by) {
-    if (r.crash || r.invT > 0) return false;
+    if (r.crash || r.invT > 0 || r.towT > 0) return false; // アシスト列車に引かれている間は、当たらない
     if (r.shieldT > 0) {
       r.shieldT = 0;
       if (near(r)) burst(r, "vest");
@@ -687,6 +1786,7 @@ const Race = (() => {
     r.wobT = kind === "splash" ? 1.4 : 1.0;
     r.spinT = 1; // 自転車がくるっと回る(約1秒)
     r.spinDir = rnd() < 0.5 ? -1 : 1;
+    if (r.item && rnd() < 0.5) dropItem(r, false); // 当たると、半分の割合で持っていたアイテムを落とす
     const item = ITEMS[kind === "splash" ? "splash" : "cone"], sn = (x) => (x.kind === "rival" ? short(x.name) : x.name);
     if (near(r)) burst(r, kind), burst(r, "spark"), burst(r, "dust"), burst(r, "star"), wave(r, kind === "splash" ? 0x6fd0ff : 0xff7ac0);
     // 順位表: 当たった選手の行が光る。下に「だれ → だれ に 何が命中」
@@ -736,9 +1836,46 @@ const Race = (() => {
     } else if (k === "vest") {
       r.shieldT = 14;
       if (isMe(r)) snd("shield"), pop("ウインドベスト!", "#7dffb0");
+    } else if (k === "train") {
+      // アシスト列車: チームの3人の列が前に出て、高速で引いてくれる(最高 72km/h。角は自動で落とす)。先頭との差が大きいほど長い(5〜15秒)。その間は、当たらない・落車しない
+      r.towT = r.towT0 = Math.max(5, Math.min(15, 4 + gapLead(r) / 22));
+      (r.wobT = 0), (r.headT = 0);
+      if (isMe(r)) snd("jack"), shout("アシスト列車!", `チームの列が ${r.towT.toFixed(0)}秒 引いてくれる`, "#ffd23d");
+    } else if (k === "jet") {
+      // 峠おろし: 8秒の強い追い風(ふつうのダッシュより速い: +2.5 m/s)。横風に流されない
+      r.jetT = 8;
+      r.boostT = Math.max(r.boostT, 8);
+      if (isMe(r)) snd("boost"), shout("峠おろし!", "8秒の強い追い風", "#7dffb0");
+    } else if (k === "head") {
+      // 逆風: 自分より前の全員に向かい風。先頭がいちばん強く長い(6秒・20km/hまで落ちる)、すぐ前の人は弱く短い(4.5秒)。ベストで防げる
+      const tg = R.filter((o) => o !== r && !o.done && o.along > r.along + 1).sort((a, b) => b.along - a.along);
+      tg.forEach((o, j) => headHit(o, r, 1 - 0.5 * (tg.length > 1 ? j / (tg.length - 1) : 0)));
+      if (isMe(r)) snd("boost"), shout("逆風!", tg.length ? `前の ${tg.length}人に向かい風` : "前にだれもいない…", "#9fb4ff");
+    }
+    // 逆転アイテムは、だれが使ったかを、順位表(行が金色に光って ★)と知らせで出す(自分が使ったときも)
+    if (ITEMS[k].big) {
+      const nm = isMe(r) ? "YOU" : r.kind === "rival" ? short(r.name) : r.name;
+      feed(`★ ${nm} が ${ITEMS[k].name}!`, ITEMS[k].col);
+      rowFx(r, "★", "#ffb020");
+      if (!isMe(r)) pop(`★ ${nm}: ${ITEMS[k].name}!`, ITEMS[k].col), snd("jack", 0.35);
     }
     if (!isMe(r) && near(r) && C.ticker && (k === "splash" || k === "cone" || k === "draft")) C.ticker(`${r.name}: ${ITEMS[k].name}`, "opp");
     return true;
+  }
+  function headHit(o, by, st) {
+    if (o.towT > 0 || o.crash) return;
+    if (o.shieldT > 0) {
+      o.shieldT = 0;
+      if (near(o)) burst(o, "vest");
+      if (isMe(o)) snd("shield"), pop("ベストが逆風を防いだ!", "#7dffb0");
+      return;
+    }
+    (o.headT = 3 + 3 * st), (o.headK = st), (o.boostT = 0), (o.jetT = 0), (o.sprOn = false);
+    rowFx(o, "≋");
+    if (isMe(o)) {
+      const nm = by.kind === "rival" ? short(by.name) : by.name;
+      shout("向かい風!", `${nm}の逆風 ${o.headT.toFixed(0)}秒`, "#9fb4ff"), snd("down");
+    }
   }
   function throwAt(r, t) {
     const sh = shots.find((x) => !x.on) || (shots.length < 6 ? (shots[shots.length] = { on: false }) : null);
@@ -805,10 +1942,13 @@ const Race = (() => {
     autoMe = !!s.auto && !manual;
     M.drift = !!(input.d || input.gd) && !assist && !autoMe && !M.crash && s.v > 4;
     // ハンドル補助なし: 道の線にしばられず、自由に走る(場所と向き)。補助あり・自動: 道の線に沿って、横の位置だけ動かす
-    if (!assist && !autoMe) freeStep(M, dt, u, s);
+    // アシスト列車に引かれている間は、道の線に沿って自動で運ばれる(ハンドルを切らなければ、車・人もよける)
+    const towed = M.towT > 0;
+    if (!assist && !autoMe && !towed) freeStep(M, dt, u, s);
     else {
       M.free = false;
       if (M.crash) slide(M, dt);
+      else if (towed && u === 0 && !autoMe) plan(M, dt), steer(M, dt, null, false);
       else if (M.magT > 0 && M.mag && u === 0) (M.tSide = sideOf(M.mag)), steer(M, dt, null, false);
       else if (autoMe) plan(M, dt), steer(M, dt, null, false);
       else steer(M, dt, u, false);
@@ -829,6 +1969,7 @@ const Race = (() => {
     if (M.free && M.side !== side0) (M.fx -= M.rtz * (M.side - side0)), (M.fz += M.rtx * (M.side - side0)), (M.sideV = 0);
     for (const r of R) bumpTraffic(r, dt, s);
     pickups(s);
+    gimStep(s, dt);
     // 投げたボトル
     for (const sh of shots) {
       if (!sh.on) continue;
@@ -862,6 +2003,9 @@ const Race = (() => {
       if (r.stumT > 0) r.stumT -= dt;
       if (r.curbT > 0) r.curbT -= dt;
       if (r.hopT > 0) r.hopT -= dt;
+      if (r.jetT > 0) r.jetT -= dt;
+      if (r.headT > 0) r.headT -= dt;
+      if (r.towT > 0 && (r.towT -= dt) <= 0 && isMe(r)) pop("列車が離れた。ここからは自分の脚で!", "#ffd23d");
       if (r.crash && (r.crash.t += dt) >= r.crash.T) crashEnd(r);
       if (r.shieldT > 0) r.shieldT -= dt;
       if (r.wobT > 0) r.wobT -= dt;
@@ -893,10 +2037,13 @@ const Race = (() => {
           const d = o.along - r.along;
           if (d > 0.8 && d < 7 && Math.abs(o.side - r.side) < 0.7) {
             r.drafting = true;
+            // トレイン: 前の選手も、だれかの後ろについている(3人以上の列)。空気の抵抗がさらに減り、たまるのも速い
+            r.train = o.drafting ? Math.min(4, (o.train || 1) + 1) : 1;
             break;
           }
         }
-      r.draftT = r.drafting ? r.draftT + dt : Math.max(0, r.draftT - dt * 0.8);
+      if (!r.drafting) r.train = 0;
+      r.draftT = r.drafting ? r.draftT + dt * (r.train >= 2 ? 1.4 : 1) : Math.max(0, r.draftT - dt * 0.8);
       if (r.draftT >= 1.5) {
         r.draftT = 0;
         r.draftCD = 3;
@@ -909,7 +2056,11 @@ const Race = (() => {
     // 自分のアイテムのルーレット
     if (rollT > 0) {
       rollT -= dt;
-      if (rollT <= 0) (M.item = rollPick), (rollPick = null), snd("got");
+      if (rollT <= 0) {
+        (M.item = rollPick), (rollPick = null);
+        if (rollBig) snd("jack"), pop(`★ 逆転チャンス! ${ITEMS[M.item].name}`, ITEMS[M.item].col);
+        else snd("got");
+      }
     }
     // ほかの選手のアイテム
     for (let i = 1; i < R.length; i++) aiItem(R[i], s, dt);
@@ -962,7 +2113,7 @@ const Race = (() => {
     CTL.ped = s.auto || s.pedal ? 1 : 0;
     CTL.brake = !!s.brake;
     CTL.sprint = !!s.sprint && !autoMe;
-    CTL.auto = assist || autoMe;
+    CTL.auto = assist || autoMe || M.towT > 0;
     CTL.free = !CTL.auto; // 自由に走るときは、ここでは速さだけ決める(場所は freeStep が進める)
     CTL.vmax = 99;
     M.pwK = 1;
@@ -996,14 +2147,17 @@ const Race = (() => {
     }
     r.P = P;
     const slip = r.drafting && r.draftCD <= 0;
-    let a = (P * (1 + B.low * Math.max(0, 1 - r.v / 11))) / Math.max(r.v, 1.2) / B.mass - (0.6 * B.cda * ps.cda * (slip ? 0.8 : 1) * r.v * r.v) / B.mass - (r.v > 0.05 ? 0.049 : 0) - 9.81 * (g / 100);
+    let a = (P * (1 + B.low * Math.max(0, 1 - r.v / 11))) / Math.max(r.v, 1.2) / B.mass - (0.6 * B.cda * ps.cda * (slip ? (r.train >= 2 ? 0.72 : 0.8) : 1) * (r.tailT > 0 ? 0.65 : 1) * r.v * r.v) / B.mass - (r.v > 0.05 ? 0.049 : 0) - 9.81 * (g / 100);
     if (c.brake) a -= 4.5;
     if ((r.cvT -= dt) <= 0) (r.cvT = 0.1), (r.cv = C.cornerV(r.along, r.side) * B.gripV);
     // 自動でブレーキをかける人(ハンドル補助あり・ほかの選手)は、曲がれる速さをこえてまでダッシュしない
     let vmax = c.vmax;
     if (c.auto) vmax = Math.min(vmax, r.cv * RAIL * 0.94 * r.mist);
-    const room = r.v < vmax - 0.3;
-    if (r.boostT > 0 && r.v < B.boostV && room) a += 6;
+    // 向かい風(逆風を受けた): 速さの上限が下がる(先頭にいた人ほど低い: 20〜30km/h)。ダッシュもできない
+    if (r.headT > 0) vmax = Math.min(vmax, 11 - 5.5 * r.headK);
+    const room = r.v < vmax - 0.3, tow = r.towT > 0;
+    // ダッシュ。アシスト列車は、こがなくても強く引かれる(72km/hまで)。峠おろしは、ふつうのダッシュより速い
+    if ((r.boostT > 0 || tow) && r.v < (tow ? 20 : r.jetT > 0 ? B.boostV + 2.5 : B.boostV) && room && !(r.headT > 0)) a += tow ? 9 : 6;
     if (r.magT > 0 && r.mag && r.v < B.boostV - 1 && room) a += 3;
     if (slip) a += 0.3;
     if (r.wobT > 0) a -= 1.2;
@@ -1033,7 +2187,7 @@ const Race = (() => {
       M.fom = 0;
     } else {
       M.uS += (u - M.uS) * Math.min(1, dt * 9);
-      const wmax = Math.min(2.3 * B.steer * POS[M.pos ? 1 : 0].steer, (GRIP * 0.75 * B.grip * (M.drift ? 1.35 : 1) * (M.wobT > 0 ? 0.8 : 1)) / Math.max(M.v, 0.5));
+      const wmax = Math.min(2.3 * B.steer * POS[M.pos ? 1 : 0].steer, (GRIP * 0.75 * B.grip * (M.drift ? 1.35 : 1) * (M.wobT > 0 ? 0.8 : 1) * (M.slickT > 0 ? 0.6 : 1)) / Math.max(M.v, 0.5));
       M.fom = M.uS * wmax;
       M.fyaw += M.fom * dt;
       // グリップいっぱいで曲がっている間は、タイヤが鳴って、砂ぼこりが出る
@@ -1212,7 +2366,7 @@ const Race = (() => {
   // 落車・コースアウト。kind: "out"(道の外へ出た)/"car"(車にぶつかった)。dir: はじかれる向き(+1 = 右)。
   // 2〜3秒は動けない。そのあと、道の中へ戻って(コースアウト)・その場で乗り直して(落車)、少しの間は点滅して当たらない
   function crashStart(r, kind, dir) {
-    if (r.crash || r.invT > 0 || r.done) return false;
+    if (r.crash || r.invT > 0 || r.done || (r.towT > 0 && kind !== "lift")) return false;
     if (kind === "car" && r.shieldT > 0) {
       r.shieldT = 0;
       r.invT = 0.8;
@@ -1234,6 +2388,7 @@ const Race = (() => {
       return true;
     }
     Object.assign(r, { boostT: 0, magT: 0, mag: null, wobT: 0, sprOn: false, draftT: 0, drift: false, driftT: 0, under: 0 });
+    dropItem(r, true); // 落車・コースアウト: 持っていたアイテムを道に落とす(後ろの人が拾える)
     if (near(r)) burst(r, "dust"), burst(r, "spark"), burst(r, "star");
     if (isMe(r)) {
       shakeT = 0.8;
@@ -1302,7 +2457,8 @@ const Race = (() => {
   function passed(r, s) {
     const rk = rankOf(R[0]);
     snd("pass");
-    if (s.speedX > 2 || passCD > 0 || (typeof Overtake !== "undefined" && Overtake.active())) {
+    // 大きな文字(区間の名前・CRASH! など)が出ている間は、小さな知らせだけ(文字が重ならないように)
+    if (s.speedX > 2 || passCD > 0 || shoutT > 0 || (typeof Overtake !== "undefined" && Overtake.active())) {
       pop(`${r.name}を抜いた! ${rk}位`, "#7fe0ff");
       return;
     }
@@ -1350,7 +2506,9 @@ const Race = (() => {
       if (d > 0 && d < 2.1 && Math.abs(o.side - r.side) < 0.5) vmax = Math.min(vmax, Math.max(0, o.v + (d - 1.7) * 2));
     }
     // 速さの上限(ペース合わせ): いたい場所より前にいる間だけ。後ろにいる間は、上限なし(自分の力で追いつく)。ゴール前 400m は、少しゆるめる
-    if (!me.done && e > 0) {
+    // アシスト列車に引かれている選手は、いたい場所に着いたら列車が離れる(それより前へは運ばれない)
+    if (r.towT > 0 && e > 6) r.towT = Math.min(r.towT, 0.3);
+    if (!me.done && e > 0 && !(r.towT > 0)) {
       const vr = Math.max(6.5, vRef, s.v), lead = D.lead + (L - r.along < 400 ? 0.05 : 0);
       vmax = Math.min(vmax, Math.max(5, vr * (lead - D.fall * Math.min(1, e / 60))));
     }
@@ -1385,6 +2543,8 @@ const Race = (() => {
       return;
     }
     if (r.eT > 20) return; // いたい場所よりずっと前にいる間は、スプリントしない
+    // 区間スプリントの中: スタミナがあれば、思い切りのいい選手ほど全力で(区間賞をねらう)
+    if (r.zoneG && r.st > 0.5 && rnd() < (0.25 + 0.5 * r.aggr) * D.spr) return void ((r.sprOn = true), (r.sprT = 4 + 4 * r.aggr));
     let p = 0;
     const a = aheadOf(r, 22), b = behindOf(r, 9);
     if (a && r.st > 0.6 - 0.25 * r.aggr) p = 0.1 + 0.2 * r.aggr;
@@ -1436,6 +2596,21 @@ const Race = (() => {
           if (r.draftCD <= 0 && r.aggr > 0.35 && Math.abs(a.side - r.side) < 2.2) t = a.side;
         }
       } else r.passDir = 0;
+    }
+    // 仕掛け: 補給所(スタミナが減った選手・アイテムのない選手は、左の端へ寄って受け取る)・落とし物(アイテムのない選手は拾いに行く)・
+    // 水たまり(思い切りのいい選手のほかは、よける)。工事の車線規制は、lims で左の端を右へ寄せてある
+    if (!aim && gims.length) {
+      while (r.gi < gims.length && gims[r.gi].along + gims[r.gi].len + 6 < r.along) r.gi++;
+      for (let k = r.gi; k < gims.length && gims[k].along < r.along + 45; k++) {
+        const g = gims[k], p0 = g.pts[0];
+        if (!g.ok || !p0) continue;
+        if (g.type === "feed" && !g.st.got.has(r) && (r.st < 0.75 || !r.item) && r.along < g.along + g.len - 4) t = -0.3;
+        else if (g.type === "puddle" && r.aggr < 0.8 && p0.a + 2 > r.along && Math.abs(t - p0.s) < 1.5) t = p0.s + (t >= p0.s ? 1.6 : -1.6);
+      }
+      if (!r.item) for (const o of loose) if (o.until > s.t && o.along > r.along + 1 && o.along < r.along + 30 && !(o.from === r && s.t < o.safe)) {
+        t = o.side;
+        break;
+      }
     }
     // 競り合い: 強気な選手は、横にならんだ相手へ自分から寄せていく(ときどき。1.6秒)。弱気な選手・スタミナのない選手は、ふれたら離れる
     if (!aim && (r.leanCD -= dt) <= 0) {
@@ -1510,7 +2685,7 @@ const Race = (() => {
     if (vc < 90) {
       // その場所を曲がるのに要る横の力(曲がれる速さ vc のとき、ちょうど GRIP)と、いまのグリップの差だけ、外へ流れる
       const need = GRIP * (r.v / (vc * RAIL)) * (r.v / (vc * RAIL)), sg = r.kr > 0 ? 1 : -1;
-      const grip = GRIP * B.grip * (1 + 0.2 * Math.max(0, (want / vmax) * sg)) * (r.drift ? 1.3 : 1) * (r.wobT > 0 ? 0.85 : 1);
+      const grip = GRIP * B.grip * (1 + 0.2 * Math.max(0, (want / vmax) * sg)) * (r.drift ? 1.3 : 1) * (r.wobT > 0 ? 0.85 : 1) * (r.slickT > 0 ? 0.6 : 1);
       const ex = need - grip;
       if (ex > 0) (r.under = ex), (want -= sg * Math.min(6, ex * 0.5));
     }
@@ -1569,6 +2744,7 @@ const Race = (() => {
     l.shoveT = 1.6;
     l.sprOn = false;
     mulV(l, 0.86);
+    dropItem(l, false); // 競り負け: 持っていたアイテムを落とす
     w.boostT = Math.max(w.boostT, 0.6);
     w.duelT = l.duelT = 1.2;
     w.nWin = (w.nWin || 0) + 1;
@@ -1651,10 +2827,11 @@ const Race = (() => {
           c.openT = s.t; // ふたが開いて、光って消える
           if (!isMe(r) && near(r)) burst(r, "pick");
           if (isMe(r)) {
-            if (!r.item && rollT <= 0) (rollT = 1.0), (rollPick = rig || choose(rankOf(r))), (rig = null), (r.useT = 1.5 + rnd() * 2);
+            // 逆転アイテムを引いたときは、ルーレットが長く、最後は逆転アイテムだけが回る(「当たり」と分かる)
+            if (!r.item && rollT <= 0) (rollPick = rig || choose(rankOf(r), gapLead(r))), (rollBig = !!ITEMS[rollPick].big), (rollT = rollBig ? 2.1 : 1.0), (rig = null), (r.useT = 1.5 + rnd() * 2);
             snd("pick");
             if (near(r)) burst(r, "pick");
-          } else if (!r.item) (r.item = choose(rankOf(r))), (r.useT = (0.6 + rnd() * 2) * D.wait), (r.holdT = 0);
+          } else if (!r.item) (r.item = choose(rankOf(r), gapLead(r))), (r.useT = (0.6 + rnd() * 2) * D.wait), (r.holdT = 0);
           break;
         }
       }
@@ -1700,7 +2877,9 @@ const Race = (() => {
       go = (!!b && r.along - b.along > 3 && Math.abs(b.side - r.side) < 1.3) || late;
     } else if (k === "vest") {
       go = shots.some((sh) => sh.on && sh.to === r) || (rankOf(r) <= 2 && r.holdT > 2) || r.holdT > 8;
-    }
+    } else if (k === "train") go = gapLead(r) > 30 || r.holdT > 4;
+    else if (k === "jet") go = (r.cv > r.v + 2.5 && r.boostT <= 0) || r.holdT > 8;
+    else if (k === "head") go = R.filter((o) => o !== r && !o.done && o.along > r.along + 2 && o.along < r.along + 160).length >= 2 || r.holdT > 7;
     if (!go) return;
     use(r);
     if (mine) r.useT = 1.5;
@@ -1725,7 +2904,7 @@ const Race = (() => {
     const t = performance.now() / 1000;
     const M = R[0];
     // ほかの選手を置く(近くの人だけ。影は40m以内だけ)
-    const blink = (r) => r.invT > 0 && !r.crash && Math.floor(t * 14) % 2 === 0; // 復帰の直後は点滅(その間は当たらない)
+    const blink = (r) => r.invT > 0 && !r.crash && Math.floor(t * 15) % 3 === 0; // 復帰の直後は点滅(その間は当たらない)。消えるのは3回に1回(見失わない)
     C.me.g.visible = !blink(M);
     C.rival.g.visible = !blink(R[1]);
     for (let i = 2; i < R.length; i++) {
@@ -1749,6 +2928,36 @@ const Race = (() => {
       if (b) b.grip = r.posK;
     }
     C.me.cadO = GEAR.cad * 0.10472; // 自分の脚は、ギアから計算したケイデンスで回す(rad/秒)
+    // アシスト列車: 引いてくれる3人(自分が引かれているときは自分の前。そうでなければ、近くで引かれている選手の前)
+    {
+      let tw = M.towT > 0 ? M : null;
+      if (!tw) for (const r of R) if (r.towT > 0 && near(r)) tw = tw || r;
+      if (tw && !G.tow) {
+        G.tow = [0, 1, 2].map(() => {
+          const b = C.makeBiker(0xf4f6fa, 0xffc83d);
+          kit(b, { acc: 0xffffff, kit: 0xffc83d });
+          mergeStatic(b);
+          b.g.traverse((o) => o.isMesh && (o.castShadow = true));
+          G.root.add(b.g);
+          return b;
+        });
+      }
+      if (G.tow)
+        G.tow.forEach((b, k) => {
+          b.g.visible = !!tw;
+          if (!tw) return;
+          C.placeBiker(b, Math.min(C.routeLen(), tw.along + 1.9 * (k + 1)), tw.side + Math.sin(t * 1.3 + k) * 0.06, real * s.speedX, s.paused ? 0 : tw.v, !s.paused);
+          (b.sp = true), (b.grip = 1);
+        });
+      // 向かい風を受けている選手: 前から風の粒が当たる
+      if (!s.paused)
+        for (const r of R) {
+          if (!(r.headT > 0) || !near(r) || rnd() > real * 26) continue;
+          const q = C.riderPos(r.along, r.side);
+          posOf(r, G.v3);
+          emit(G.v3.x + q.tx * 2.4 + (rnd() - 0.5), G.v3.y + 0.4 + rnd() * 1.2, G.v3.z + q.tz * 2.4 + (rnd() - 0.5), "splash", -q.tx * 2, -q.tz * 2);
+        }
+    }
     leanAdd(M, C.me, real, s.v);
     leanAdd(R[1], C.rival, real, s.paused ? 0 : R[1].v);
     C.rival.sp = R[1].boostT > 0 || (R[1].sprOn && R[1].st > 0.02);
@@ -1770,6 +2979,9 @@ const Race = (() => {
     }
     drawCaps(s, t);
     drawBends(s, t);
+    drawGims(s, t);
+    if (shoutT > 0) shoutT -= real;
+    drawTheme(s, t, s.paused ? 0 : real);
     drawPads(s, t);
     drawCones(s, t);
     drawShots(s);
@@ -1899,7 +3111,7 @@ const Race = (() => {
   const carHalf = (e) => (e.obj && e.obj.userData.size ? e.obj.userData.size[1] / 3 : 0.85);
   function bumpTraffic(r, dt, s) {
     if (r.hitCD > 0) return void (r.hitCD -= dt);
-    if (r.crash || r.invT > 0 || r.done) return;
+    if (r.crash || r.invT > 0 || r.done || r.towT > 0) return;
     const me = isMe(r);
     for (const e of C.Traffic.list()) {
       const fw = e.along - r.along;
@@ -2503,6 +3715,7 @@ body.rc .bd{display:none!important}
 .rc-pbox .d small{font-size:.7rem;margin-left:3px}
 .rc-pbar{height:5px;margin:5px 0 4px;background:rgba(255,255,255,.18);border-radius:3px;overflow:hidden}
 .rc-pbar u{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffb020,#ff5fa8);border-radius:3px}
+.rc-pbox .sec{font-size:.7rem;font-weight:900;margin-top:2px;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.6)}
 .rc-pbox .tm{font-size:1rem;font-weight:800;font-variant-numeric:tabular-nums}
 .rc-slotw{left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);display:grid;justify-items:center;gap:3px;pointer-events:none}
 .rc-slot{position:relative;width:84px;height:84px;display:grid;place-items:center;border-radius:22px;background:radial-gradient(circle at 50% 35%,rgba(40,52,80,.9),rgba(8,12,22,.85));border:3px solid rgba(255,255,255,.55);box-shadow:0 6px 20px rgba(0,0,0,.45),inset 0 0 18px rgba(120,200,255,.25);color:#7fe0ff;overflow:hidden}
@@ -2510,6 +3723,10 @@ body.rc .bd{display:none!important}
 .rc-slot.roll .rc-ic{animation:rc-sp .12s linear infinite}
 .rc-slot.has{border-color:currentColor;box-shadow:0 0 22px currentColor,inset 0 0 18px currentColor;animation:rc-gl 1.2s ease-in-out infinite}
 .rc-slot.got{animation:rc-got .35s ease-out}
+.rc-slot.big{border-color:#ffd23d;box-shadow:0 0 30px #ffd23d,inset 0 0 22px #ffb020;animation:rc-bigp .32s ease-in-out infinite alternate}
+.rc-slot.big.jack{animation:rc-jack 1.1s cubic-bezier(.2,1.6,.4,1),rc-bigp .32s ease-in-out 1.1s infinite alternate}
+@keyframes rc-bigp{to{box-shadow:0 0 48px #fff3a0,inset 0 0 30px #ffd23d;transform:scale(1.07)}}
+@keyframes rc-jack{0%{transform:scale(2) rotate(-9deg)}30%{transform:scale(.9) rotate(3deg)}52%{transform:scale(1.14)}100%{transform:scale(1)}}
 .rc-iname{font-size:.72rem;font-weight:800}
 .rc-key{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 6px;font:800 .7rem/1 system-ui;border-radius:5px;background:linear-gradient(180deg,#3a4152,#232834);border:1px solid #59627a;border-bottom-width:3px;color:#fff}
 .rc-list{position:relative;width:190px;margin-top:6px;pointer-events:none}
@@ -2597,6 +3814,9 @@ body.rc .bd{display:none!important}
 .rc-list .row .fx{position:absolute;right:-22px;top:1px;width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:#ff4f7a;color:#fff;font-size:.74rem;font-weight:900;text-decoration:none;opacity:0;box-shadow:0 0 10px #ff4f7a}
 .rc-list .row.hitfx{animation:rc-rowhit 1.5s ease-out}
 .rc-list .row.hitfx .fx{animation:rc-rowfx 1.8s ease-out}
+.rc-list .row.bigfx{animation:rc-rowbig 2.4s ease-out}
+.rc-list .row.bigfx .fx{animation:rc-rowfx 2.6s ease-out}
+@keyframes rc-rowbig{0%,24%,48%{background:rgba(255,190,40,.95);box-shadow:0 0 18px #ffd23d}12%,36%{background:rgba(255,250,200,.95)}100%{}}
 @keyframes rc-rowhit{0%,30%,60%{background:rgba(255,80,120,.95);box-shadow:0 0 14px #ff4f7a}15%,45%{background:rgba(255,220,120,.95)}100%{}}
 @keyframes rc-rowfx{0%{opacity:0;transform:scale(2)}15%{opacity:1;transform:scale(1)}80%{opacity:1}100%{opacity:0}}
 .rc-feed{position:absolute;left:0;width:210px;display:grid;gap:3px;pointer-events:none}
@@ -2609,6 +3829,12 @@ body.rc .bd{display:none!important}
 .rc-optb button{padding:9px 8px;border-radius:10px;border:1px solid rgba(127,224,255,.6);background:rgba(20,40,60,.85);color:#fff;font:inherit;font-weight:800;font-size:.86rem;cursor:pointer;pointer-events:auto}
 .rc-optb button small{display:block;font-weight:400;font-size:.66rem;opacity:.7}
 .rc-optb button.rb{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.08)}
+.rc-zone{left:50%;top:calc(202px + env(safe-area-inset-top));transform:translateX(-50%);padding:5px 16px;border-radius:12px;background:linear-gradient(90deg,rgba(255,140,40,.94),rgba(255,61,122,.94));border:2px solid rgba(255,255,255,.7);font-weight:900;font-size:1rem;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums;z-index:6}
+.rc-zone small{font-weight:700;margin-left:10px;color:#fff;font-size:.74rem}
+.rc-miss{left:10px;top:calc(120px + env(safe-area-inset-top));max-width:min(72vw,380px);padding:6px 12px;border-radius:10px;background:rgba(8,12,22,.82);border-left:4px solid #7dffb0;font-size:.82rem;font-weight:800;pointer-events:none}
+.rc-miss b{color:#7dffb0;margin-right:4px}
+.rc-miss em{font-style:normal;color:#ffd23d;margin-left:8px;font-variant-numeric:tabular-nums}
+@media (max-width:899px){.rc-zone{top:calc(214px + env(safe-area-inset-top));font-size:.8rem}.rc-miss{top:calc(108px + env(safe-area-inset-top));font-size:.72rem}}
 .rc-shout{left:50%;top:21%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;white-space:nowrap;z-index:7}
 .rc-shout.in{animation:rc-sh 1.6s ease-out both}
 .rc-shout b{display:block;font-size:min(13vw,104px);font-weight:900;font-style:italic;line-height:1;-webkit-text-stroke:4px #1a0a2a;text-shadow:0 7px 0 #1a0a2a,0 0 36px currentColor;letter-spacing:.02em}
@@ -2676,7 +3902,7 @@ body.rc .bd{display:none!important}
       (parent || hud).appendChild(d);
       return d;
     };
-    const prog = mk("rc-prog", "rc-prog", `<button class="rc-gear" type="button" title="設定" aria-label="設定">⚙</button><div class="rc-pbox"><div class="k">ゴールまで</div><div class="d"><span id="rc-rem">0.00</span><small>km</small></div><div class="rc-pbar"><u id="rc-pb"></u></div><div class="tm" id="rc-tm">0:00.00</div></div>`);
+    const prog = mk("rc-prog", "rc-prog", `<button class="rc-gear" type="button" title="設定" aria-label="設定">⚙</button><div class="rc-pbox"><div class="k">ゴールまで</div><div class="d"><span id="rc-rem">0.00</span><small>km</small></div><div class="rc-pbar"><u id="rc-pb"></u></div><div class="tm" id="rc-tm">0:00.00</div><div class="sec" id="rc-sec"></div></div>`);
     prog.querySelector(".rc-gear").addEventListener("click", () => hud.classList.toggle("rc-opts"));
     mk("rc-slotw", "rc-slotw", `<div class="rc-slot" id="rc-slot"><span class="rc-ic" id="rc-ic"></span></div><div class="rc-iname" id="rc-iname">アイテムなし</div><div><span class="rc-key">E</span> <small style="opacity:.75">で使う</small></div>`);
     // 順位の一覧は、右上の地図の下に入れる(地図の大きさが変わっても重ならない)
@@ -2690,6 +3916,8 @@ body.rc .bd{display:none!important}
     turnEl.hidden = true;
     const offEl = mk("rc-off", "rc-off", "");
     offEl.hidden = true;
+    const zoneEl = mk("rc-zone", "rc-zone", ""), missEl = mk("rc-miss", "rc-miss", "");
+    zoneEl.hidden = missEl.hidden = true;
     const edge = [mk("rc-edgeL", "rc-edge l", ""), mk("rc-edgeR", "rc-edge r", "")];
     list.style.height = R.length * 27 + "px";
     if (!right) (list.style.position = "absolute"), (list.style.right = "8px"), (list.style.top = "330px");
@@ -2715,7 +3943,7 @@ body.rc .bd{display:none!important}
       ob.querySelector(".rs").addEventListener("click", restart);
       ob.querySelector(".rb").addEventListener("click", () => location.reload());
     }
-    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, edge, feed: fd, rst, rstBar: rst.querySelector("u"), stb: hud.querySelector("#rc-stb"), cad: hud.querySelector("#rc-cad"), gear: hud.querySelector("#rc-gear"), gearb: hud.querySelector("#rc-gearb"), pw: hud.querySelector("#rc-pw"), strate: hud.querySelector("#rc-strate"), posr: hud.querySelector("#rc-posr"), posn: hud.querySelector("#rc-posn"), post: hud.querySelector("#rc-post"), posg: hud.querySelector("#rc-posg") };
+    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), sec: hud.querySelector("#rc-sec"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, zone: zoneEl, miss: missEl, edge, feed: fd, rst, rstBar: rst.querySelector("u"), stb: hud.querySelector("#rc-stb"), cad: hud.querySelector("#rc-cad"), gear: hud.querySelector("#rc-gear"), gearb: hud.querySelector("#rc-gearb"), pw: hud.querySelector("#rc-pw"), strate: hud.querySelector("#rc-strate"), posr: hud.querySelector("#rc-posr"), posn: hud.querySelector("#rc-posn"), post: hud.querySelector("#rc-post"), posg: hud.querySelector("#rc-posg") };
     for (const row of el.rows) (row._em = row.querySelector("em")), (row._fx = row.querySelector(".fx"));
     // ◀ ▶ とアイテムのボタン(こぐ・ブレーキの上の段。タッチの端末だけ出る)
     const ctrl = hud.querySelector(".ct-ctrl");
@@ -2772,7 +4000,10 @@ body.rc .bd{display:none!important}
     }
     // アイテム枠: ルーレット中はアイコンを次々に替える
     let key = M.item, rolling = rollT > 0;
-    if (rolling) key = KEYS[(rollIx = (rollIx + 1) % KEYS.length)];
+    const bigEnd = rolling && rollBig && rollT < 0.85; // 逆転アイテムが当たるとき: 最後は逆転アイテムだけが回る
+    if (rolling) key = bigEnd ? BIGK[(rollIx = (rollIx + 1) % BIGK.length)] : KEYS[(rollIx = (rollIx + 1) % KEYS.length)];
+    const bigNow = bigEnd || (!rolling && !!M.item && !!ITEMS[M.item].big);
+    if (L.bigNow !== bigNow) (L.bigNow = bigNow), el.slot.classList.toggle("big", bigNow), bigEnd && snd("roll");
     const sig = (key || "") + (rolling ? "r" : "");
     if (L.sig !== sig) {
       const got = L.sig && L.sig.endsWith("r") && !rolling && M.item;
@@ -2781,8 +4012,8 @@ body.rc .bd{display:none!important}
       el.slot.style.color = key ? ITEMS[key].col : "#7fe0ff";
       el.slot.classList.toggle("roll", rolling);
       el.slot.classList.toggle("has", !!M.item && !rolling);
-      if (got) el.slot.classList.remove("got"), void el.slot.offsetWidth, el.slot.classList.add("got");
-      el.iname.textContent = rolling ? "ルーレット…" : M.item ? ITEMS[M.item].name : "アイテムなし";
+      if (got) el.slot.classList.remove("got", "jack"), void el.slot.offsetWidth, el.slot.classList.add(ITEMS[M.item].big ? "jack" : "got");
+      el.iname.textContent = rolling ? (bigEnd ? "★ 逆転チャンス…" : "ルーレット…") : M.item ? (ITEMS[M.item].big ? "★ " : "") + ITEMS[M.item].name : "アイテムなし";
       el.iname.style.color = M.item && !rolling ? ITEMS[M.item].col : "#fff";
       if (el.use) el.use.classList.toggle("has", !!M.item && !rolling);
     }
@@ -2846,6 +4077,21 @@ body.rc .bd{display:none!important}
         }
       }
     }
+    // 区間スプリントの時計・ミッション
+    {
+      const zg = zoneHud && zoneHud.g, zs = zg ? (s.t - zoneHud.t0).toFixed(1) : "";
+      if (L.zone !== zs) {
+        L.zone = zs;
+        el.zone.hidden = !zg;
+        if (zg) el.zone.innerHTML = `区間スプリント ${zs}秒<small>${zg.st.best ? `トップ ${zg.st.best.toFixed(2)}秒(${esc(zg.st.who.kind === "rival" ? short(zg.st.who.name) : zg.st.who.name)})` : "まだ記録なし: いちばん速ければ区間賞"}</small>`;
+      }
+      const ms = mission ? mission.r.name + Math.round((mission.end - M.along) / 5) : "";
+      if (L.miss !== ms) {
+        L.miss = ms;
+        el.miss.hidden = !mission;
+        if (mission) el.miss.innerHTML = `<b>ミッション</b> ${mission.corner ? "次の角" : "この先"}までに ${esc(mission.r.kind === "rival" ? short(mission.r.name) : mission.r.name)} を抜け<em>あと ${Math.max(0, mission.end - M.along).toFixed(0)}m</em>`;
+      }
+    }
     // コースの道から外れているとき: コースの向き(矢じるし)と、あと何mで戻されるかを出す(分かれ道で、知らないうちに外れないように)
     {
       const off = M.free && !M.crash && cdT <= 0 ? M.outBy || 0 : 0, show = off > 5;
@@ -2862,12 +4108,13 @@ body.rc .bd{display:none!important}
       }
       if (L.off !== sig4) (L.off = sig4), (el.off.hidden = !show);
     }
-    const st = (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
+    const st = (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.towT > 0 ? `アシスト列車 あと ${M.towT.toFixed(1)}秒(当たらない)` : M.headT > 0 ? `向かい風… あと ${M.headT.toFixed(1)}秒` : M.jetT > 0 ? `峠おろし あと ${M.jetT.toFixed(1)}秒` : M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.wkT > 0 ? "バリケードに接触…" : M.windT > 0 ? (M.windDir > 0 ? "横風 →→" : "←← 横風") + (M.pos ? "(下ハンで流されにくい)" : "(下ハンにすると流されにくい)") : M.slickT > 0 ? "水たまり: すべる!" : M.tailT > 0 ? "追い風の区間(空気の抵抗 −35%)" : M.train >= 2 ? `トレイン ×${M.train + 1}(よく進む)` : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
     if (L.st !== st) (el.st.textContent = st), (L.st = st);
   }
   // 画面のまん中上の大きな文字(CRASH! / コースアウト! / HIT! / ラスト1km!)
   function shout(text, sub, col) {
     if (!el || !el.shout) return;
+    shoutT = 1.5; // 文字が見えている間(アニメーションは 1.6秒)
     el.shout.innerHTML = `<b>${esc(text)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}`;
     el.shout.style.color = col || "#fff";
     el.shout.classList.remove("in");
@@ -2883,14 +4130,16 @@ body.rc .bd{display:none!important}
     while (el.feed.children.length > 4) el.feed.firstElementChild.remove();
     setTimeout(() => d.remove(), 4200);
   }
-  // 順位表のその選手の行を光らせて、しるしを出す
-  function rowFx(r, icon) {
+  // 順位表のその選手の行を光らせて、しるしを出す(col: しるしの色。逆転アイテムは金色に光る)
+  function rowFx(r, icon, col) {
     const row = el && el.rows[R.indexOf(r)];
     if (!row) return;
     row._fx.textContent = icon;
-    row.classList.remove("hitfx");
+    row._fx.style.background = col || "";
+    row._fx.style.boxShadow = col ? `0 0 12px ${col}` : "";
+    row.classList.remove("hitfx", "bigfx");
     void row.offsetWidth;
-    row.classList.add("hitfx");
+    row.classList.add(col ? "bigfx" : "hitfx");
   }
   const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   function pop(text, col) {
@@ -3187,6 +4436,27 @@ body.rc .bd{display:none!important}
           noise(a, t, 0.05, "bandpass", 900, 600, 0.3 * v, 2);
           noise(a, t + 0.09, 0.05, "bandpass", 1100, 700, 0.25 * v, 2);
           break;
+        case "jack": // 逆転アイテムが当たった・使われた: ファンファーレ
+          [659, 784, 988, 1319].forEach((f, i) => tone(a, t + i * 0.07, f, f, i === 3 ? 0.5 : 0.1, "square", 0.07 * v));
+          [330, 494, 659].forEach((f) => tone(a, t + 0.21, f, f, 0.5, "triangle", 0.07 * v));
+          noise(a, t + 0.21, 0.6, "highpass", 3000, 7000, 0.12 * v, 0.5);
+          break;
+        case "roll": // 逆転アイテムのルーレットの最後: ドラムロール
+          for (let i = 0; i < 9; i++) noise(a, t + i * 0.085, 0.05, "bandpass", 420, 300, 0.22 * v, 2);
+          break;
+        case "whoosh": // 風の区間に入った: ヒューッ
+          noise(a, t, 0.8, "bandpass", 400, 1500, 0.32 * v, 1.4);
+          break;
+        case "clank": // バリケードに当たった: ガシャン
+          tone(a, t, 520, 470, 0.16, "square", 0.06 * v);
+          tone(a, t, 1240, 1180, 0.22, "triangle", 0.1 * v);
+          noise(a, t, 0.2, "highpass", 2500, 5000, 0.25 * v, 1);
+          break;
+        case "feed": // 補給の袋を受け取った: ガサッ + 上がる2音
+          noise(a, t, 0.16, "bandpass", 1400, 900, 0.3 * v, 1.2);
+          tone(a, t + 0.08, 660, 660, 0.1, "triangle", 0.18 * v);
+          tone(a, t + 0.16, 990, 990, 0.18, "triangle", 0.18 * v);
+          break;
         case "shove": // 肩で押す: ドスッ
           tone(a, t, 190, 70, 0.13, "sine", 0.42 * v);
           noise(a, t, 0.09, "bandpass", 900, 380, 0.35 * v, 1.4);
@@ -3215,6 +4485,8 @@ body.rc .bd{display:none!important}
     result,
     on: () => on,
     restart,
+    // 工事の車線規制: その場所で、左の端からどこまでふさがっているか(走る線から右へ何m。なければ -99)。city.js の車が右へよける
+    block: (al) => (on && gims.length ? worksEdge(al) : -99),
     // 地図に描く: ほかの選手の位置と色
     dots(cb) {
       if (!on) return;
@@ -3228,7 +4500,7 @@ body.rc .bd{display:none!important}
       }
     },
     // 試験・開発用
-    _st: () => ({ R, rows, pads, cones, shots, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg }),
+    _st: () => ({ R, rows, pads, cones, shots, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg, gims, loose, mission, zoneHud, bends, secs, deco }),
     _assist: (v) => (assist = !!v),
     _pos: (a, sd) => C.riderPos(a, sd),
     _bike: (k) => BIKES[k] && R.length && ((R[0].bike = k), (R[0].bk = perfOf(BIKES[k].st))),
@@ -3236,8 +4508,10 @@ body.rc .bd{display:none!important}
     drive,
     near: nearMiss,
     BIKES,
+    _choose: (rk, gap) => choose(rk, gap),
     _diff: (k) => DIFFS[k] && ((diffKey = k), (D = DIFFS[k])),
     _give: (k) => R.length && ((R[0].item = k), (rollT = 0)),
+    _drop: (i) => R[i] && dropItem(R[i], true),
     _hit: (i, kind, by) => R[i] && hit(R[i], kind, by == null ? null : R[by]),
     use: useMine,
     _rig: (k) => (rig = k),

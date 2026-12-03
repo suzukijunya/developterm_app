@@ -10581,6 +10581,13 @@ const City = (() => {
           } else e.shift = (e.shift || 0) * Math.max(0, 1 - dt * 1.5);
           off += e.shift || 0;
         }
+        // レース: 工事の車線規制(js/race.js)でふさがった左の端を、同じ向きの車・自転車は右へよけて通る(シティデュエルでは何もしない)
+        if (raceOn() && e.dir > 0 && (e.kind === "car" || e.kind === "bike")) {
+          const b = Math.max(Race.block(e.along - 3), Race.block(e.along + 3), Race.block(e.along + 12), Race.block(e.along + 24)), half = e.kind === "car" ? (e.obj.userData.size ? e.obj.userData.size[1] / 1.5 : 1.75) / 2 : 0.35;
+          const sd = (r ? r.off : 0) - off, need = b > -50 ? Math.max(0, b + half + 0.45 - sd) : 0;
+          e.wk = e.wk == null ? -need : e.wk + (-need - e.wk) * Math.min(1, dt * 2.8); // 出てきたばかりの車は、はじめから よけた位置
+          off += e.wk;
+        } else if (e.wk) e.wk = 0;
         // 信号: 車・人・ほかの自転車も、赤と(止まれる)黄色では停止線で止まる
         if (e.dir > 0) v = Math.min(v, Signals.limit(e.along, s.t, v));
         else
@@ -10678,7 +10685,7 @@ const City = (() => {
     // レース用: 車・人の横の位置(自転車の走る線から右へ何m。riderPos の side と同じ向き)
     const sideOf = (e) => {
       const r = Roads.ride(e.along);
-      return (r ? r.off : 0) - (laneOff(e, r) + (e.shift || 0));
+      return (r ? r.off : 0) - (laneOff(e, r) + (e.shift || 0) + (e.wk || 0));
     };
     return { update, dodge, side: sideOf, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
   })();
@@ -17383,7 +17390,7 @@ void main() {
   try {
     viewMode = localStorage.getItem("city_view") || "auto";
   } catch (e) {}
-  let camWant = null; // カメラを置きたい場所(毎コマ作り直さない)
+  let camWant = null, camLook = null; // カメラを置きたい場所・見る所(毎コマ作り直さない)
   // 抜き去り演出に渡すもの(ゲッターなので、走るたびに作り直した sim や scene もそのまま届く)
   const otCtx = {
     get sim() { return sim; },
@@ -17437,6 +17444,9 @@ void main() {
       if ($("ct-bgm").checked) Bgm.start(), rideSound(true);
     },
     $: (id) => $(id),
+    // レースの補給所の係の人(街の人のモデル。用意できていなければ null)・昼か夜か
+    person: (rnd, force) => Crowd.ped(rnd, force),
+    timeMode: () => timeMode,
   };
   function loop() {
     if (!running) return;
@@ -17516,7 +17526,7 @@ void main() {
     // 壁: 後ろから追う視点(すぐ後ろ・近く)では、置きたい所が建物や擁壁の向こうなら、乗り手の頭から見て
     // 当たる所の少し手前へ寄せ、寄せた分だけ少し上げる(上から肩ごしに見る)。寄せた所へも、ふだんのばねで動く
     const hx = p.x, hy = p.y + 1.45, hz = p.z, chase = vm === "close" || vm === "near";
-    let pullIn = false;
+    let pullIn = false, camHi = false;
     if (chase || raceOn()) CamHit.update(p.x, p.z, real); // レースでは、建物にぶつかる判定にも使う
     if (chase) {
       const f = CamHit.clip(hx, hy, hz, want.x, want.y, want.z, cyz, -cyx, 0.3, 0.35);
@@ -17524,8 +17534,45 @@ void main() {
         const g = Math.max(0.12, f);
         want.set(hx + (want.x - hx) * g, hy + (want.y - hy) * g + (1 - g) * 0.8, hz + (want.z - hz) * g);
         pullIn = true;
-      }
+        // レース(自由に走れる): 道の外・歩道・建物のすぐそばでは、壁よけでカメラが頭まで寄ってしまい、自分の自転車が画面から消える。
+        // 後ろへ 2m 引けないときは、まず斜め後ろ・横(左右 30〜90度)で 2.6m 引ける所をさがして、そこから追う(0.25秒ごとに見直す)。
+        // どこにもなければ、自分の真上に近い所(後ろへは引ける分だけ・最大 1.2m。上 3.4m)から見下ろす。
+        // 行ったり来たりしないように、真後ろへ戻すのは 2.6m 引けるようになってから
+        if (raceOn() && g * back < (s.camBlk ? 2.6 : 2)) {
+          s.camBlk = true;
+          const rot = (a) => [bx * Math.cos(a) - bz * Math.sin(a), bx * Math.sin(a) + bz * Math.cos(a)];
+          if (!(s.camAltT > s.t) || s.camAltT - s.t > 1) {
+            s.camAltT = s.t + 0.25;
+            const sg = s.camAlt < 0 ? -1 : 1;
+            s.camAlt = null;
+            for (const a of [0.55, 1.05, 1.55]) {
+              for (const k of [sg, -sg]) {
+                const [rx, rz] = rot(a * k);
+                if (CamHit.clip(hx, hy, hz, p.x + rx * back, p.y + up, p.z + rz * back, rz, -rx, 0.3, 0.35) * back >= 2.6) {
+                  s.camAlt = a * k;
+                  break;
+                }
+              }
+              if (s.camAlt != null) break;
+            }
+          }
+          if (s.camAlt != null) {
+            const [rx, rz] = rot(s.camAlt);
+            want.set(p.x + rx * back, p.y + up, p.z + rz * back);
+            const f2 = CamHit.clip(hx, hy, hz, want.x, want.y, want.z, rz, -rx, 0.3, 0.35);
+            if (f2 < 1) {
+              const g2 = Math.max(0.12, f2);
+              want.set(hx + (want.x - hx) * g2, hy + (want.y - hy) * g2 + (1 - g2) * 0.8, hz + (want.z - hz) * g2);
+            }
+          } else {
+            camHi = true;
+            const bk = Math.max(0, Math.min(1.2, g * back - 0.6));
+            want.set(p.x + bx * bk, p.y + 3.4, p.z + bz * bk);
+          }
+        } else (s.camBlk = false), (s.camAlt = null);
+      } else (s.camBlk = false), (s.camAlt = null);
     }
+    s.camHi = (s.camHi || 0) + ((camHi ? 1 : 0) - (s.camHi || 0)) * Math.min(1, real * 6);
     if (!s.camPos) s.camPos = want.clone();
     // 早送りでもカメラが遅れないように、追いつく速さも倍速に合わせる。壁の手前へ寄るときは、速めに寄る
     const inward = pullIn && (s.camPos.x - hx) ** 2 + (s.camPos.z - hz) ** 2 > (want.x - hx) ** 2 + (want.z - hz) ** 2;
@@ -17534,13 +17581,31 @@ void main() {
     camera.position.copy(s.camPos);
     // ばねが追いつく前に、まだ壁の向こうにいるときは、そのコマだけ壁の手前に置く(s.camPos はそのまま。ばねの動きは変えない)
     if (chase) {
-      const c = camera.position, f = CamHit.clip(hx, hy, hz, c.x, c.y, c.z, cyz, -cyx, 0.3, 0.3);
+      const c = camera.position, f0 = CamHit.clip(hx, hy, hz, c.x, c.y, c.z, cyz, -cyx, 0.3, 0.3);
+      // レースでは、頭の位置までは寄せない(3割まで)。寄せすぎると、カメラが自分の体に入って見えなくなる
+      const f = raceOn() ? Math.max(f0, 0.3) : f0;
       if (f < 1) c.set(hx + (c.x - hx) * f, hy + (c.y - hy) * f, hz + (c.z - hz) * f);
     }
     // 回して見ているときは乗り手を、ふだんは少し先を見る
-    const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5);
-    camera.lookAt(p.x + cyx * la, p.y + 1.2, p.z + cyz * la);
+    // 上から見下ろしている間(s.camHi)は、自分のすぐ前の足もとを見る
+    const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5) * (1 - s.camHi) + 2.2 * s.camHi;
+    const look = (camLook || (camLook = new THREE.Vector3())).set(p.x + cyx * la, p.y + 1.2 - 0.8 * s.camHi, p.z + cyz * la);
     camera.fov = s.vw[4] + Math.min(16, s.v * 1.1);
+    if (raceOn()) {
+      // レース: 自分の自転車が、いつも画面に入るように。見る向きと「自分(腰の高さ)への向き」の角度が、縦の視野の半分の6割をこえたら、
+      // こえた分だけ自分の方へ向ける(ふつうに走っているときは、こえないので変わらない)
+      const c = camera.position, ax = look.x - c.x, ay = look.y - c.y, az = look.z - c.z, al = Math.hypot(ax, ay, az) || 1;
+      const ex = p.x - c.x, ey = p.y + 0.8 - c.y, ez = p.z - c.z, el = Math.hypot(ex, ey, ez);
+      const th = Math.acos(Math.max(-1, Math.min(1, (ax * ex + ay * ey + az * ez) / (al * (el || 1))))), lim = ((camera.fov * Math.PI) / 360) * 0.6;
+      if (el > 0.3 && th > lim) {
+        if (th > 3) look.set(p.x, p.y + 0.8, p.z);
+        else {
+          const ka = Math.sin(lim) / Math.sin(th) / al, ke = Math.sin(th - lim) / Math.sin(th) / el;
+          look.set(c.x + ax * ka + ex * ke, c.y + ay * ka + ey * ke, c.z + az * ka + ez * ke);
+        }
+      }
+    }
+    camera.lookAt(look);
     camera.updateProjectionMatrix();
     // レース・モード: ほかの選手・カプセル・ブーストレーン・アイテムの見た目と表示(ダッシュ中は視野を広げる)
     if (raceOn()) Race.frame(real, p);
