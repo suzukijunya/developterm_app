@@ -2136,6 +2136,76 @@ const View3D = (() => {
   const mul3 = (a, k) => ({ x: a.x * k, y: a.y * k, z: (a.z || 0) * k });
   const lerp3 = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: (a.z || 0) + ((b.z || 0) - (a.z || 0)) * t });
 
+  // サングラスの形: 1つの形の中に、レンズ(材質0)と、フレーム・つる(材質1)の2つの部分。
+  // 向き: 前 +x・上 +z・横 y で作り、最後に z のまわりに回す(前の輪の一部の形と同じ置き方・同じ大きさの決まりのまま使えるように)。
+  // 1 = 頭の大きさの約0.8倍(約7.5cm)。目の高さが z=0、頭の中心は x=-0.5 あたり
+  function glassesGeo() {
+    const THREE = T();
+    const PM = 1.22; // レンズの端の角度(約70度。顔の横まで回りこむ)
+    // 下の縁: 鼻の上は高く(鼻の切りかき)、目の下で低く、外へ向かって上がる
+    const BOT = [[0, -0.1], [0.1, -0.2], [0.25, -0.36], [0.45, -0.41], [0.7, -0.35], [0.88, -0.25], [1, -0.15]];
+    const bot = (p) => {
+      const t = Math.min(1, Math.abs(p) / PM);
+      for (let i = 1; i < BOT.length; i++)
+        if (t <= BOT[i][0]) {
+          const [t0, v0] = BOT[i - 1], [t1, v1] = BOT[i], k = (t - t0) / (t1 - t0);
+          return v0 + (v1 - v0) * k * k * (3 - 2 * k);
+        }
+      return BOT[BOT.length - 1][1];
+    };
+    const top = (p) => 0.31 + 0.025 * Math.cos(p); // 上の縁(少し山なり)
+    const rad = (v) => 0.99 + 0.1 * v; // 下の縁ほど顔に近い(レンズの下を少し内へ倒す)
+    const NU = 48, NV = 8, P = [], I = [];
+    for (let i = 0; i <= NU; i++) {
+      const p = -PM + (2 * PM * i) / NU, zb = bot(p), zt = top(p);
+      for (let j = 0; j <= NV; j++) {
+        const v = j / NV, r = rad(v);
+        P.push(r * Math.cos(p), r * Math.sin(p), zb + (zt - zb) * v);
+      }
+    }
+    for (let i = 0; i < NU; i++)
+      for (let j = 0; j < NV; j++) {
+        const a = i * (NV + 1) + j, b = a + NV + 1;
+        I.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    const lens = new THREE.BufferGeometry();
+    lens.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+    lens.setIndex(I);
+    lens.computeVertexNormals();
+    // フレーム: レンズの上の縁にそった細い棒
+    const R1 = rad(1) + 0.012, fr = [];
+    for (let i = 0; i <= 24; i++) {
+      const p = -PM * 1.01 + (2 * PM * 1.01 * i) / 24;
+      fr.push(new THREE.Vector3(R1 * Math.cos(p), R1 * Math.sin(p), top(p) + 0.005));
+    }
+    const parts = [lens, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(fr), 48, 0.03, 6, false)];
+    // つる: レンズの両端から、頭の横を通って耳の上へ(耳の後ろで少し下がる)
+    for (const s of [-1, 1]) {
+      const p = PM * 1.01 * s;
+      const pts = [new THREE.Vector3(R1 * Math.cos(p), R1 * Math.sin(p), top(p) - 0.02), new THREE.Vector3(-0.05, s * 1.06, 0.2), new THREE.Vector3(-0.62, s * 1.08, 0.12), new THREE.Vector3(-0.78, s * 1.03, 0)];
+      parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.026, 5, false));
+    }
+    // ひとつにまとめる(レンズで1回、フレームとつるで1回描く)
+    const pos = [], nor = [];
+    let n0 = 0;
+    parts.forEach((g, k) => {
+      const q = g.index ? g.toNonIndexed() : g;
+      for (const v of q.attributes.position.array) pos.push(v);
+      for (const v of q.attributes.normal.array) nor.push(v);
+      if (!k) n0 = pos.length / 3;
+      if (q !== g) q.dispose();
+      g.dispose();
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+    geo.addGroup(0, n0, 0);
+    geo.addGroup(n0, pos.length / 3 - n0, 1);
+    geo.rotateZ(Math.PI * 0.475);
+    geo.computeBoundingSphere();
+    return geo;
+  }
+
   // ---------- ライダー ----------
   // 服装: ジャージ(胴・上腕)、ビブショーツ(太もも)、素肌(前腕・すね)、ソックス・シューズ・グローブ
   function buildRider() {
@@ -2195,8 +2265,12 @@ const View3D = (() => {
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 1.85), paint(0xffffff, { map: helmetTex(), roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.5 }));
     helmet.name = "helmet";
     riderGroup.add(helmet);
-    // 一枚レンズのサングラス(オレンジのミラー。見る角度で色が変わる)
-    const glasses = new THREE.Mesh(new THREE.TorusGeometry(1, 0.16, 10, 40, Math.PI * 0.95), new THREE.MeshPhysicalMaterial({ color: 0xff6a20, metalness: 0.85, roughness: 0.06, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.8, iridescenceThicknessRange: [250, 700], envMapIntensity: 1.2 }));
+    // 一枚レンズのサングラス(オレンジのミラー。見る角度で色が変わる)。顔に沿って曲がった1枚のレンズと、
+    // 上の細いフレーム、耳へのびるつる(前は輪の一部の太い棒で、正面から見ると銅のパイプのように見えた)
+    const glasses = new THREE.Mesh(glassesGeo(), [
+      new THREE.MeshPhysicalMaterial({ color: 0xff6a20, metalness: 0.85, roughness: 0.06, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.8, iridescenceThicknessRange: [250, 700], envMapIntensity: 1.2, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.45, metalness: 0.2 }),
+    ]);
     glasses.name = "glasses";
     riderGroup.add(glasses);
     // 無精ひげ(あごのまわり)

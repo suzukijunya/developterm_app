@@ -1317,6 +1317,31 @@ const City = (() => {
     m.customProgramCacheKey = () => "pop4" + (photo ? 1 : 0);
     return m;
   }
+  // 実物の建物の壁と屋根の写真(PLATEAU のテクスチャ)。写真は光の当たり方まで写っているので、ライトでは照らさず写真の色のまま。
+  // ただし太陽の影だけは落とす: 太陽に背を向けた面と、ほかの建物・木・電柱の影の所を暗くする
+  // (前は影がまったく落ちず、どの面も日なたと同じ明るさで、切り絵を立てたように平らに見えた)。
+  // 影の地図は自分のまわり160m四方だけなので、ほかの物の影は約60〜95mで、なめらかに消す(太陽に背を向けた面は、遠くでも暗いまま)
+  const photoShadeU = { value: 0.42 }; // 影の所を暗くする割合(時間帯で変える。setTime)
+  function photoWallMat(tx) {
+    const THREE = T();
+    const m = popMat(new THREE.MeshLambertMaterial({ map: tx, color: photoTint }), true);
+    const pop = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      pop(sh, r);
+      sh.uniforms.uPhotoShade = photoShadeU;
+      sh.fragmentShader = ("uniform float uPhotoShade;\n" + sh.fragmentShader).replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>").replace(
+        "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
+        `float sunLit = 1.0;
+        #if NUM_DIR_LIGHTS > 0
+          sunLit = smoothstep(-0.04, 0.16, dot(normal, directionalLights[0].direction));
+        #endif
+        sunLit *= mix(getShadowMask(), 1.0, smoothstep(60.0, 95.0, length(vViewPosition)));
+        vec3 outgoingLight = diffuseColor.rgb * (1.0 - uPhotoShade * (1.0 - sunLit));`
+      );
+    };
+    m.customProgramCacheKey = () => "photoWall1";
+    return m;
+  }
   // 外壁の材質: 1階には専用の絵(入口・店)を貼り、窓ガラスには空を映す(見る角度が浅いほど強く映る)
   const facU = { uZen: { value: null }, uHor: { value: null }, uRefl: { value: 1 } };
   // 写真の街(PV)と共有する値: 使っている写真3枚の、撮った場所と向き(p: 世界の座標)・距離の絵(d)・小さくぼかした写真(s)・重み(k)
@@ -2934,12 +2959,12 @@ const City = (() => {
             let mat = mats.bld;
             if (g.kind === "t") {
               const tx = texs[g.img];
-              // 写真は光の当たり方まで写っているので、ライトの影響を受けない材質でそのまま見せる
-              mat = tx ? popMat(new THREE.MeshBasicMaterial({ map: tx, color: photoTint }), true) : mats.pcol;
+              // 写真は光の当たり方まで写っているので、ライトでは照らさず写真の色のまま見せる(太陽の影だけ落とす。photoWallMat)
+              mat = tx ? photoWallMat(tx) : mats.pcol;
             } else if (g.kind === "c") mat = mats.pcol;
             const mesh = CamHit.mark(new THREE.Mesh(geo, mat));
             mesh.castShadow = true;
-            if (g.kind === "t") mesh.userData.photo = true;
+            if (g.kind === "t") (mesh.userData.photo = true), (mesh.receiveShadow = true);
             t.mesh.add(mesh);
           }
           // 建物の細部(窓枠・ベランダ・室外機・看板など)。部品ごとに1つのインスタンス描画
@@ -12284,6 +12309,20 @@ const City = (() => {
           return !!e && e[1] > e[0] * 0.5;
         };
       };
+      // 顔の絵に描いた襟(首のまわりのジャージ)は、首や顔の骨の三角形にもかかる。体の上の高さ(モデルの寸法: cm・上が+z)が
+      // 襟の高さより下の三角形も、ジャージに入れる(色を変えるのは暗い生地の所だけなので、首の肌は変わらない)。
+      // 襟の高さは、前(のど)で低く、横と後ろで高い(assets/rider/head_color.jpg に描いた襟と同じ決まり)
+      const P = g.attributes.position;
+      let zTop = -1e9;
+      for (let i = 0; i < P.count; i++) zTop = Math.max(zTop, P.getZ(i));
+      const cmZ = zTop > 150 && zTop < 200; // この寸法のモデルのときだけ
+      const collar = (a, b, d) => {
+        if (!cmZ) return false;
+        const x = (P.getX(a) + P.getX(b) + P.getX(d)) / 3, y = (P.getY(a) + P.getY(b) + P.getY(d)) / 3, z = (P.getZ(a) + P.getZ(b) + P.getZ(d)) / 3;
+        const ang = (Math.atan2(Math.abs(x), 2 - y) * 180) / Math.PI;
+        const h = ang < 30 ? 150.6 + (0.3 * ang) / 30 : ang < 60 ? 150.9 + (1.5 * (ang - 30)) / 30 : ang < 90 ? 152.4 + (2.2 * (ang - 60)) / 30 : 154.6;
+        return z < h + 0.4 && z < 157;
+      };
       const paint = (mi, kind, flip) => {
         const names = bones.map(kind), jerseyIsland = islands(mi, names);
         const cv = document.createElement("canvas");
@@ -12304,6 +12343,7 @@ const City = (() => {
             for (let k = 0; k < 4; k++) if (wv[k] > bw) (bw = wv[k]), (best = iv[k]);
             let kd = names[best] || 0;
             if (kd === 2 && jerseyIsland(a)) kd = 1;
+            if (!kd && mi === headMi && collar(a, b, d)) kd = 1;
             if (!kd) continue;
             c.fillStyle = c.strokeStyle = col[kd];
             c.beginPath();
@@ -16943,7 +16983,9 @@ void main() {
     kitU.uWin.value = c.win;
     if (ground) ground.material.color.setHex(c.ground);
     photoTint = c.photo;
-    scene.traverse((o) => o.isMesh && o.material && o.material.isMeshBasicMaterial && o.material.map && o.userData.photo && o.material.color.setHex(c.photo));
+    scene.traverse((o) => o.isMesh && o.material && (o.material.isMeshBasicMaterial || o.material.isMeshLambertMaterial) && o.material.map && o.userData.photo && o.material.color.setHex(c.photo));
+    // 実物の建物の写真の壁: 影の所を暗くする割合(夜は月あかりだけなので、ほとんど暗くしない)
+    photoShadeU.value = timeMode === "night" ? 0.12 : timeMode === "dusk" ? 0.3 : 0.42;
     // 地面の航空写真も、壁の写真と同じ割合で暗くする
     for (const m of photos.values()) m.material.color.copy(photoGroundColor());
     const sel = $("ct-tod");
