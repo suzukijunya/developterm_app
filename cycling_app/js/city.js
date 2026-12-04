@@ -1311,8 +1311,9 @@ const City = (() => {
         // 店や施設を専用の形で建てた場所では、もとの建物(その敷地に中心があるもの)は出さない
         for (int si = 0; si < 16; si++) if (uShops[si].z > 0.0 && distance(anc.xz, uShops[si].xy) < uShops[si].z) popK = 0.0;
         transformed.y = anc.y + (transformed.y - anc.y) * popK - (1.0 - min(popK, 1.0)) * 1.5;`);
-      // 壁の写真は暗く写っていることが多いので、少し明るく起こす
-      if (photo) sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.78)) * 1.12;");
+      // 壁の写真は暗く写っていることが多いので、少し明るく起こす。起こすのは写真の色だけで、時間帯の色(夕方・夜に暗くする色)はそのあとに掛ける
+      // (前は掛けたあとに起こしていたので、夜に暗くした分が起こしで打ち消され、夜でも白い壁が昼のように明るかった)
+      if (photo) sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n vec3 photoBase = pow(max(sampledDiffuseColor.rgb, vec3(0.0)), vec3(0.78)) * 1.12;\n diffuseColor.rgb = photoBase * diffuse;");
     };
     m.customProgramCacheKey = () => "pop4" + (photo ? 1 : 0);
     return m;
@@ -1322,24 +1323,108 @@ const City = (() => {
   // (前は影がまったく落ちず、どの面も日なたと同じ明るさで、切り絵を立てたように平らに見えた)。
   // 影の地図は自分のまわり160m四方だけなので、ほかの物の影は約60〜95mで、なめらかに消す(太陽に背を向けた面は、遠くでも暗いまま)
   const photoShadeU = { value: 0.42 }; // 影の所を暗くする割合(時間帯で変える。setTime)
+  // 夕方と夜の街灯の光。写真の壁と地面の写真は、ライトで照らさない材質(昼の光まで写真に写っている)なので、
+  // 近くの街灯(NLW 本)の位置を材質へ渡して、灯具に近い所だけ、電球色の光で写真の色を見せる(ほかは暗いまま)。
+  // 灯具の位置は、カメラの少し先に近い順。遠いものは強さをなめらかに0へ(入れかわりで、ぱっと変わらない)
+  const NLW = 10;
+  const lampU = { uLampW: { value: null }, uLampK: { value: 0 } }; // uLampW: xyz=灯具の位置(街の中)、w=強さ。uLampK: 0=昼(何もしない)
+  const LAMP_GLSL = `uniform vec4 uLampW[${NLW}]; uniform float uLampK;
+    float lampLit(vec3 wp, vec3 n) {
+      float lit = 0.0;
+      for (int i = 0; i < ${NLW}; i++) {
+        vec3 dl = uLampW[i].xyz - wp;
+        float d2 = dot(dl, dl);
+        if (d2 > 900.0) continue; // 30mより遠い灯具は、ほとんど届かないので計算しない(24〜30mで、なめらかに0へ)
+        float ndl = max(dot(n, dl) * inversesqrt(d2 + 1e-3), 0.0);
+        lit += uLampW[i].w * (0.08 + 0.92 * ndl) / (1.0 + d2 / 42.0) * (1.0 - smoothstep(600.0, 900.0, d2));
+      }
+      return clamp(lit * 1.7 * uLampK, 0.0, 1.0);
+    }`;
+  const lampObjs = new Set(); // 街灯の灯具の点(にじむ光)。区画を作るときに入れる
+  let lampAll = [], lampT = 0;
+  const lampSel = [];
+  // 灯具の位置の入れ物(材質を作る前に用意する。値が無いまま描くと止まる)
+  function lampInit() {
+    if (!lampU.uLampW.value) lampU.uLampW.value = Array.from({ length: NLW }, () => new (T().Vector4)(0, -1e4, 0, 0));
+  }
+  function lampsUpdate(real, cam) {
+    lampInit();
+    const k = timeMode === "night" ? 1 : timeMode === "dusk" ? 0.5 : 0, uL = lampU.uLampW.value;
+    lampU.uLampK.value = k;
+    if (!k) return;
+    // 灯具の位置を集め直す(0.7秒ごと)。街から外れたままの物は、約15秒で名簿から消す
+    if ((lampT -= real) <= 0) {
+      lampT = 0.7;
+      const lp = [];
+      for (const o of lampObjs) {
+        let q = o, vis = o.visible;
+        while (q.parent) (q = q.parent), (vis = vis && q.visible);
+        if (q !== scene) {
+          if ((o.userData.gone = (o.userData.gone || 0) + 1) > 20) lampObjs.delete(o);
+          continue;
+        }
+        o.userData.gone = 0;
+        if (!vis) continue;
+        o.updateWorldMatrix(true, false);
+        const a = o.geometry.attributes.position.array, e = o.matrixWorld.elements;
+        for (let i = 0; i + 2 < a.length; i += 3) lp.push(e[0] * a[i] + e[4] * a[i + 1] + e[8] * a[i + 2] + e[12], e[1] * a[i] + e[5] * a[i + 1] + e[9] * a[i + 2] + e[13], e[2] * a[i] + e[6] * a[i + 1] + e[10] * a[i + 2] + e[14]);
+      }
+      lampAll = lp;
+    }
+    const ss = (a, b, x) => {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    const el = cam.matrixWorld.elements, fx = -el[8], fz = -el[10], fl = Math.hypot(fx, fz) || 1;
+    const ox = el[12] + (fx / fl) * 18, oz = el[14] + (fz / fl) * 18;
+    lampSel.length = 0;
+    for (let i = 0; i + 2 < lampAll.length; i += 3) {
+      const d = Math.hypot(lampAll[i] - ox, lampAll[i + 2] - oz);
+      if (d < 80) lampSel.push(d, i);
+    }
+    for (let j = 0; j < NLW; j++) {
+      let best = -1;
+      for (let q = j * 2; q < lampSel.length; q += 2) if (best < 0 || lampSel[q] < lampSel[best]) best = q;
+      if (best < 0) {
+        uL[j].set(0, -1e4, 0, 0);
+        continue;
+      }
+      const d = lampSel[best], i = lampSel[best + 1];
+      (lampSel[best] = lampSel[j * 2]), (lampSel[best + 1] = lampSel[j * 2 + 1]), (lampSel[j * 2] = d), (lampSel[j * 2 + 1] = i);
+      uL[j].set(lampAll[i], lampAll[i + 1], lampAll[i + 2], 1 - ss(55, 78, d));
+    }
+    // NLW 本より多いときは、選んだ中でいちばん遠いあたりを弱めて、次の1本との入れかわりを目立たなくする
+    if (lampSel.length > NLW * 2) {
+      const dn = lampSel[NLW * 2 - 2];
+      let nx = 1e9;
+      for (let q = NLW * 2; q < lampSel.length; q += 2) nx = Math.min(nx, lampSel[q]);
+      const edge = (dn + nx) / 2;
+      for (let j = 0; j < NLW; j++) uL[j].w *= 1 - ss(edge - 10, edge, lampSel[j * 2]);
+    }
+  }
   function photoWallMat(tx) {
     const THREE = T();
+    lampInit();
     const m = popMat(new THREE.MeshLambertMaterial({ map: tx, color: photoTint }), true);
     const pop = m.onBeforeCompile;
     m.onBeforeCompile = (sh, r) => {
       pop(sh, r);
       sh.uniforms.uPhotoShade = photoShadeU;
-      sh.fragmentShader = ("uniform float uPhotoShade;\n" + sh.fragmentShader).replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>").replace(
+      Object.assign(sh.uniforms, lampU);
+      sh.vertexShader = "varying vec3 vLampP;\nvarying vec3 vLampN;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nvLampP = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLampN = mat3(modelMatrix) * objectNormal;");
+      sh.fragmentShader = ("uniform float uPhotoShade;\nvarying vec3 vLampP;\nvarying vec3 vLampN;\n" + LAMP_GLSL + "\n" + sh.fragmentShader).replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>").replace(
         "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
         `float sunLit = 1.0;
         #if NUM_DIR_LIGHTS > 0
           sunLit = smoothstep(-0.04, 0.16, dot(normal, directionalLights[0].direction));
         #endif
         sunLit *= mix(getShadowMask(), 1.0, smoothstep(60.0, 95.0, length(vViewPosition)));
-        vec3 outgoingLight = diffuseColor.rgb * (1.0 - uPhotoShade * (1.0 - sunLit));`
+        vec3 outgoingLight = diffuseColor.rgb * (1.0 - uPhotoShade * (1.0 - sunLit));
+        // 夕方と夜: 街灯に近い所だけ、写真の色を電球色の光で見せる
+        if (uLampK > 0.0) outgoingLight = mix(outgoingLight, photoBase * vec3(1.0, 0.9, 0.74) * 0.82, lampLit(vLampP, normalize(vLampN + vec3(0.0, 1e-4, 0.0))));`
       );
     };
-    m.customProgramCacheKey = () => "photoWall1";
+    m.customProgramCacheKey = () => "photoWall2";
     return m;
   }
   // 外壁の材質: 1階には専用の絵(入口・店)を貼り、窓ガラスには空を映す(見る角度が浅いほど強く映る)
@@ -5615,6 +5700,7 @@ const City = (() => {
           const halo = new THREE.Points(gg, LM.halo);
           halo.renderOrder = 3;
           halo.userData.lamps = true; // 写真の街: 夜と夕方は、この灯具の位置から写真を照らす
+          lampObjs.add(halo); // 写真の壁と地面の写真も、夜と夕方はこの灯具の近くだけ照らす(lampsUpdate)
           fg.add(bk, hd, ld, pl, halo);
         }
         shaft.castShadow = arm.castShadow = true;
@@ -11416,10 +11502,14 @@ const City = (() => {
       detailTex.anisotropy = 4;
     }
     const rep = Math.max(8, Math.round(tileM / 2.2)); // 1枚の模様が約2.2m
+    lampInit();
+    const day = new THREE.Color(PHOTO_GROUND); // 昼の地面の写真の色(街灯の近くは、この色に電球色を掛けて見せる)
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uDetail = { value: detailTex };
       sh.uniforms.uDetailRep = { value: rep };
-      sh.fragmentShader = "uniform sampler2D uDetail;\nuniform float uDetailRep;\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      Object.assign(sh.uniforms, lampU);
+      sh.vertexShader = "varying vec3 vLampP;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nvLampP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      sh.fragmentShader = "uniform sampler2D uDetail;\nuniform float uDetailRep;\nvarying vec3 vLampP;\n" + LAMP_GLSL + "\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
         #ifdef USE_MAP
           // 写真に焼き込まれた影(建物の影の空き地など)は、空の光だけで照らされて青みがかった暗い灰色になっていて、
           // 低い角度から見ると、青黒いしみ(水面や反射のよう)に見える(この画面では影を自分で落とすので、二重にもなる)。
@@ -11434,9 +11524,11 @@ const City = (() => {
           }
           float dA = texture2D(uDetail, vUv * uDetailRep).r, dB = texture2D(uDetail, vUv * uDetailRep * 0.23 + 0.37).r;
           diffuseColor.rgb *= 0.8 + 0.28 * dA + 0.14 * dB;
+          // 夕方と夜: 街灯の真下のまわりだけ、写真の地面を電球色の光で見せる(ほかは時間帯の暗さのまま)
+          if (uLampK > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(diffuse, vec3(0.002)) * vec3(${day.r.toFixed(4)}, ${day.g.toFixed(4)}, ${day.b.toFixed(4)}) * vec3(1.0, 0.9, 0.74) * 0.82, lampLit(vLampP, vec3(0.0, 1.0, 0.0)));
         #endif`);
     };
-    mat.customProgramCacheKey = () => "gdetail" + rep;
+    mat.customProgramCacheKey = () => "gdetail2" + rep;
     return mat;
   }
   let photoMore = 0;
@@ -16842,10 +16934,13 @@ void main() {
       },
     };
   })();
+  // 夜: 写真(壁・地面)は昼の光で撮ったものなので、夜は「夜の光 ÷ 昼の光」ほど暗くする(photo)。
+  // 前の 0x6a6e80 では、夜の写真の壁が昼とほぼ同じ明るさで、暗い空の下に白い建物が浮いて見えた。
+  // 写真を貼らない建物(手で作った家・形だけの建物)も、空と月の光を少し弱めて、夜らしい暗さにそろえる
   const TIMES = {
     day: { sky: [[0, "#3f7fd0"], [0.5, "#8fbbe8"], [0.7, "#d6e4f0"], [1, "#e4ebf0"]], fog: 0xc9d6e2, near: 220, far: 1100, hemi: [0xe6efff, 0x8a8478, 1.05], sun: [0xfff4e2, 1.1, [-0.35, 0.8, 0.45]], glow: 0, win: 0, ground: 0x3b3d40, photo: 0xffffff },
     dusk: { sky: [[0, "#0b1230"], [0.45, "#27306a"], [0.62, "#b0567a"], [0.72, "#f0a060"], [1, "#f0a060"]], fog: 0x6a4a66, near: 120, far: 620, hemi: [0xaab4ff, 0x3a3038, 0.85], sun: [0xffb070, 0.9, [-0.6, 0.35, 0.5]], glow: 0.85, win: 0.75, ground: 0x23272b, photo: 0xb8aab4 },
-    night: { sky: [[0, "#02040c"], [0.6, "#0a1430"], [0.75, "#1c2340"], [1, "#2a2a3a"]], fog: 0x141a2c, near: 90, far: 520, hemi: [0x5a6aa0, 0x10121a, 0.5], sun: [0x8aa0ff, 0.25, [0.3, 0.6, -0.4]], glow: 1.1, win: 1, ground: 0x15171a, photo: 0x6a6e80 },
+    night: { sky: [[0, "#02040c"], [0.6, "#0a1430"], [0.75, "#1c2340"], [1, "#2a2a3a"]], fog: 0x141a2c, near: 90, far: 520, hemi: [0x5a6aa0, 0x10121a, 0.4], sun: [0x8aa0ff, 0.2, [0.3, 0.6, -0.4]], glow: 1.1, win: 1, ground: 0x15171a, photo: 0x2c3042 },
   };
   let skyFlat = null;
   // 街灯の灯具と、足もとの光の輪(昼は消える)。材質は1つずつにして、時間帯で明るさだけ変える
@@ -18381,6 +18476,7 @@ void main() {
     revealStep();
     Perf.lap("Google3D");
     Refl.update(p);
+    lampsUpdate(real, camera);
     Perf.lap("映り込み");
     // 影は数コマに1回だけ作り直す(上の shadowNow と同じコマ)
     if (renderer.shadowMap.enabled) (renderer.shadowMap.autoUpdate = false), (renderer.shadowMap.needsUpdate = shadowNow);
