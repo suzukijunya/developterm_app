@@ -2155,12 +2155,13 @@ const City = (() => {
     // 形(箱)はここで作り、外壁の模様・寄棟の屋根・窓枠などの細部は、PLATEAU の写真のない建物と同じ作り方(ワーカー)で足す。
     // ワーカーが使えないときだけ、前の簡単な材質(mats.bld)で描く
     {
-      const chunks = new Map();
+      const chunks = new Map(), bcut = [];
+      group.userData.bcut = bcut;
       let pos, nor, uv, col, wp, wi, wb, nb;
       const chunkOf = (x, z) => {
         const key = Math.floor(x / 250) + ":" + Math.floor(z / 250);
         let ch = chunks.get(key);
-        if (!ch) chunks.set(key, (ch = { key, cx: (Math.floor(x / 250) + 0.5) * 250, cz: (Math.floor(z / 250) + 0.5) * 250, pos: [], nor: [], uv: [], col: [], wp: [], wi: [], wb: [], nb: 0 }));
+        if (!ch) chunks.set(key, (ch = { key, cx: (Math.floor(x / 250) + 0.5) * 250, cz: (Math.floor(z / 250) + 0.5) * 250, pos: [], nor: [], uv: [], col: [], wp: [], wi: [], wb: [], nb: 0, fp: [] }));
         return ch;
       };
       const push = (x, y, z, nx, ny, nz, u, v, c) => {
@@ -2176,7 +2177,12 @@ const City = (() => {
         const pts = [];
         for (let i = 0; i < ll.length; i += 2) pts.push(project(ll[i], ll[i + 1]));
         if (pts.length > 3 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
-        if (pts.length < 3 || onRoute(pts)) continue; // 走る道の上に重なる建物は建てない(建物に当たらないように)
+        if (pts.length < 3) continue;
+        // 走る道の上に重なる建物は建てない(建物に当たらないように)。輪郭は取っておいて、地面の写真に写った屋根を舗装に見せる
+        if (onRoute(pts)) {
+          bcut.push(pts);
+          continue;
+        }
         let area = 0;
         for (let i = 0; i < pts.length; i++) {
           const a = pts[i], b = pts[(i + 1) % pts.length];
@@ -2185,6 +2191,7 @@ const City = (() => {
         if (Math.abs(area) < 8) continue; // とても小さいものは省く
         if (area < 0) pts.reverse();
         const chq = chunkOf(pts[0][0], pts[0][1]);
+        chq.fp.push(pts); // 輪郭(この塊が見えているとき、まわりの地面の写真の屋根を舗装に見せる)
         ({ pos, nor, uv, col, wp, wi, wb } = chq);
         nb = chq.nb++;
         // 地面の高さ: 輪郭のいちばん低い所に建てて、少し埋める(坂で浮かないように)
@@ -2241,7 +2248,7 @@ const City = (() => {
         cg.add(m);
         cg.visible = !G3.on() && !(plateauOn && Plateau.hasAt(ch.cx, ch.cz));
         group.add(cg);
-        const rec = { tg: group, cx: ch.cx, cz: ch.cz, mesh: cg, simple: m, yk: "o:" + ix + ":" + iy + ":" + ch.key, raw: { pos: new Float32Array(ch.wp), idx: new Uint32Array(ch.wi), bid: new Int32Array(ch.wb) } };
+        const rec = { tg: group, cx: ch.cx, cz: ch.cz, mesh: cg, simple: m, fp: ch.fp, yk: "o:" + ix + ":" + iy + ":" + ch.key, raw: { pos: new Float32Array(ch.wp), idx: new Uint32Array(ch.wi), bid: new Int32Array(ch.wb) } };
         group.userData.chunks.push(rec);
         osmDetailMaybe(rec);
       }
@@ -3056,6 +3063,9 @@ const City = (() => {
           if (d.inst && d.inst.length) for (const km of kitMeshes(d.inst)) t.mesh.add(km);
           // 戸建ての前の塀・門(道の形を見て、あとから少しずつ置く)
           if (d.foot && d.foot.length) Yard.attach((t.yk = "p:" + L.key), d.foot, t.mesh, false);
+          // 建物の輪郭(地面の航空写真のうち、屋根が写っている所を舗装に見せるため。Land の印の絵に描く)
+          t.foot = d.foot || null;
+          t.cut = d.cut || null;
           // 坂: 建物の足もとの高さを、標高タイルの地面にそろえる(楕円体高とのずれ=ジオイド高 を中央値で出す)
           if (d.terrain && d.feet && d.feet.length) {
             const diffs = d.feet.map(([x, z, he]) => he - Terrain.abs(x, z)).sort((a, b) => a - b);
@@ -3064,6 +3074,7 @@ const City = (() => {
           }
           t.state = "ok";
           t.names = d.names;
+          Land.touch();
           // 形のデータも、1コマに2つずつ見せていく(初めて描くときに装置へ送られるため)
           for (const ch of t.mesh.children) (ch.visible = false), reveal.push(ch);
           scene.add(t.mesh);
@@ -3116,6 +3127,7 @@ const City = (() => {
     function drop(t) {
       if (!t.mesh) return;
       if (t.yk) Yard.detach(t.yk);
+      if (t.foot || t.cut) (t.foot = t.cut = null), Land.touch();
       scene.remove(t.mesh);
       t.mesh.traverse((o) => {
         if (o.isInstancedMesh) o.dispose();
@@ -7811,7 +7823,7 @@ const City = (() => {
   const Land = (() => {
     const MS = 1600, MP = 2048; // 印の絵: 1600m 四方を 2048 点(1点 約0.8m)
     const U = { uLandM: { value: null }, uLandC: { value: null } };
-    let cv = null, cx2 = null, tex = null, ctr = null, dirty = true, M = null, nightK = -1;
+    let cv = null, cx2 = null, tex = null, ctr = null, dirty = true, M = null, nightK = -1, bcv = null, bcx = null;
     function maskTex() {
       if (tex) return tex;
       const THREE = T();
@@ -7835,7 +7847,7 @@ const City = (() => {
         Object.assign(sh.uniforms, U);
         sh.vertexShader = "varying vec2 vLandW;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nvLandW = (modelMatrix * vec4(transformed, 1.0)).xz;");
         sh.fragmentShader =
-          "varying vec2 vLandW;\nuniform sampler2D uLandM;\nuniform vec4 uLandC;\n" +
+          "#define LAND_MASK 1\nvarying vec2 vLandW;\nuniform sampler2D uLandM;\nuniform vec4 uLandC;\n" +
           sh.fragmentShader.replace(
             "#include <clipping_planes_fragment>",
             `if (uLandC.w > 0.5) {
@@ -7897,12 +7909,98 @@ const City = (() => {
         }
         c.stroke();
       }
+      // 建物の輪郭(青): 地面の航空写真のうち、屋根が写っている所。写真の地面の材質が、ここを舗装に置きかえる(groundDetail)
+      //  ・走る道に重なって外した建物(cut): 建物は建てないのに、写真には屋根が写っていて、道ぞいの地面に屋根の絵がべったり見える。
+      //    輪郭と、その外へ 2.5m まで(写真の屋根は、建物の高さのぶん横へずれて写るので)。
+      //    敷地ごとに、アスファルト(青 255: 駐車場のような所)かコンクリート(青 180)にする
+      //  ・建てた建物: 写真の屋根が、ずれとひさしの分だけ建物の外へはみ出して地面に見える。輪郭の外へ 1.2m(青 110: コンクリート)
+      // 別の絵に描いてから、青だけを足す(赤=水・緑=道の印はそのまま)。近く(写真の屋根が気になる範囲)の建物だけ描く
+      if (!bcv) {
+        bcv = document.createElement("canvas");
+        bcv.width = bcv.height = MP;
+        bcx = bcv.getContext("2d");
+      }
+      const b = bcx;
+      b.setTransform(1, 0, 0, 1, 0, 0);
+      b.clearRect(0, 0, MP, MP);
+      b.setTransform(k, 0, 0, k, MP / 2 - px * k, MP / 2 - pz * k);
+      b.lineJoin = "round";
+      const FR = 420;
+      const far = (x, z) => Math.abs(x - px) > FR || Math.abs(z - pz) > FR;
+      // 輪郭は1つずつ引く(1つの道筋にまとめて引くと、向きの逆な輪郭が重なった所に穴が空き、かえって遅い)
+      const ring = (P, o, n) => {
+        b.beginPath();
+        b.moveTo(P[o], P[o + 1]);
+        for (let i = 1; i < n; i++) b.lineTo(P[o + i * 2], P[o + i * 2 + 1]);
+        b.closePath();
+      };
+      const ringXZ = (q) => {
+        b.beginPath();
+        b.moveTo(q[0][0], q[0][1]);
+        for (let i = 1; i < q.length; i++) b.lineTo(q[i][0], q[i][1]);
+        b.closePath();
+      };
+      const PL = [...Plateau._loaded().values()].filter((t) => t.state === "ok");
+      // 建てた建物のまわりの帯は、走る道から NB m 以内の建物だけ描く(道から見える地面は、ほぼこの中。
+      // 範囲の中の数千の建物を全部描くと、描き直しが重い)。範囲を 8m のマスに分け、道の線の近くのマスに印をつける
+      const NB = 60, CS = 8, GN = Math.ceil((FR * 2) / CS) + 1, gx0 = px - FR, gz0 = pz - FR, rr = Math.ceil(NB / CS);
+      const nearM = new Uint8Array(GN * GN);
+      if (route && route.xy) {
+        const xy = route.xy;
+        for (let i = 0; i + 1 < xy.length; i++) {
+          const a = xy[i], e = xy[i + 1];
+          if (Math.max(a[0], e[0]) < gx0 - NB || Math.min(a[0], e[0]) > px + FR + NB || Math.max(a[1], e[1]) < gz0 - NB || Math.min(a[1], e[1]) > pz + FR + NB) continue;
+          const n = Math.max(1, Math.ceil(Math.hypot(e[0] - a[0], e[1] - a[1]) / CS));
+          for (let s = 0; s <= n; s++) {
+            const X0 = Math.floor((a[0] + ((e[0] - a[0]) * s) / n - gx0) / CS), Z0 = Math.floor((a[1] + ((e[1] - a[1]) * s) / n - gz0) / CS);
+            for (let dz = -rr; dz <= rr; dz++) {
+              const Z = Z0 + dz;
+              if (Z < 0 || Z >= GN) continue;
+              const w = Math.floor(Math.sqrt(rr * rr - dz * dz));
+              for (let X = Math.max(0, X0 - w), X1 = Math.min(GN - 1, X0 + w); X <= X1; X++) nearM[Z * GN + X] = 1;
+            }
+          }
+        }
+      }
+      const nearRoute = (x, z) => {
+        const X = Math.floor((x - gx0) / CS), Z = Math.floor((z - gz0) / CS);
+        return X >= 0 && Z >= 0 && X < GN && Z < GN && nearM[Z * GN + X] === 1;
+      };
+      // 建てた建物のまわり(先に描く。外した建物の敷地が重なったら、そちらを上に)
+      b.strokeStyle = "rgb(0,0,110)";
+      b.lineWidth = 2.4;
+      // foot: [種類, 足もとy, 選びの値, 点の数 n, x0, z0, …]
+      for (const t of PL) {
+        const foot = t.foot;
+        if (foot) for (let o = 0; o + 5 < foot.length; o += 4 + foot[o + 3] * 2) if (nearRoute(foot[o + 4], foot[o + 5])) (ring(foot, o + 4, foot[o + 3]), b.stroke());
+      }
+      // 地図の建物は、見えている塊(PLATEAU の無い所)だけ
+      for (const t of tiles.values()) for (const ch of (t.group && t.group.userData.chunks) || []) if (ch.mesh.visible && !far(ch.cx, ch.cz)) for (const q of ch.fp || []) if (nearRoute(q[0][0], q[0][1])) (ringXZ(q), b.stroke());
+      // 外した建物の敷地
+      b.lineWidth = 5;
+      const lot = (x, z) => (b.fillStyle = b.strokeStyle = hash(Math.round(x * 3) * 7 + Math.round(z * 3) * 131) < 0.6 ? "rgb(0,0,255)" : "rgb(0,0,180)");
+      for (const t of PL) {
+        const cut = t.cut;
+        if (cut) for (let o = 0; o + 2 < cut.length; o += 1 + cut[o] * 2) if (!far(cut[o + 1], cut[o + 2])) (lot(cut[o + 1], cut[o + 2]), ring(cut, o + 1, cut[o]), b.fill(), b.stroke());
+      }
+      for (const t of tiles.values()) for (const q of (t.group && t.group.userData.bcut) || []) if (!far(q[0][0], q[0][1])) (lot(q[0][0], q[0][1]), ringXZ(q), b.fill(), b.stroke());
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalCompositeOperation = "lighter";
+      c.drawImage(bcv, 0, 0);
+      c.globalCompositeOperation = "source-over";
       tex.needsUpdate = true;
       U.uLandC.value.set(px, pz, MS, 1);
+      drawnT = performance.now();
     }
+    let drawnT = -1e9;
     function update(p) {
       if (!tex) return;
-      if (dirty || !ctr || Math.hypot(p.x - ctr[0], p.z - ctr[1]) > 250) redraw(p.x, p.z);
+      // 区画ができた・消えたとき(dirty)は、続けて何度も描き直さないよう、1秒に1回まで(実物の建物の区画は次々に届くため)
+      if ((dirty && performance.now() - drawnT > 1000) || !ctr || Math.hypot(p.x - ctr[0], p.z - ctr[1]) > 250) {
+        const t0 = performance.now();
+        redraw(p.x, p.z);
+        Perf.span("地面の印を描く", performance.now() - t0);
+      }
       U.uLandC.value.w = G3.on() ? 0 : 1;
       // 水面とレールの映り込み: まわりを撮った絵がまだ無い間は、昼の空のかんたんな絵が映る。
       // 夕方・夜はそれが明るすぎて光って見えるので、時間帯に合わせて弱める(撮った絵なら、夜の街がそのまま映る)
@@ -11522,13 +11620,34 @@ const City = (() => {
             vec3 lift = mix(vec3(tl) * vec3(1.04, 1.0, 0.92), sc, 0.25) * clamp(0.2 / max(tl, 0.01), 1.0, 2.4);
             diffuseColor.rgb = diffuse * mix(sc, lift, shd * 0.8);
           }
+          #ifdef LAND_MASK
+          // 建物の輪郭の所(Land の印の青。道に重なって外した建物・建てた建物のまわり): 写真には屋根が写っていて、
+          // 地面に屋根の絵(瓦の筋・色)がべったり貼られて見える。そこだけ、コンクリートの舗装に置きかえる。木や芝の緑は写真のまま
+          if (uLandC.w > 0.5) {
+            vec2 bq = (vLandW - uLandC.xy) / uLandC.z + 0.5;
+            if (bq.x > 0.002 && bq.x < 0.998 && bq.y > 0.002 && bq.y < 0.998) {
+              vec3 s0 = sampledDiffuseColor.rgb;
+              float veg = smoothstep(0.01, 0.04, s0.g - max(s0.r, s0.b) * 0.97);
+              // 青の強さ: 0.43 = 建物のまわり(コンクリート) / 0.71 = 外した建物の敷地(コンクリート) / 1.0 = 同(アスファルト)
+              float bv = texture2D(uLandM, bq).b;
+              float pv = smoothstep(0.16, 0.38, bv) * (1.0 - veg);
+              if (pv > 0.001) {
+                // 汚れのむら(数mの大きさ)と、細かいむら。アスファルトは暗く、少し青みのある灰色
+                float m1 = texture2D(uDetail, vLandW * 0.0015 + 0.21).r, m2 = texture2D(uDetail, vLandW * 0.0068 + 0.64).r;
+                float asp = smoothstep(0.84, 0.95, bv);
+                vec3 pave = mix(vec3(0.37, 0.362, 0.345), vec3(0.2, 0.203, 0.212), asp) * (0.74 + 0.3 * m1 + 0.16 * m2);
+                diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * pave, pv);
+              }
+            }
+          }
+          #endif
           float dA = texture2D(uDetail, vUv * uDetailRep).r, dB = texture2D(uDetail, vUv * uDetailRep * 0.23 + 0.37).r;
           diffuseColor.rgb *= 0.8 + 0.28 * dA + 0.14 * dB;
           // 夕方と夜: 街灯の真下のまわりだけ、写真の地面を電球色の光で見せる(ほかは時間帯の暗さのまま)
           if (uLampK > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(diffuse, vec3(0.002)) * vec3(${day.r.toFixed(4)}, ${day.g.toFixed(4)}, ${day.b.toFixed(4)}) * vec3(1.0, 0.9, 0.74) * 0.82, lampLit(vLampP, vec3(0.0, 1.0, 0.0)));
         #endif`);
     };
-    mat.customProgramCacheKey = () => "gdetail2" + rep;
+    mat.customProgramCacheKey = () => "gdetail3" + rep;
     return mat;
   }
   let photoMore = 0;

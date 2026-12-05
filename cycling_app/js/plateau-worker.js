@@ -5,6 +5,7 @@
 //   { type: "osm", id, part: { pos, idx, bid } }: PLATEAU の無い所の、地図(OSM)の建物(アプリ座標の箱)。写真のない建物と同じ作り方(外壁の模様・細部の部品)で返す
 // 出力: { id, groups: [{ kind: "t"(写真)/"c"(色つき)/"p"(色なし), img(写真の番号), pos, nor, uv, col }], images: [{ bitmap | bytes, mime }], names, n, skipped }
 //   foot: 建物の輪郭(凸包)。画面側で、戸建ての前のブロック塀・門を道の形に合わせて置くのに使う(下の build の foot を参照)
+//   cut: 走る道に重なって外した建物の輪郭(凸包)。画面側で、地面の航空写真に写ったその建物の屋根を、舗装に見せるのに使う
 //   inst: 建物の細部(窓枠・ベランダ・室外機など)の部品の置き方。1つぶん15個の数(下の KIT_* を参照)
 //   壁の写真つきの版(LOD2/3/4)は、写真をそのまま貼る(大きすぎる写真は texMax の幅に縮める)
 
@@ -28,7 +29,7 @@ let TERRAIN = false;
 // 2回目からは、ここで保存した形を読むだけにして、展開と組み立てを飛ばす。読み書きはワーカーの中でやる(画面を止めない)。
 // 保存するのは PLATEAU から自前で組み立てた結果だけ。
 // ★ 出力の形式や作り方(建物・道の形に関わる所)を変えたら、SHAPE_VER を上げる。古い版の保存は使われず、消される。
-const SHAPE_VER = 4;
+const SHAPE_VER = 5; // 5: 走る道に重なって外した建物の輪郭(cut)を出すようにした
 const SHAPE_MAX = 600 * 1048576; // 上限(約600MB)。超えたら、使っていない古い順に消す
 const Shapes = (() => {
   const PRE = "s" + SHAPE_VER + ":";
@@ -146,6 +147,7 @@ self.onmessage = async (e) => {
       for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer);
       if (out.inst) tr.push(out.inst.buffer);
       if (out.foot) tr.push(out.foot.buffer);
+      if (out.cut) tr.push(out.cut.buffer);
       for (const im of out.images) tr.push(im.bitmap || im.bytes);
       self.postMessage(out, tr);
     } catch (err) {
@@ -189,6 +191,7 @@ self.onmessage = async (e) => {
       for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer), (size += g.pos.byteLength + g.nor.byteLength + g.uv.byteLength + g.col.byteLength + g.anc.byteLength);
       if (out.inst) tr.push(out.inst.buffer), (size += out.inst.byteLength);
       if (out.foot) tr.push(out.foot.buffer), (size += out.foot.byteLength);
+      if (out.cut) tr.push(out.cut.buffer), (size += out.cut.byteLength);
       // 保存: 形と、写真のもとの画像(縮める前のバイト列)。配列を画面側へ渡す前に写し取らせる
       const raws = out.raws;
       delete out.raws;
@@ -1111,7 +1114,18 @@ function build(parts, center, bt, raw) {
     FT.push(yard, TERRAIN ? minY[b] : 0, hash(b * 271 + Math.round(bx0[b] * 5)), h.length);
     for (const q of h) FT.push(q[0], q[1]);
   }
-  return { groups: out, inst: new Float32Array(INST), foot: new Float32Array(FT), names: lm, n: NB - skipped, skipped, hc, feet, terrain: TERRAIN };
+  // 走る道に重なって外した建物の輪郭(凸包): [点の数 n, x0, z0, … ] を建物ごとに続ける。
+  // 建物は建てないが、地面の航空写真にはその屋根が写っている(道ぞいに、屋根の絵が地面にべったり貼られて見える)。
+  // 画面側で、この輪郭の所の写真を、舗装(コンクリート)に置きかえる
+  const CUT = [];
+  for (let b = 0; b < NB; b++) {
+    if (!skip[b] || !pts[b].length) continue;
+    const h = hull(pts[b]);
+    if (h.length < 3) continue;
+    CUT.push(h.length);
+    for (const q of h) CUT.push(q[0], q[1]);
+  }
+  return { groups: out, inst: new Float32Array(INST), foot: new Float32Array(FT), cut: new Float32Array(CUT), names: lm, n: NB - skipped, skipped, hc, feet, terrain: TERRAIN };
 }
 
 // 細部の部品の番号(city.js の KIT と同じ並び)。1つぶんの書き出し: [部品, x, y, z, 向き, 大きさx, y, z, 色r, g, b, 建物の中心x, 足もとy, 中心z, fl]
