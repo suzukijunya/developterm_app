@@ -8,7 +8,9 @@ const TCard = (() => {
   // ガレージのカードと同じ属性・種族(MonsterArt に書いてあれば使う)
   function extra(c) {
     if (typeof MonsterArt === "undefined") return null;
-    const sl = MonsterArt.SLOTS.find((x) => x.id === c.name);
+    // 名前を変えた2体は、前の名前でも見つける(シティデュエルのカードは前の名前のまま)
+    const id = MonsterArt.idOf ? MonsterArt.idOf(c.name) : c.name;
+    const sl = MonsterArt.SLOTS.find((x) => x.id === id);
     return sl && sl.card ? sl.card : null;
   }
   function kindOf(c, side) {
@@ -41,7 +43,8 @@ const TCard = (() => {
     if (typeof document === "undefined" || document.getElementById("tc-defs")) return;
     document.body.insertAdjacentHTML("beforeend", `<svg id="tc-defs" width="0" height="0" style="position:absolute" aria-hidden="true"><defs><radialGradient id="tcg" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffe680"/><stop offset=".55" stop-color="#f0a010"/><stop offset="1" stop-color="#a85a00"/></radialGradient></defs></svg>`);
   }
-  // o: { artExtra(絵の窓に重ねるHTML), art(絵を差し替えるHTML), name(表示名) }
+  // o: { artExtra(絵の窓に重ねるHTML), art(絵を差し替えるHTML), name(表示名), text(効果の文を差し替える),
+  //      race(レースの相棒の札: 番号の印字を出さず、強さは「パワー」と書く) }
   function html(c, side, o = {}) {
     defs();
     const k = o.kind || kindOf(c, side);
@@ -50,7 +53,7 @@ const TCard = (() => {
     const attr = c.attr || (k === "spell" ? "魔" : k === "trap" ? "罠" : (ex && ex.attr) || (side === "opp" ? "闇" : "風"));
     const type = c.type || (k === "spell" ? (c.fx === "destiny" || c.fx === "miracle" ? "運命のカード" : `スピード・スペル${c.cost ? "/SPC" + c.cost : ""}`) : k === "trap" ? "罠カード" : (ex && ex.type) || (c.tuner ? "チューナー" : c.synchro ? "シンクロ" : c.legend ? "レジェンド" : "モンスター"));
     // 伝説は召喚条件もカードに書く(MonsterArt に書いてなければ、バトルのカードの cond と text をつなぐ)
-    const text = (ex && ex.text) || (c.cond ? `【召喚条件】${c.cond}。${c.text || ""}` : c.text || "");
+    const text = o.text != null ? o.text : (ex && ex.text) || (c.cond ? `【召喚条件】${c.cond}。${c.text || ""}` : c.text || "");
     const hasArt = mon && typeof MonsterArt !== "undefined" && MonsterArt.src(c, side);
     const art = o.art || (hasArt ? MonsterArt.icon(c, side) : `<span class="tc-crest">${c.icon || "❔"}</span>`);
     const cd = codes(c.name);
@@ -59,9 +62,9 @@ const TCard = (() => {
       <div class="tc-top"><b><span style="transform:scaleX(${squeeze(o.name || c.name)})">${esc(o.name || c.name)}</span></b><i class="tc-attr"><em>${attr}</em></i></div>
       <div class="tc-stars">${STAR.repeat(lv)}</div>
       <div class="tc-art">${art}<i class="tc-foil"></i>${o.artExtra || ""}</div>
-      <div class="tc-code"><span>${cd.set}</span></div>
-      <div class="tc-box"><small>【${esc(type)}】</small><p>${esc(text)}</p>${mon && c.atk != null ? `<div class="tc-atk"><span>ATK/</span><b>${c.atk}</b></div>` : `<div class="tc-atk none"></div>`}</div>
-      <div class="tc-foot"><span>${cd.serial}</span><span>©RIDE CALORIE DUEL</span><i class="tc-holo"></i></div>
+      <div class="tc-code"><span>${o.race ? "" : cd.set}</span></div>
+      <div class="tc-box"><small>【${esc(type)}】</small><p>${esc(text)}</p>${mon && c.atk != null ? `<div class="tc-atk${o.race ? " pw" : ""}"><span>${o.race ? "パワー" : "ATK/"}</span><b>${c.atk}</b></div>` : `<div class="tc-atk none"></div>`}</div>
+      <div class="tc-foot">${o.race ? "<span></span><span>©RIDE CALORIE</span>" : `<span>${cd.serial}</span><span>©RIDE CALORIE DUEL</span><i class="tc-holo"></i>`}</div>
     </div>`;
   }
   return { html, kindOf };

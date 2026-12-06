@@ -192,18 +192,20 @@ const Decide = (() => {
       </div>
       <div class="dc-legend">${SER.map(([k, name, c]) => `<span><i style="background:var(${c})"${k === "C" ? ' class="dash"' : ""}></i>${esc(name)}</span>`).join("")}</div>
       <div class="dc-chart">${svg}<div class="dc-tip" hidden></div></div>
-      ${p.eolYear < T ? `<p class="dc-note dc-eol-note">⚠ ${esc(ymText(p.eolAt))}(あと約${p.eolYear.toFixed(1)}年)からは、リムブレーキの修理部品がなくなる前提(お店の話)。それ以降、リムの修理代を年${man(p.eolExtra)}円上乗せし、R3とリムのパーツの売値も毎年さらに${p.eolDrop}%下げています。</p>` : ""}
-      <p class="dc-note">縦軸は「その年に全部売ったとしたら、いくら減っているか」(正味コスト)。払ったお金から、売れる値段を引いたもの。低いほど得。</p>
+      ${p.eolYear < T ? `<p class="dc-note dc-eol-note" title="それ以降、リムの修理代を年${man(p.eolExtra)}円上乗せし、R3とリムのパーツの売値も毎年さらに${p.eolDrop}%下げています">⚠ ${esc(ymText(p.eolAt))}から、リムの修理部品がなくなる前提(修理代 +${man(p.eolExtra)}円/年)</p>` : ""}
+      <p class="dc-note">縦軸: 払ったお金 − 売れる値段(低いほど得)</p>
       <div class="dc-scroll"><table class="dc-table">
         <tr><th>プラン</th><th>最初に払う</th><th>${T}年後の正味コスト</th><th>1年あたり</th><th>走りの点</th></tr>
         ${rows.map(([k, name, first, arr, s]) => `<tr class="${k === best ? "best" : ""}"><td>${esc(name)}</td><td>${yen(first)}</td><td><b>${yen(arr[T])}</b></td><td>${yen(arr[T] / T)}</td><td>${s ? s + "点" : "—"}</td></tr>`).join("")}
       </table></div>
+      <details class="dc-inputs"><summary>乗り換える時期で比べる</summary>
       <div class="dc-scroll"><table class="dc-table dc-delay">
         <tr><th>乗り換える時期</th>${m.delay.map((_, x) => `<th>${x === 0 ? "今" : x + "年後"}</th>`).join("")}</tr>
         <tr><td>${T}年後の正味コスト</td>${m.delay.map((v) => `<td>${man(v)}</td>`).join("")}</tr>
         <tr><td>ディスクに乗れる年数</td>${m.delay.map((_, x) => `<td>${T - x}年</td>`).join("")}</tr>
         <tr><td>ディスク1年あたりの上乗せ<small>(Aとの差÷年数)</small></td>${m.delay.map((v, x) => `<td>${x < T ? man((v - m.A[T]) / (T - x)) : "—"}</td>`).join("")}</tr>
       </table></div>
+      </details>
       <details class="dc-inputs"><summary>前提を変える(相場・整備代など)${nOv ? `<small class="dc-ov-n">${nOv}項目を自分の値にしています</small>` : ""}</summary>
         <div class="dc-grid-in">${FIELDS.map(([k, label, unit, mn, mx, st, auto]) => {
           const mine = Object.prototype.hasOwnProperty.call(p.ov, k);

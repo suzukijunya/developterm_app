@@ -1580,8 +1580,19 @@ button.mx-cell.mx-alt { cursor: pointer; text-align: left; font: inherit; color:
 .tr-tile span, .dc-kpi span { font-size: 0.72rem; color: #c3c8d2; }
 .tr-foot { font-size: 0.72rem; color: #8a93a2; margin: 2px 0 0; }
 /* リムのまま? ディスクへ?: 論点の表・相場のタイル(リム=青、ディスク=橙。お金の折れ線と同じ色) */
-.rd-verdict { font-size: 0.88rem; line-height: 1.7; margin: 10px 0 6px; }
-.rd-verdict b { color: #fff; }
+.rd-verdict { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+.rd-chip { display: grid; gap: 1px; min-width: 150px; padding: 8px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); }
+.rd-chip small { font-size: 0.68rem; color: #9aa3b2; }
+.rd-chip b { font-size: 1.05rem; }
+.rd-chip em { font-style: normal; font-size: 0.72rem; color: #c3c8d2; font-variant-numeric: tabular-nums; }
+.rd-chip.rim { border-color: rgba(57, 135, 229, 0.55); background: rgba(57, 135, 229, 0.12); }
+.rd-chip.rim b { color: #9cc3ff; }
+.rd-chip.disc { border-color: rgba(217, 89, 38, 0.55); background: rgba(217, 89, 38, 0.12); }
+.rd-chip.disc b { color: #ffb08a; }
+.rd-more { margin: 10px 0 4px; font-size: 0.74rem; color: #aab2bf; }
+.rd-more summary { cursor: pointer; color: #9cc3ff; font-size: 0.78rem; }
+.rd-more ul { margin: 6px 0 0; padding-left: 1.1em; display: grid; gap: 4px; line-height: 1.55; }
+.rd-more li b { color: #dfe4ec; margin-right: 4px; }
 .rd-old { font-size: 0.76rem; color: #ffb08a; margin: 8px 0 0; }
 .rd-table th, .rd-table td { white-space: normal; text-align: left; vertical-align: top; line-height: 1.5; }
 .rd-table th small { display: block; font-weight: 400; color: #9aa3b2; font-size: 0.68rem; }

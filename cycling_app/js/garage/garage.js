@@ -227,6 +227,31 @@
         seatpost: ["TCR 専用 VARIANT シートポスト", 200, null, 8000],
       },
     },
+    // エアロロード: PROPEL ADVANCED PRO(第3世代・2023〜2025年モデル・中古)。2026年3月に第4世代が出て、第3世代の中古が増えた。
+    // 出典(2026-12 確認): 完成車 Pro 0 は 7.3kg(Giant JP)・SLR 1 50 DISC 1,518g(Giant)・CONTACT SLR AERO ハンドル 205g(Giant)。
+    // 中古はヤフオクの落札(フレームセット 約18万円・アルテグラ Di2 の完成車 33万〜46万円)。フレーム・フォーク・ポスト・ステムの重さは目安(公表なし)
+    {
+      key: "propel",
+      id: "propel-2026-12-07",
+      chip: "Propel",
+      short: "PROPEL PRO",
+      fixed: true,
+      title: "乗り換え: PROPEL ADVANCED PRO(エアロ・中古)",
+      frameYear: "2023〜2025年モデル(第3世代)",
+      price: [330000, 460000],
+      parts: {
+        frame: ["GIANT PROPEL ADVANCED PRO フレーム(エアロ・カーボン)", 960, { aero: "aero" }, 150000],
+        fork: ["PROPEL ADVANCED PRO フォーク(エアロ・カーボン)", 420, null, 30000],
+        wheels: ["GIANT SLR 1 50 DISC(カーボン・フックレス)", 1518, { rimFront: 50, rimRear: 50, discRear: false }, 70000],
+        // フックレスのリムなので、対応するチューブレスタイヤにする
+        tires: ["フックレス対応 チューブレス 28C ×2", 640, { width: 28 }, 16000, true],
+        tubes: ["シーラント(チューブレス)", 80, null, 2500, true],
+        groupset: ["ULTEGRA Di2 R8170 油圧ディスク 2×12", 2550, null, 140000],
+        handlebar: ["GIANT CONTACT SLR AERO ハンドル(カーボン)", 205, { type: "aero" }, 25000],
+        stem: ["GIANT CONTACT SL AERO ステム(PROPEL 専用)", 150, null, 8000],
+        seatpost: ["PROPEL 専用 エアロシートポスト(フレームセットに付属)", 240, null, 0],
+      },
+    },
     {
       key: "alt2",
       id: "alt2-2026-11-19",
@@ -326,6 +351,7 @@
     next: ["R3を延命する。回る部分だけ軽くする", ["リムブレーキのまま、中古で安くなった上級パーツを使う", "主役はホイール。外周が軽くなると、信号からの加速がいちばん変わる", "弱点: リムブレーキ用のパーツは、次のバイクに持っていけない"]],
     rimSL: ["リムブレーキのまま、フレームを最上位のカーボンに", ["TCR ADVANCED SL のリムブレーキ版(中古・11万円前後)。フレームとフォークで約1.2kg軽くなる", "ホイール(C24)と10速のコンポはリム最上級と同じ。ブレーキはロード用のキャリパーに", "ディスクに乗り換えるより安い", "弱点: リムブレーキの最終世代なので、新しい部品(ホイールなど)は今後減っていく"]],
     alt: ["乗り換えの入り口。フレームとブレーキを新しい世代に", ["カーボンフレーム+油圧ディスクで、重さと雨の日のブレーキが大きく変わる", "変速は機械式の105。こわれにくく、直すのも安い", "R3に同じ金額をかけるより、伸びが大きい"]],
+    propel: ["平地の速さを優先したエアロロード", ["第3世代(2023〜2025年)。新型が出て中古が増えた", "TCR より空気抵抗が小さい。そのぶん重く、乗り心地は硬め", "ハンドル・ステム・ポストは専用品。ホイールはフックレス(対応タイヤが必要)", "フレーム・フォーク・ポストの重さは目安(公表なし)"]],
     alt2: ["軽さを最優先にした乗り換え", ["最上位のカーボンフレーム+カーボンスポークのホイール+電動変速", "登りと加速がいちばん伸びる", "弱点: タイヤが25Cのままなので、乗り心地と丈夫さの点は伸びない"]],
     rankA: ["軽さだけでなく、乗り心地と丈夫さで点を取る", ["乗り換えSLに、28Cチューブレス・幅広サドル・厚手バーテープを足す", "約560g重くなるが、総合点は上がる(点は7項目の合計なので)", "乗った後の腰の張りにも合う方向。乗り換えSLからの追加は少額"]],
     rankS: ["実在するパーツで出せる上限", ["超軽量の丸パイプフレーム+約1,200gのホイール+最上位コンポで6.5kg", "それでも今の体重ではAランク。点の大半は「体重+バイク」で決まるため", "Sランクはパーツだけでは届かず、体重とセットで目指す構成"]],
@@ -760,15 +786,15 @@
     if (!has3D) setTimeout(playFx);
   }
   let fxQueue = null;
-  // デュエルモード: 付けたパーツ(チューナー)とバイクのレベルを足して「シンクロ召喚」
-  const TUNERS = ["tubes", "cages", "accessories", "bartape", "pedals", "tires"];
-  function synchroLine(info, lv, rank, bikeName) {
+  // デュエルモード: 小物のパーツは、パーツとバイクの★を足して「ダブル・アッセンブル」(この遊びの言葉)
+  const SMALL_PARTS = ["tubes", "cages", "accessories", "bartape", "pedals", "tires"];
+  function assembleLine(info, lv, rank, bikeName) {
     const partLv = [2, 3, 4, 6, 8][lv] || 2;
     const bikeLv = { S: 10, A: 8, B: 6, C: 5, D: 4, E: 3 }[rank] || 4;
-    const tuner = TUNERS.includes(info.slot);
-    const total = Math.min(12, tuner ? partLv + bikeLv - 2 : bikeLv + (lv >= 3 ? 1 : 0));
-    return tuner
-      ? `<small class="syn">✦ SYNCHRO SUMMON ★${total} ✦</small><em class="syn-sub">チューナー★${partLv} + ${esc(bikeName || "バイク")}★${bikeLv}</em>`
+    const small = SMALL_PARTS.includes(info.slot);
+    const total = Math.min(12, small ? partLv + bikeLv - 2 : bikeLv + (lv >= 3 ? 1 : 0));
+    return small
+      ? `<small class="syn">✦ DOUBLE ASSEMBLE ★${total} ✦</small><em class="syn-sub">パーツ★${partLv} + ${esc(bikeName || "バイク")}★${bikeLv}</em>`
       : `<small class="syn">✦ ACCEL ASSEMBLE ★${total} ✦</small>`;
   }
   function playFx() {
@@ -780,7 +806,7 @@
     if (has3D && info.slot) View3D.equipFx(info.slot, duel ? "#3dff8a" : tier.color, lv, duel);
     if (duel && typeof DuelFx !== "undefined") {
       chibiJump();
-      DuelFx.cutIn(TUNERS.includes(info.slot) ? `チューニング! シンクロ召喚! 来い、${info.name || "新しいパーツ"}!` : `${info.name || "新しいパーツ"}、アクセル・アッセンブル!`, "you");
+      DuelFx.cutIn(SMALL_PARTS.includes(info.slot) ? `パーツ合体! ダブル・アッセンブル! 来い、${info.name || "新しいパーツ"}!` : `${info.name || "新しいパーツ"}、アクセル・アッセンブル!`, "you");
     }
     Sfx.equip(lv);
     let el2 = document.getElementById("ac-banner");
@@ -788,7 +814,7 @@
     stage.insertAdjacentHTML(
       "beforeend",
       `<div class="ac-banner tier-${tier.id}" id="ac-banner" style="--tc:${tier.color}">
-        ${duel ? synchroLine(info, lv, rank, bikeName) : `<small>${lv >= 2 ? "◆ " : ""}${tier.label}${lv >= 2 ? " ◆" : ""}</small>`}
+        ${duel ? assembleLine(info, lv, rank, bikeName) : `<small>${lv >= 2 ? "◆ " : ""}${tier.label}${lv >= 2 ? " ◆" : ""}</small>`}
         <strong>${esc(info.name || "")}</strong>
         <span>${gain ? `TOTAL ${gain > 0 ? "+" : "−"}${Math.abs(gain)}` : "ASSEMBLED"}${diffs.map((x) => ` ・ ${x.r.ja} ${x.r.k === "comfort" || x.r.k === "durability" ? (x.db > 0 ? "▲" : "▼") + Math.abs(Math.round(x.db)) : rawDelta(x.r.k, x.d)}`).join("")}</span>
       </div>`
@@ -1655,22 +1681,26 @@
     monUi.busy = "";
     renderPanel();
   }
+  // レースデュエルの相棒の図鑑。絵は、自分で読み込んだ3Dモデル → いまの3Dの姿(レースで組み立てる姿を撮った絵) → 絵文字 の順
   function monstersHtml() {
     if (typeof MonsterArt === "undefined") return "";
     const n = Object.keys(G.monsters || {}).length;
+    const nMon = MonsterArt.SLOTS.filter((sl) => sl.card).length;
     const cards = MonsterArt.SLOTS.map((sl) => {
       const meta = (G.monsters || {})[sl.id];
       const has = MonsterArt.has(sl.id);
-      const c = sl.card;
+      const c = sl.card, p = sl.partner || {};
       const busy = monUi.busy === sl.id ? `<i class="tc-busy">絵にしています…</i>` : "";
-      const art = has ? `<img src="${MonsterArt.url(sl.id)}" alt="" />` : `<span class="tc-crest">${sl.icon}</span>`;
-      // デュエルと同じカード(TCard)で見せる。共通の枠(自分・相手)も同じ表面
+      const por = MonsterArt.por && MonsterArt.por(sl.id);
+      const art = has ? `<img src="${MonsterArt.url(sl.id)}" alt="" />` : por ? `<img src="${por}" alt="" loading="lazy" decoding="async" />` : `<span class="tc-crest">${sl.icon}</span>`;
+      // デュエルと同じカード(TCard)で見せる。文は相棒としての技。共通の枠(自分・相手)も同じ表面
       const cc = c
-        ? { kind: "monster", name: sl.id, icon: sl.icon, lv: c.lv, atk: c.atk, attr: c.attr, type: c.type, text: c.text }
+        ? { kind: "monster", name: sl.id, icon: sl.icon, lv: c.lv, atk: c.atk, attr: c.attr, type: p.type || c.type }
         : sl.id === "*you"
-          ? { kind: "monster", name: "自分(共通)", icon: sl.icon, attr: "風", type: "共通", text: "上で決めていない自分のモンスターが、全部この姿になる。" }
-          : { kind: "monster", name: "相手(共通)", icon: sl.icon, attr: "闇", type: "共通", text: "相手のモンスターが、全部この姿になる。" };
-      const face = TCard.html(cc, sl.id === "*opp" ? "opp" : "you", { kind: c ? c.kind : sl.id === "*opp" ? "opp" : "normal", art, artExtra: busy });
+          ? { kind: "monster", name: "自分(共通)", icon: sl.icon, attr: "風", type: "共通" }
+          : { kind: "monster", name: "相手(共通)", icon: sl.icon, attr: "闇", type: "共通" };
+      const text = c ? p.text || "" : sl.id === "*you" ? "上で決めていない自分の相棒が、全部この姿になる。" : "相手の相棒が、全部この姿になる。";
+      const face = TCard.html(cc, sl.id === "*opp" ? "opp" : "you", { kind: c ? p.kind || "effect" : sl.id === "*opp" ? "opp" : "normal", art, artExtra: busy, text, race: true });
       return `<div class="tc-wrap ${has ? "has" : ""}">
         ${face}
         <div class="tc-btns"><label class="g-chip2 g-file">📂 GLB<input type="file" accept=".glb,model/gltf-binary" data-mon-file="${esc(sl.id)}" hidden /></label>
@@ -1679,8 +1709,8 @@
         ${sl.prompt ? `<details class="tc-prompt"><summary>作るときの例</summary><code>${esc(sl.prompt)}</code></details>` : ""}
       </div>`;
     }).join("");
-    return `<section class="card g-mons"><h2>🐉 デュエルのモンスター <span class="g-total">${n}/${MonsterArt.SLOTS.length}体</span></h2>
-      <p class="muted small">meshy.ai などで作ったGLBを「📂 GLB」から読み込むと、カードの絵と、デュエル中のモンスターがそのモデルの姿になります。↻ は90°回す、⇅ は上下を返す。ファイルはこの端末の中だけに置きます。</p>
+    return `<section class="card g-mons"><h2>🐉 レースの相棒 <span class="g-total">${nMon}体${n ? `・自分のモデル ${n}` : ""}</span></h2>
+      <p class="muted small">レースデュエルで、自転車の上を飛んでついてくる相棒です(第2弾で登場)。「📂 GLB」で好きな3Dモデルにも替えられます(↻ 90°回す・⇅ 上下を返す。ファイルはこの端末だけ)。</p>
       ${monUi.status ? `<p class="notice warn small">${esc(monUi.status)}</p>` : ""}
       <div class="tc-grid">${cards}</div>
     </section>`;
@@ -1796,7 +1826,7 @@
           ? `お金の行にも入れてあります: ${RD.ymText(p.eolAt)}からリムの修理代を年${(p.eolExtra / 10000).toFixed(1)}万円上乗せし、売値も毎年さらに${p.eolDrop}%下げて計算`
           : `部品切れの時期(${RD.ymText(p.eolAt)})が${sum.T}年の計算より先なので、お金の行には入っていません`;
       }
-      rows.push({ label: pt.label, rim: pt.rim, disc: pt.disc, win: pt.win, note });
+      rows.push({ label: pt.label, rim: pt.rim, disc: pt.disc, win: pt.win, note, more: pt.more || "" });
     }
     return { rows, kgN, kgA, sN, sA, sum };
   }
@@ -1808,38 +1838,41 @@
     const r = rimDiscRows();
     const age = RD ? RD.ageDays() : 0;
     const say = (w) => (w === "rim" ? "リムのまま" : "ディスク");
+    // 結論は2つの札だけ(お金・走り)。くわしい話は、下の「くわしく」の中へ
     let verdict = "";
     if (r) {
       const money = r.rows.find((x) => x.label.startsWith("お金")), ride = r.rows[1];
-      const bits = [];
-      if (money && money.win) bits.push(`お金なら<b>${say(money.win)}</b>(${r.sum.T}年で ${manYen(r.sum.A - r.sum.B)} の差)`);
-      if (ride.win) bits.push(`走りなら<b>${say(ride.win)}</b>(${Math.abs(r.sN.total - r.sA.total)}点・${Math.abs(r.kgN - r.kgA).toFixed(2)}kg の差)`);
-      const by = (w) => r.rows.filter((x) => !x.calc && x.win === w).map((x) => x.label).join("・");
-      verdict = `<p class="rd-verdict">いまの結論: ${bits.join("、") || "お金も走りも、ほぼ同じ"}。${by("disc") ? `ディスクが有利なのは ${esc(by("disc"))}。` : ""}${by("rim") ? `リムが有利なのは ${esc(by("rim"))}。` : ""}</p>`;
+      const chip = (k, w, sub) => `<span class="rd-chip ${w || "even"}"><small>${k}</small><b>${w ? say(w) : "ほぼ同じ"}</b>${sub ? `<em>${sub}</em>` : ""}</span>`;
+      verdict = `<div class="rd-verdict">${money ? chip("お金", money.win, money.win ? `${r.sum.T}年で ${manYen(r.sum.A - r.sum.B)} 安い` : "") : ""}${chip("走り", ride.win, ride.win ? `${Math.abs(r.sN.total - r.sA.total)}点・${Math.abs(r.kgN - r.kgA).toFixed(2)}kg` : "")}</div>`;
     }
     const cell = (row, side) => `<td class="${row.win === side ? "win " + side : ""}">${esc(row[side])}</td>`;
     const table = r
       ? `<div class="dc-scroll"><table class="dc-table rd-table">
-          <tr><th>論点</th><th>リムのまま<small>NEW</small></th><th>ディスクへ<small>乗り換え(TCR PRO DISC)</small></th></tr>
-          ${r.rows.map((row) => `<tr${row.note ? ` class="rd-has-note"` : ""}><td>${esc(row.label)}${row.calc ? `<small class="rd-calc">今の構成から計算</small>` : row.win ? "" : `<small class="rd-calc">引き分け</small>`}</td>${cell(row, "rim")}${cell(row, "disc")}</tr>${row.note ? `<tr class="rd-note-row"><td colspan="3">↳ ${esc(row.note)}</td></tr>` : ""}`).join("")}
+          <tr><th></th><th>リムのまま<small>NEW</small></th><th>ディスクへ<small>TCR PRO DISC</small></th></tr>
+          ${r.rows.map((row) => `<tr><td>${esc(row.label)}</td>${cell(row, "rim")}${cell(row, "disc")}</tr>`).join("")}
         </table></div>`
       : "";
     const tiles = RD
       ? `<div class="tr-tiles rd-tiles">${RD.facts
           .map(
-            (f) => `<div class="tr-tile">${f.side ? `<i class="rd-side ${f.side}">${f.side === "rim" ? "リムに有利" : "ディスクに有利"}</i>` : ""}<small>${esc(f.label)}</small><b>${esc(f.big)}</b><span>${esc(f.text)}</span>
-              <em class="rd-src">${esc(f.at)}${f.src.map(([n, u]) => ` ・ <a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join("")}</em></div>`
+            (f) => `<div class="tr-tile">${f.side ? `<i class="rd-side ${f.side}">${f.side === "rim" ? "リム有利" : "ディスク有利"}</i>` : ""}<small>${esc(f.label)}</small><b>${esc(f.big)}</b><span>${esc(f.text)}</span>
+              <em class="rd-src">${f.src.map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join(" ・ ")}</em></div>`
           )
           .join("")}</div>`
       : "";
+    // くわしく: 計算の前提・部品切れの扱い・それぞれの説明(画面に出す文字を減らすため、閉じておく)
+    const more = [];
+    if (r) for (const row of r.rows) if (row.more || row.note) more.push(`<li><b>${esc(row.label)}</b> ${esc([row.more, row.note].filter(Boolean).join(" "))}</li>`);
+    if (RD) for (const f of RD.facts) more.push(`<li><b>${esc(f.label)}</b>(${esc(f.at)}) ${esc(f.more || f.text)}</li>`);
+    const moreHtml = `<details class="rd-more"><summary>くわしく(説明・前提)</summary><ul>${more.join("")}<li>重さ・走りの点・お金は、NEW と乗り換えの今の構成から、開くたびに計算し直します。相場と新製品は週に1回確かめて更新します。</li></ul></details>`;
     return `<details class="card g-trend" id="g-trend" ${open ? "open" : ""}>
       <summary>💡 リムのまま? ディスクへ?<small>相場の確認 ${RD ? `${esc(RD.checked)}(${age === 0 ? "今日" : age + "日前"})` : "—"}</small></summary>
-      ${RD && age > 21 ? `<p class="rd-old">⚠ 相場を確かめてから${age}日たっています(週に1回確かめる予定)。値段や新製品が古いかもしれません。</p>` : ""}
+      ${RD && age > 21 ? `<p class="rd-old">⚠ 相場を確かめてから${age}日たっています。値段や新製品が古いかもしれません。</p>` : ""}
       ${verdict}
       ${table}
-      <p class="tr-foot">重さ・走りの点・お金は、NEW と乗り換えの今の構成から、開くたびに計算し直します。相場と新製品は週に1回確かめて更新します。</p>
       <h3 class="rd-h">相場と新製品</h3>
       ${tiles}
+      ${moreHtml}
       ${typeof Decide !== "undefined" ? Decide.html(decideCtx()) : ""}
     </details>`;
   }

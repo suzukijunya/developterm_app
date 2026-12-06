@@ -366,10 +366,10 @@ const View3D = (() => {
     const THREE = T();
     const g = new THREE.Group();
     g.name = "clerk";
-    // 実際の整備士らしく: 濃いグレーの作業シャツ(袖まくり)、デニムのエプロン、黒いキャップ、ひげ
-    const skin = skinMat(0xc98f6b);
+    // 本物の人体モデルが読めないとき用。同じく日本人の整備士: 紺の作業着(袖まくり)、デニムのエプロン、黒い短い髪
+    const skin = skinMat(0xe2b490);
     const pants = fabricMat(0x1d2025, { roughness: 0.8 });
-    const shirt = fabricMat(0x2c3037, { roughness: 0.75 });
+    const shirt = fabricMat(0x222d42, { roughness: 0.75 });
     const apronTex = canvasTexture(256, (c, sz) => {
       // デニムの綾織り
       c.fillStyle = "#2c3f5e";
@@ -422,7 +422,7 @@ const View3D = (() => {
     head.position.y = 1.62;
     head.scale.set(0.92, 1.08, 1);
     g.add(head);
-    // 顔: 白目と茶色の瞳・まゆ毛・鼻・耳・ひげ・帽子からのぞく髪
+    // 顔: 白目と茶色の瞳・まゆ毛・鼻・耳・髪
     const hair = mat(0x1c1714, { roughness: 0.9 });
     for (const s of [-1, 1]) {
       const white = new THREE.Mesh(new THREE.SphereGeometry(0.014, 12, 8), mat(0xf2efe9, { roughness: 0.3 }));
@@ -448,22 +448,15 @@ const View3D = (() => {
     const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.004, 0.006), mat(0x6e3a30, { roughness: 0.6 }));
     mouth.position.set(0, 1.583, 0.104);
     g.add(mouth);
-    const beard = new THREE.Mesh(new THREE.SphereGeometry(0.106, 30, 14, -Math.PI * 0.85, Math.PI * 0.7, Math.PI * 0.68, Math.PI * 0.3), new THREE.MeshStandardMaterial({ color: 0x241c17, roughness: 1, transparent: true, opacity: 0.7 }));
-    beard.position.set(0, 1.62, 0.006);
-    beard.rotation.y = Math.PI;
-    beard.scale.set(0.95, 1.12, 1.03);
-    g.add(beard);
     const back = new THREE.Mesh(new THREE.SphereGeometry(0.112, 24, 14, Math.PI * 0.2, Math.PI * 1.6, Math.PI * 0.3, Math.PI * 0.3), hair);
     back.position.set(0, 1.625, -0.004);
     back.rotation.y = Math.PI;
     g.add(back);
-    const capM = mat(0x16181c, { roughness: 0.75 });
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.118, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), capM);
-    cap.position.y = 1.66;
-    g.add(cap);
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.012, 20, 1, false, -Math.PI / 2, Math.PI), capM);
-    brim.position.set(0, 1.665, 0.08);
-    g.add(brim);
+    // 頭の上の髪(短い黒髪)
+    const top = new THREE.Mesh(new THREE.SphereGeometry(0.116, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), hair);
+    top.position.y = 1.655;
+    top.scale.set(0.95, 0.8, 1.02);
+    g.add(top);
     // 腕: 左は下ろしてレンチを持つ、右は手を振れるように肩を中心に回す
     const armL = new THREE.Group();
     armL.position.set(-0.21, 1.4, 0);
@@ -502,14 +495,15 @@ const View3D = (() => {
     loadClerkModel();
   }
 
-  // ---------- 整備士の本物の人体モデル(Microsoft Rocketbox "Wood_Male_01"・MITライセンス) ----------
+  // ---------- 整備士の本物の人体モデル(Microsoft Rocketbox "Male_Adult_10"・MITライセンス) ----------
+  // 日本人らしい顔の人。上着は赤いジャージを、紺の作業着(オレンジの線・胸に店のロゴ)に塗り直した
   // 読み込めたら、プログラムで組んだ整備士と入れ替える。読み込めなければ(オフラインなど)そのまま
   let clerkBones = null; // { rArm, rFore, head, spine }
   let clerkIdle = null; // { t, rest: Map(bone → quaternion) }
   function loadClerkModel() {
     if (!window.GLTFLoader) return;
     const THREE = T();
-    const base = "assets/mechanic/";
+    const base = "assets/clerk/";
     const texLoader = new THREE.TextureLoader();
     const tex = (name, srgb) => {
       const t = texLoader.load(base + name);
@@ -518,20 +512,22 @@ const View3D = (() => {
       return t;
     };
     new window.GLTFLoader().load(
-      base + "mechanic.glb",
+      base + "clerk.glb",
       (gltf) => {
         if (!clerkGroup) return;
         const model = gltf.scene;
-        // 単位は cm。身長 181cm → 1.74m に
-        model.scale.setScalar(0.0096);
+        // 単位は cm。身長 183cm → 1.72m に
+        model.scale.setScalar(0.0094);
         const bodyMap = tex("body_color.jpg", true), headMap = tex("head_color.jpg", true);
         const bodyN = tex("body_normal.jpg"), headN = tex("head_normal.jpg");
+        let hairMat = null; // 髪の房とまつ毛(透ける絵)。透ける所は描かない(影も同じ形になる)
         model.traverse((o) => {
           if (!o.isMesh && !o.isSkinnedMesh) return;
           o.castShadow = true;
           o.frustumCulled = false;
           const ms = Array.isArray(o.material) ? o.material : [o.material];
           const out = ms.map((m) => {
+            if (/opacity/i.test(m.name)) return hairMat || (hairMat = new THREE.MeshStandardMaterial({ map: tex("hair.webp", true), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.6, metalness: 0, envMapIntensity: 0.3, name: m.name }));
             const head = /head/i.test(m.name);
             return new THREE.MeshPhysicalMaterial({
               map: head ? headMap : bodyMap,
@@ -1830,6 +1826,8 @@ const View3D = (() => {
     // (どの構成でもこの見た目にする。フレームの名前で分けていたのをやめた)
     // (レースのほかの選手のバイクだけは、型が形で分かるように、build.shape = "plain" で丸いパイプ・エアロのパイプの形も使う)
     const tcr = build.shape !== "plain";
+    // PROPEL(エアロロード)の構成だけは、前後に深く横に薄いパイプ・低いシートステー・PROPEL の文字にする(フレームの名前で見分ける)
+    const propel = tcr && /PROPEL/i.test((parts.frame && parts.frame.name) || "");
     const color = tcr ? "#0b0c0e" : build.color || "#0a3d91";
     const frameMat = paint(new THREE.Color(color), tcr ? FINISH.matte : FINISH[build.finish] || {});
     frameMat.userData.paint = true; // フレームの塗装(レースのほかの選手は、この材質の色を選手の色にする)
@@ -1843,7 +1841,19 @@ const View3D = (() => {
     // フレーム: 先細りのパイプと、つなぎ目の丸み
     const gf = group("frame");
     const ttBack = lerp3(bb, bk.stTop, tcr ? 0.8 : 0.97);
-    if (tcr) {
+    // つなぎ目の丸み。PROPEL は横に潰して、薄いパイプからはみ出さないようにする
+    const joint = (p, r, f) => {
+      const m = ball(p, r, frameMat);
+      if (f !== 1) m.geometry.scale(1, 1, f);
+      return m;
+    };
+    if (propel) {
+      // 切り落とした翼の形: 横から見ると太く、前から見ると薄い。ダウンチューブとヘッドチューブがいちばん深い
+      gf.add(tube(bk.ttFront, ttBack, 0.019, frameMat, 0.68, 0.013));
+      gf.add(tube(bk.dtFront, bb, 0.034, frameMat, 0.5, 0.036));
+      gf.add(tube(bb, bk.stTop, 0.027, frameMat, 0.48, 0.019));
+      gf.add(tube(bk.htBot, bk.htTop, 0.037, frameMat, 0.6, 0.03));
+    } else if (tcr) {
       // トップチューブは前が太く後ろが細い平たい形、ダウンチューブは太い角ばった形、シートチューブは後輪に沿う薄い形
       gf.add(tube(bk.ttFront, ttBack, 0.017, frameMat, 1.3, 0.011));
       gf.add(tube(bk.dtFront, bb, 0.028, frameMat, 0.9, 0.032));
@@ -1866,25 +1876,32 @@ const View3D = (() => {
         c2.font = "italic 900 78px Arial, Helvetica, sans-serif";
         c2.textAlign = "center";
         c2.textBaseline = "middle";
-        c2.fillText("TCR", 256, 52);
+        if (propel) c2.font = "italic 900 72px Arial, Helvetica, sans-serif";
+        c2.fillText(propel ? "PROPEL" : "TCR", 256, 52);
         const tx = new THREE.CanvasTexture(cv);
         const mid = lerp3(bk.dtFront, bb, 0.48);
         const ang = Math.atan2(bk.dtFront.y - bb.y, bk.dtFront.x - bb.x);
         for (const sd of [1, -1]) {
-          const lab = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.049), new THREE.MeshStandardMaterial({ map: tx, transparent: true, roughness: 0.8, depthWrite: false }));
-          lab.position.set(mid.x, mid.y, sd * 0.0282);
+          const lab = new THREE.Mesh(new THREE.PlaneGeometry(0.26, propel ? 0.042 : 0.049), new THREE.MeshStandardMaterial({ map: tx, transparent: true, roughness: 0.8, depthWrite: false }));
+          lab.position.set(mid.x, mid.y, sd * (propel ? 0.0186 : 0.0282));
           lab.userData.brand = true; // 車種名の文字(レースのほかの選手のバイクでは出さない)
           lab.rotation.set(0, sd > 0 ? 0 : Math.PI, sd > 0 ? ang : -ang);
           gf.add(lab);
         }
       } catch (e) {}
     }
-    for (const p of [bk.ttFront, bk.dtFront]) gf.add(ball(p, 0.021 * k, frameMat));
-    gf.add(ball(ttBack, 0.017 * k, frameMat));
-    const stJoin = lerp3(bb, bk.stTop, tcr ? 0.76 : 0.9);
+    if (propel) {
+      for (const p of [bk.ttFront, bk.dtFront]) gf.add(joint(p, 0.03, 0.6));
+      gf.add(joint(ttBack, 0.019, 0.68));
+    } else {
+      for (const p of [bk.ttFront, bk.dtFront]) gf.add(ball(p, 0.021 * k, frameMat));
+      gf.add(ball(ttBack, 0.017 * k, frameMat));
+    }
+    // シートステーがシートチューブにつく高さ(PROPEL はとても低い)
+    const stJoin = lerp3(bb, bk.stTop, propel ? 0.6 : tcr ? 0.76 : 0.9);
     for (const s of [-1, 1]) {
       const drop = { x: bk.rearAxle.x, y: bk.rearAxle.y, z: s * 0.065 };
-      gf.add(tube({ x: stJoin.x, y: stJoin.y, z: s * 0.014 }, drop, 0.0095 * k, frameMat, 1, 0.007));
+      gf.add(tube({ x: stJoin.x, y: stJoin.y, z: s * 0.014 }, drop, (propel ? 0.0105 : 0.0095 * k), frameMat, propel ? 0.7 : 1, 0.007));
       gf.add(tube({ x: 0, y: 0, z: s * 0.032 }, drop, 0.013 * k, frameMat, 1, 0.008));
       gf.add(box(add3(drop, { x: 0.004, y: 0.004 }), [0.03, 0.03, 0.006], blackM));
     }
@@ -1893,7 +1910,7 @@ const View3D = (() => {
     gf.add(shell);
     // ヘッドセットの上のふた・シートクランプ
     gf.add(tube(bk.htTop, add3(bk.htTop, mul3(bk.up, 0.008)), 0.022, blackM));
-    gf.add(tube(lerp3(bb, bk.stTop, 0.985), add3(bk.stTop, mul3(bk.seatDir, 0.012)), 0.019, blackM));
+    gf.add(tube(lerp3(bb, bk.stTop, 0.985), add3(bk.stTop, mul3(bk.seatDir, 0.012)), propel ? 0.0205 : 0.019, blackM, propel ? 0.5 : 1));
 
     // フォーク: 根元が太く、先が細い
     const gk = group("fork");
@@ -2037,7 +2054,9 @@ const View3D = (() => {
 
     // シートポスト・サドル
     const gp = group("seatpost");
-    gp.add(tube(bk.stTop, bk.clamp, 0.0136, paint(0x1c1e22, { metalness: 0.3 })));
+    // PROPEL は専用のエアロシートポスト(前後に深く、横に薄い)
+    if (propel) gp.add(tube(bk.stTop, bk.clamp, 0.0185, paint(0x1c1e22, { metalness: 0.3 }), 0.5, 0.017));
+    else gp.add(tube(bk.stTop, bk.clamp, 0.0136, paint(0x1c1e22, { metalness: 0.3 })));
     gp.add(box(add3(bk.clamp, { y: 0.012 }), [0.05, 0.02, 0.03], blackM));
     const gsd = group("saddle");
     const sh = new THREE.Shape();
@@ -3179,7 +3198,7 @@ const View3D = (() => {
   // レア度 lv(0〜4)が高いほど派手に: 衝撃波の輪・光の粒・部品の光・(lv3以上)光の柱
   const fxList = [];
   let fxGlow = null;
-  // シンクロ召喚の演出: 緑の光の輪がいくつも、バイクを後ろから前へくぐり抜ける
+  // パーツ合体の演出: 緑の光の輪がいくつも、バイクを後ろから前へくぐり抜ける
   function synchroRings(lv) {
     const THREE = T();
     const b = new THREE.Box3().setFromObject(bikeGroup);
@@ -3814,10 +3833,13 @@ const View3D = (() => {
           clerkIdle.wave = Math.min(1, clerkIdle.wave + dt * 5);
         } else clerkIdle.wave = Math.max(0, clerkIdle.wave - dt * 4);
         const w = clerkIdle.wave;
-        // 腕を上げる(下ろした姿勢から、体の面の中で 2.2rad 振り上げる)+ ひじから先を左右に振る
+        // 手を振る: 腕を横に上げ(Y)、腕をねじってひじの曲がる向きを上にし(X)、ひじを曲げて手を上へ(Z)。手のひらは前を向く
+        // 振るのは肩のねじりと手首だけ。ひじは本物と同じ向きにしか曲げない(前はひじを横に曲げていて、関節が変に見えた)
         const Y = new THREE.Vector3(0, 1, 0);
-        b.rArm.quaternion.copy(rest.get(b.rArm)).multiply(q(Y, 2.2 * w));
-        b.rFore.quaternion.copy(rest.get(b.rFore)).multiply(q(Y, (0.3 + Math.sin(now / 110) * 0.5) * w));
+        const sw = Math.sin(now / 120);
+        b.rArm.quaternion.copy(rest.get(b.rArm)).multiply(q(Y, 1.3 * w)).multiply(q(X, (1.57 + sw * 0.28) * w));
+        b.rFore.quaternion.copy(rest.get(b.rFore)).multiply(q(Z, -1.6 * w));
+        if (b.rHand) b.rHand.quaternion.copy(rest.get(b.rHand)).multiply(q(Z, sw * 0.25 * w));
       } else if (clerkArm) {
         if (clerkWave > 0) {
           clerkWave -= dt;
