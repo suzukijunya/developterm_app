@@ -2,7 +2,7 @@
 // 週に1回、相場・新製品・部品の終わりを調べ直して、変わった所と checked(確かめた日)を書き換える。
 // 値は調べた日の目安。出典は src に [名前, URL]。確かめられなかった所は「未確認」と書く。
 const RimDisc = (() => {
-  const checked = "2026-12-03";
+  const checked = "2026-12-06";
   // リムの修理部品がなくなる目安。お店の話(2026年11月に「3年後」)を年と月にしたもの
   const eolAt = "2029-11";
   // 乗り換え先(9代目 TCR ADVANCED PRO DISC・中古)の値段の幅と、R3を売るときの想定(個人で売る)
@@ -25,8 +25,8 @@ const RimDisc = (() => {
     {
       label: "次のデュラエース",
       big: "13速を試作中",
-      text: "R9300 と見られる13速が、2026年8月のブエルタからレースで使われている(正式発表はまだ)。9月からの新ホイール WH-R9370 はディスク用だけ",
-      at: "2026年8〜9月",
+      text: "R9300 と見られる13速が、2026年8月のブエルタからレースで使われている。12月はじめの時点でも正式発表はまだ。9月からの新ホイール WH-R9370 はディスク用だけ",
+      at: "2026年8〜12月",
       side: "disc",
       src: [
         ["Cyclingnews", "https://www.cyclingnews.com/cycling-tech-components/groupsets/new-dura-ace-spotted/"],
@@ -36,19 +36,25 @@ const RimDisc = (() => {
     },
     {
       label: "リム用ホイール(中古)",
-      big: "ゾンダ 2〜2.5万円",
-      text: "ヤフオクの落札(ゾンダ C17・前後)。リム用の中古は安くて数が多い。2026年の落札は未確認",
-      at: "2025年7月の落札",
+      big: "ゾンダ 2〜3.7万円",
+      text: "ゾンダ C17 の前後(中古)。2025年7月のヤフオクの落札は2〜2.5万円。メルカリやヤフオクでは3.4万〜3.7万円で売れた例が多い(いつの取引か・リム用かは未確認)。リム用の中古は数が多い",
+      at: "2025年7月〜(2026年分は未確認)",
       side: "rim",
-      src: [["オークファン", "https://aucfan.com/search1/q-~5a4f4e444120a5dba5a4a1bca5eb/s-ya/t-202507"]],
+      src: [
+        ["オークファン", "https://aucfan.com/search1/q-~5a4f4e444120a5dba5a4a1bca5eb/s-ya/t-202507"],
+        ["メルカリ", "https://jp.mercari.com/search?keyword=Zonda+c17"],
+        ["ヤフオク", "https://auctions.yahoo.co.jp/closedsearch/closedsearch/zonda%20c17/0/"],
+      ],
     },
     {
       label: "ディスクロード(中古)",
       big: "25〜35万円",
-      text: "9代目 TCR ADVANCED PRO DISC(2021〜2024年)の想定。10代目のTCRが出て、型落ちが中古に増える。国内の成約価格は未確認",
-      at: "10代目は2025年に発表",
+      text: "9代目 TCR ADVANCED PRO DISC(2021〜2024年)の想定。国内のお店の出品は、2022〜2023年の PRO 1 DISC で27万〜37万円ほど(出品の値段。成約価格は未確認)。10代目のTCRが出て、型落ちが中古に増える",
+      at: "出品は2026年12月に確認",
       side: "",
       src: [
+        ["バイチャリ", "https://buychari.com/products/rc_itbrxi37mpgi_l8jo"],
+        ["Yahoo!ショッピング", "https://shopping.yahoo.co.jp/search/Giant+TCR+advanced+1/0/"],
         ["Cyclingnews", "https://www.cyclingnews.com/news/if-it-isnt-broke-giants-new-tcr-gets-marginal-improvement-as-new-wheels-tyres-and-handlebars-launched-too"],
         ["Bicycle Blue Book", "https://www.bicyclebluebook.com/value-guide/road/giant/tcr-advanced-pro-1-disc/2020"],
       ],
@@ -56,12 +62,13 @@ const RimDisc = (() => {
     {
       label: "R3を売る",
       big: "3千〜3万円",
-      text: "買取店の最高査定は3千〜1.1万円、ヤフオクの出品は3千〜3万円(出品の値段)。計算は個人で売る想定の2.5万円",
+      text: "買取店の最高査定は3千〜1.1万円、ヤフオクの出品は3千〜3万円(出品の値段)。計算は個人で売る想定の2.5万円。R3 は2026年6月に第6世代(2027年モデル・新品7.92万円)に変わった",
       at: "2026年に確認",
       side: "",
       src: [
         ["ウリドキ", "https://uridoki.net/pix/items/a20a838d-e893-4fad-a2f2-5e36a1920183"],
         ["オークファン", "https://aucfan.com/search1/q-Giant.20escape/s-ya"],
+        ["ジャイアント", "https://www.giant-bicycles.com/jp/news/escape-r3-r-disc/30718"],
       ],
     },
   ];
@@ -80,7 +87,7 @@ const RimDisc = (() => {
     { label: "消耗品", rim: "10速のチェーン・スプロケット、ミニVのシューは、当分ふつうに買える(見込み)", disc: "パッド・ローターもふつうに買える", win: "" },
     {
       label: "新しいパーツ",
-      rim: "新製品はほとんど出ない。そのかわり中古が安くて多い(ゾンダ 2〜2.5万円など)",
+      rim: "新製品はほとんど出ない。そのかわり中古が安くて多い(ゾンダ C17 の前後で2〜3.7万円など)",
       disc: "新製品はディスク用が中心で、選べる物が多い。そのぶん値段は高め",
       win: "",
       note: "新しいパーツが出ること自体は得ではない。替えたくなったときに新品から選べる、というだけ。今の構成で満足なら差はない",
