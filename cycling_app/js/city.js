@@ -18696,7 +18696,7 @@ void main() {
     $("ct-again").onclick = () => (rc ? Race.restart() : location.reload());
     Bgm.stop();
     rideSound(false);
-    say(rc ? (rc.rank === 1 ? "優勝だ。最高のレースだったぜ" : `${rc.rank}位でゴール。次はもっと上を狙う`) : v.winner === "you" ? "俺の勝ちだ。いいライディングだったぜ" : "次は必ず追い抜く");
+    say(rc ? (rc.dnf ? "途中で脱落か。次は最後まで残るぜ" : rc.rank === 1 ? "優勝だ。最高のレースだったぜ" : `${rc.rank}位でゴール。次はもっと上を狙う`) : v.winner === "you" ? "俺の勝ちだ。いいライディングだったぜ" : "次は必ず追い抜く");
   }
 
   // ---------- はじめの画面 ----------

@@ -12,6 +12,11 @@ const Race = (() => {
   let C = null; // city.js から渡される道具(ゲッター)
   let on = false;
   const N_AI = 6;
+  // レースデュエル(2026-12-06): 全員に「ガッツ」(100)と「ハート」(3つ)。アイテム・押し合い・車でガッツが減り、0になると転倒(ハートが1つ減って、
+  // 起き上がるとガッツは満タン)。ハートが0になると脱落(道ばたに止まる。自分は、順位なしで走り続けられる)
+  const GUT0 = 100, HEART0 = 3;
+  // 当たった物ごとのダメージ(ガッツ)。同じ人に続けて当てると、コンボで大きくなる(dmg)
+  const DMG = { splash: 32, cone: 30, fire: 36, imo: 55, mir: 12, bal: 12, head: 12, shove: 18, car: 24, wall: 18, out: 10 };
   const AI_DEF = [
     // pw: こぐ力(基準に掛ける)、react: GO から動き出すまでの秒、aggr: 攻める度合い(スプリント・風よけ・アイテムの思い切り)
     // 見た目: kit = ジャージとヘルメット、acc = グローブとシューズ、frame = フレームの色、h = 身長(m)、wt = 体の横幅(がっしり > 1 > 細め)
@@ -39,9 +44,9 @@ const Race = (() => {
   //   やさしい 平均1.8位(10回とも表彰台)、ふつう 4.4位、つよい 5.6位(表彰台0回)。補助ありで こぐだけ(押し合いが多い)のボットでも、つよいは 4.0位(5回)。
   //   数を変えたら、Race._diff で強さを変えて測り直す(Race._diff は、いたい場所 tg も、その強さのものにする)
   const DIFFS = {
-    easy: { name: "やさしい", k: 0.93, tg: [5, -70], down: 0.6, up: 0.1, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.018, save: 0.2, shv: 1 },
-    normal: { name: "ふつう", k: 0.99, tg: [36, -40], down: 0.5, up: 0.25, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.009, save: 0.5, shv: 1 },
-    hard: { name: "つよい", k: 1.07, tg: [60, -20], down: 0.3, up: 0.5, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.0012, save: 0.9, shv: 0.6 },
+    easy: { name: "やさしい", k: 0.93, tg: [5, -70], down: 0.6, up: 0.1, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.018, save: 0.2, shv: 1, dme: 0.4 },
+    normal: { name: "ふつう", k: 0.99, tg: [36, -40], down: 0.5, up: 0.25, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.009, save: 0.5, shv: 1, dme: 0.55 },
+    hard: { name: "つよい", k: 1.07, tg: [60, -20], down: 0.3, up: 0.5, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.0012, save: 0.9, shv: 0.6, dme: 0.8 },
   };
   let D = DIFFS.normal, diffKey = "normal", raceT = 0, vRef = 9.5;
   // バイクの型(名前と性能はこのアプリのオリジナル。メーカー・商品の名前は使わない)。性能は [最高速, 加速, ハンドリング, 重さ(当たり強さ), スタミナ](1〜6)
@@ -194,13 +199,13 @@ const Race = (() => {
   // 先頭との差(m)。自分が先頭なら 0
   const gapLead = (r) => {
     let g = 0;
-    for (const o of R) if (o !== r) g = Math.max(g, (o.done ? C.routeLen() : o.along) - r.along);
+    for (const o of R) if (o !== r && !o.dnf) g = Math.max(g, (o.done ? C.routeLen() : o.along) - r.along);
     return g;
   };
 
   // ---------- 状態 ----------
   let R = []; // 走る人: [0]=自分, [1]=ライバル, [2..]=ほかの選手
-  let rows = [], pads = [], cones = [], shots = [], bends = [], fires = [];
+  let rows = [], pads = [], cones = [], shots = [], bends = [], fires = [], steams = [], fx2 = [];
   let rollT = 0, rollPick = null, rollIx = 0, rollBig = false;
   let input = { l: 0, r: 0, tl: 0, tr: 0, gx: 0, d: 0, lastT: -99 };
   let draftT = 0, draftCD = 0, draftOn = false, padFlash = 0, hitFlash = 0, kickFov = 0, passCD = 0, bumpCD = 0;
@@ -215,7 +220,7 @@ const Race = (() => {
   let G = null;
 
   function mkRacer(kind, name, css) {
-    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, towT: 0, towT0: 0, jetT: 0, headT: 0, headK: 0, slickT: 0, tailT: 0, windT: 0, windDir: 0, wkT: 0, pA: null, train: 0, gi: 0, zoneG: null, curbT: 0, curbS: 0, inC: false, shCD: 0, duelT: 0, duelHit: 0, loseT: 0, hitT: 0, pushV: 0, touch: null, leanT: 0, leanCD: 3, leanO: null, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0, revT: 0, revJ: 0, revS: 0, imoT: 0, imoBy: null, imoFrom: null, imoSafe: 0, balT: 0, balD: false, bellT: 0, dgT: 0, dgOk: false };
+    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, towT: 0, towT0: 0, jetT: 0, headT: 0, headK: 0, slickT: 0, tailT: 0, windT: 0, windDir: 0, wkT: 0, pA: null, train: 0, gi: 0, zoneG: null, curbT: 0, curbS: 0, inC: false, shCD: 0, duelT: 0, duelHit: 0, loseT: 0, hitT: 0, pushV: 0, touch: null, leanT: 0, leanCD: 3, leanO: null, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0, revT: 0, revJ: 0, revS: 0, imoT: 0, imoBy: null, imoFrom: null, imoSafe: 0, balT: 0, balD: false, bellT: 0, dgT: 0, dgOk: false, gut: GUT0, hearts: HEART0, dnf: false, dnfAt: 0, nKO: 0, nDown: 0, lastBy: null, lastByT: -99, cmb: 0, cmbT: 0, wetT: 0, hotT: 0, gustT: 0, gutLag: GUT0, gutHold: 0, dragT: 0, fogT: 0, tagSig: "" };
   }
   const isMe = (r) => r.kind === "me";
   const sfxOn = () => !!(C && C.$("ct-bgm") && C.$("ct-bgm").checked);
@@ -276,6 +281,11 @@ const Race = (() => {
     }
     // アシスト列車の3人の型と服の絵を、先に作っておく(使うときに画面が止まらないように)
     if (C.cpuBike) C.cpuBike(Object.assign({ shoe: TOW_LOOK.acc }, TOW_LOOK)).then((m) => m && m.dispose());
+    // 名札にハートを描く(ライバルの名札は city.js の物を使う)
+    if (C.rival && C.rival.g) R[1].tag = C.rival.g.children.find((o) => o.isSprite && o.material && o.material.map && o.material.map.image && o.material.map.image.width === 256) || null;
+    (gutFlash = 0), (nElim = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 });
+    dK = Math.max(0.9, Math.min(1.6, Math.sqrt(9000 / Math.max(1000, C.routeLen() || 9000))));
+    for (const r of R) drawTag(r);
     aim();
     rank = R.length;
     layout();
@@ -401,6 +411,7 @@ const Race = (() => {
     const unCpu = (b) => b && b.cpu && (b.g.remove(b.cpu.obj), b.cpu.dispose(), (b.cpu = null));
     for (const r of R) if (r.b && r.b.g.parent) unCpu(r.b), r.b.g.parent.remove(r.b.g), drop(r.b.g);
     if (G && G.tow) G.tow.forEach(unCpu);
+    if (R[1] && R[1].tag) drawTag(R[1], true); // ライバルの名札は街の物。名前だけに戻す
     R = [];
     // 補給所の係の人は、街の人と形・材質を共用している。その人だけの小物の形だけ捨てる
     if (G && G.staffRoot) G.staffRoot.parent && G.staffRoot.parent.remove(G.staffRoot), G.staffRoot.traverse((o) => o.userData && o.userData.own && o.geometry && o.geometry.dispose());
@@ -414,13 +425,15 @@ const Race = (() => {
     cones = [];
     shots = [];
     fires = [];
+    steams = [];
+    fx2 = [];
     bends = [];
     (gims = []), (loose = []), (zoneHud = null), (mission = null), (missT = 35);
     (secs = []), (deco = []), (dI = 0), (secIx = -1), (xsT = -99), (secQ = null), (shoutT = 0);
     rollT = 0;
     rollPick = null;
     draftT = 0;
-    for (const id of ["rc-hud", "rc-prog", "rc-slotw", "rc-list", "rc-gauge", "rc-cd", "rc-shout", "rc-turn", "rc-edgeL", "rc-edgeR", "rc-feed", "rc-off", "rc-zone", "rc-miss", "rc-rst", "rc-optb"]) {
+    for (const id of ["rc-hud", "rc-prog", "rc-slotw", "rc-list", "rc-gauge", "rc-cd", "rc-shout", "rc-turn", "rc-edgeL", "rc-edgeR", "rc-feed", "rc-off", "rc-zone", "rc-miss", "rc-rst", "rc-optb", "rc-fog"]) {
       const h = document.getElementById(id);
       if (h) h.remove();
     }
@@ -809,6 +822,55 @@ const Race = (() => {
     const pts = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }));
     pts.frustumCulled = false;
     root.add(pts);
+    // ---- レースデュエル ----
+    // ガッツのバー: 名札のすぐ下(カメラの方を向く板)。下地・減った分(白)・残り(緑 → 黄 → 赤)の3枚を、8人分ずつ1回で描く
+    const gbBg = new THREE.InstancedMesh(dmG, new THREE.MeshBasicMaterial({ color: 0x06080e, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, toneMapped: false }), 8);
+    const gbLag = new THREE.InstancedMesh(dmG, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.5, 1.5), transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, toneMapped: false }), 8);
+    const gbFill = new THREE.InstancedMesh(dmG, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }), 8);
+    [gbBg, gbLag, gbFill].forEach((m, i) => ((m.count = 0), (m.frustumCulled = false), m.instanceMatrix.setUsage(THREE.DynamicDrawUsage), (m.renderOrder = 32 + i), root.add(m)));
+    for (let i = 0; i < 8; i++) gbFill.setColorAt(i, dmC);
+    // 頭の上に浮かぶ文字(ダメージの数・コンボ・反応・しるし)。8枚を使い回す(文字を書き直すのは、出すときだけ)
+    const nums = [];
+    for (let i = 0; i < 8; i++) {
+      const cv = document.createElement("canvas");
+      cv.width = 512;
+      cv.height = 96;
+      const tx = new THREE.CanvasTexture(cv);
+      tx.encoding = THREE.sRGBEncoding;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+      sp.renderOrder = 40;
+      sp.visible = false;
+      sp.userData = { cv, tx, t0: -9, r: null, k: 1, w: 1 };
+      root.add(sp);
+      nums.push(sp);
+    }
+    // 湯けむり: やわらかい白い玉(1つの湯気に5つ)。4つまで
+    const puffCv = document.createElement("canvas");
+    puffCv.width = puffCv.height = 64;
+    {
+      const c = puffCv.getContext("2d"), g = c.createRadialGradient(32, 32, 2, 32, 32, 32);
+      g.addColorStop(0, "rgba(255,255,255,0.95)");
+      g.addColorStop(0.45, "rgba(255,255,255,0.55)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, 64, 64);
+    }
+    const puffTx = new THREE.CanvasTexture(puffCv), clouds = [];
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.SpriteMaterial({ map: puffTx, color: 0xf4f8ff, transparent: true, opacity: 0, depthWrite: false });
+      const ps = [];
+      for (let k = 0; k < 5; k++) {
+        const sp = new THREE.Sprite(m);
+        sp.visible = false;
+        sp.userData.o = [rnd() * 2 - 1, rnd() * 2 - 1, rnd()];
+        root.add(sp);
+        ps.push(sp);
+      }
+      clouds.push({ m, ps });
+    }
+    // 風船とばし: 風に持っていかれるふうせん(2つまで)
+    const aways = [];
+    for (let i = 0; i < 2; i++) aways.push(grp(new THREE.Mesh(balG, balM), new THREE.Mesh(knotG, balM)));
     C.scene.add(root);
     G = {
       root, cBody, cLid, cSeamB, cSeamL, dRoot, dLid, dGear, halo, beam, gear, ring, trM, boardR, boardL, posts, dmBg, dmFill, gm, tm, staffRoot,
@@ -818,6 +880,7 @@ const Race = (() => {
       m4: new THREE.Matrix4(), q: new THREE.Quaternion(), qB: new THREE.Quaternion(), e: new THREE.Euler(0, 0, 0, "YXZ"), v3: new THREE.Vector3(), s3: new THREE.Vector3(1, 1, 1), col: new THREE.Color(),
       fx: null,
       fly, imos, bals, strs, bells, revs, fws, fwM, fwA, fwB, up: new THREE.Vector3(0, 1, 0), v3b: new THREE.Vector3(),
+      gbBg, gbLag, gbFill, nums, nNext: 0, clouds, aways,
     };
   }
 
@@ -937,7 +1000,7 @@ const Race = (() => {
       if (g.type === "feed" && !g.st.warned && M.along > g.along - 75) (g.st.warned = true), pop("この先 補給所: 左の端を通ると、補給の袋を受け取れる", "#ffb84d");
       if (g.type === "works" && !g.st.warned && M.along > g.along - WK_IN - 45) (g.st.warned = true), pop("この先 工事: 左の端がふさがっている → 右へ", "#ffb020");
       for (const r of R) {
-        if (r.done || r.crash) continue;
+        if (out(r) || r.crash) continue;
         const d = r.along - g.along, pA = r.pA == null ? r.along : r.pA;
         if (d < -WK_IN - 2 || d > g.len + WK_OUT + 2) continue;
         if (g.type === "sprint") {
@@ -981,6 +1044,7 @@ const Race = (() => {
             mulV(r, 0.96);
             if (near(r)) burst(r, "splash"), isMe(r) && (snd("splash", 0.6), pop("水たまり! すべる", "#6fd0ff"));
             if (!isMe(r) && r.cv < 60) r.mist = Math.max(r.mist, 1.1); // 角の手前で踏むと、ふくらむ
+            mark(r, "wet", null); // 💧ぬれ(🔥・🌀と反応する)
           }
           r.slickT = 1.5;
         } else if (g.type === "works") {
@@ -1010,6 +1074,9 @@ const Race = (() => {
             let what;
             if (!r.item && !(isMe(r) && rollT > 0)) (r.item = "gel"), (r.useT = (0.6 + rnd() * 2) * D.wait), (r.holdT = 0), (what = ITEMS.gel.name);
             else addSt(r, 0.4), (what = "スタミナ +40%");
+            // ガッツも 35 もどる(へっているときだけ)
+            const heal = r.crash ? 0 : Math.min(35, GUT0 - r.gut);
+            if (heal > 0) (r.gut += heal), (r.gutLag = Math.max(r.gutLag, r.gut)), (what += ` ・ ガッツ +${Math.round(heal)}`), isMe(r) || !near(r) || num(r, `ガッツ +${Math.round(heal)}`, "#7dffb0", 0.9);
             if (near(r)) burst(r, "pick");
             if (isMe(r)) snd("feed"), pop(`補給! ${what}`, "#ffb84d");
             break;
@@ -1021,7 +1088,7 @@ const Race = (() => {
     for (const o of loose) {
       if (o.until < t || t - o.t0 < o.fall) continue;
       for (const r of R) {
-        if (r.done || r.crash || r.item || (isMe(r) && rollT > 0) || (r === o.from && t < o.safe) || Math.abs(r.along - o.along) > 1.1 || Math.abs(r.side - o.side) > 0.8) continue;
+        if (out(r) || r.crash || r.item || (isMe(r) && rollT > 0) || (r === o.from && t < o.safe) || Math.abs(r.along - o.along) > 1.1 || Math.abs(r.side - o.side) > 0.8) continue;
         const rk = rankOf(r), gp = gapLead(r);
         r.item = o.key && !(ITEMS[o.key].big && bigP(rk, gp) <= 0) ? o.key : choose(rk, gp);
         (r.useT = (0.6 + rnd() * 2) * D.wait), (r.holdT = 0);
@@ -1033,7 +1100,7 @@ const Race = (() => {
     }
     // ミッション: この先(次の角か 280m 先)までに、すぐ前の選手を抜く。成功: 追い風のアイテム(持っていればスタミナ +35%)
     if (!mission) {
-      if ((missT -= dt) <= 0 && raceT > 18 && L - M.along > 700 && !M.crash && cdT <= 0) {
+      if ((missT -= dt) <= 0 && raceT > 18 && L - M.along > 700 && !M.crash && !M.dnf && cdT <= 0) {
         missT = 6;
         const a = aheadOf(M, 34);
         if (a && a.along - M.along > 5) {
@@ -1052,7 +1119,8 @@ const Race = (() => {
         shout("ミッション成功!", `ごほうび: ${bonus}`, "#7dffb0");
         snd("rank");
         (mission = null), (missT = 45 + rnd() * 25);
-      } else if (M.along >= mission.end || a.done || L - M.along < 300) pop("ミッション失敗…", "#ff9a8a"), (mission = null), (missT = 30 + rnd() * 20);
+      } else if (a.dnf || M.dnf) (mission = null), (missT = 25);
+      else if (M.along >= mission.end || a.done || L - M.along < 300) pop("ミッション失敗…", "#ff9a8a"), (mission = null), (missT = 30 + rnd() * 20);
     }
     if (zoneHud && (M.along > zoneHud.g.along + zoneHud.g.len + 6 || M.along < zoneHud.g.along - 6 || M.crash)) zoneHud = null;
     for (const r of R) r.pA = r.along;
@@ -1875,15 +1943,24 @@ const Race = (() => {
     for (const k of SMALLK) if ((x -= w[k]) <= 0) return k;
     return "wind";
   }
+  // 順位の並び: ゴールした人(早い順)→ 走っている人(前から)→ 脱落した人(あとまで残った人が上)。o が r より上なら true
+  function before(o, r) {
+    if (o.dnf || r.dnf) return o.dnf && r.dnf ? o.dnfAt > r.dnfAt : !o.dnf;
+    if (o.done || r.done) return o.done && r.done ? o.ft < r.ft : o.done;
+    return o.along > r.along;
+  }
+  const byRank = (a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0);
+  // もう競っていない人(ゴールした・脱落した)。当てる相手・押し合い・アイテムを拾う人から外す
+  const out = (r) => !r || r.done || r.dnf;
   function rankOf(r) {
     let n = 1;
-    for (const o of R) if (o !== r && (o.done ? !r.done || o.ft < r.ft : !r.done && o.along > r.along)) n++;
+    for (const o of R) if (o !== r && before(o, r)) n++;
     return n;
   }
   function behindOf(r, maxD) {
     let best = null, bd = maxD;
     for (const o of R) {
-      if (o === r || o.done) continue;
+      if (o === r || out(o)) continue;
       const d = r.along - o.along;
       if (d > 0.5 && d < bd) (bd = d), (best = o);
     }
@@ -1892,9 +1969,32 @@ const Race = (() => {
   function aheadOf(r, maxD) {
     let best = null, bd = maxD;
     for (const o of R) {
-      if (o === r || o.done) continue;
+      if (o === r || out(o)) continue;
       const d = o.along - r.along;
       if (d > 0.5 && d < bd) (bd = d), (best = o);
+    }
+    return best;
+  }
+
+  // コンボをねらう: 前の選手のうち、このアイテムと反応する「しるし」が付いている人と、あと少しで転ぶ人を先にねらう(少し遠くても)
+  const RXW = { splash: ["hotT", "revT"], mir: ["wetT"], bal: ["hotT", "gustT"], imo: ["wetT", "balT", "gustT"] };
+  function aimAt(r, k, maxD, quiet) {
+    const ws = RXW[k];
+    let best = null, bs = 1e9;
+    for (const o of R) {
+      if (o === r || out(o)) continue;
+      const d = o.along - r.along;
+      if (d <= 0.5 || d >= maxD) continue;
+      let sc = d;
+      if (ws && !o.crash && o.shieldT <= 0 && o.invT <= 0) {
+        if (ws.some((w) => o[w] > 1.2)) sc -= 45; // 届くまでに消えないくらい残っている
+        if (o.gut <= (DMG[k] || 8) * 1.5) sc -= 25;
+      }
+      if (sc < bs) (bs = sc), (best = o);
+    }
+    if (best && isMe(r) && !quiet) {
+      const n = aheadOf(r, maxD);
+      if (n && n !== best) pop(`🎯 ねらいやすい ${snOf(best)}へ`, "#ffd23d");
     }
     return best;
   }
@@ -1914,7 +2014,7 @@ const Race = (() => {
 
   // 当たらない・防いだ: 走り終えた人・落車中・復帰の直後・アシスト列車の間は、だまって外れる。ベストは1回だけ防ぐ(true なら防いだ)
   function blocked(r, by) {
-    if (r.done || r.crash || r.invT > 0 || r.towT > 0) return true;
+    if (out(r) || r.crash || r.invT > 0 || r.towT > 0) return true;
     if (r.shieldT > 0) {
       r.shieldT = 0;
       if (near(r)) burst(r, "vest");
@@ -1925,6 +2025,87 @@ const Race = (() => {
     return false;
   }
   const snOf = (x) => (isMe(x) ? "YOU" : x.kind === "rival" ? short(x.name) : x.name);
+
+  // ---------- レースデュエル: ダメージ・コンボ・転倒・脱落 ----------
+  // ダメージ(ガッツ)を受ける。by: 当てた人(車・壁など、自分で転んだときは null)。
+  // 同じ人に2.5秒以内に続けて当てると「コンボ」: 2回目 ×1.25・3回目 ×1.5・4回目から ×2(だれが当てても数える)。
+  // ガッツが0になったら転倒。最後に当てた人(3.5秒以内)が「倒した」人(押し出してコースアウトさせても、倒したことになる)
+  const CMBK = [1, 1, 1.25, 1.5, 2];
+  // dK: コースが短いほど少し強く(短いレースでも、転倒・脱落が起きるように)。自分が受ける分は、強さの設定で変える(D.dme)
+  let gutFlash = 0, nElim = 0, dK = 1, dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }; // dst: 試験用の数(反応・転倒の原因・コンボの長さ)
+  function dmg(r, n, by, why) {
+    if (!on || out(r) || !(n > 0) || cdT > 0 || (r.crash && r.crash.ko)) return 0; // 転倒している間は、それ以上減らない
+    const t = C.sim.t, atk = by && by !== r ? by : null;
+    if (r.cmbT > 0 && (atk || r.cmb > 0)) r.cmb++;
+    else r.cmb = atk ? 1 : 0;
+    r.cmbT = 2.5;
+    if (atk) (r.lastBy = atk), (r.lastByT = t);
+    const k = CMBK[Math.min(4, r.cmb)] || 1, d = Math.max(1, Math.round(n * k * dK * (isMe(r) ? D.dme || 1 : 1)));
+    dst.cmb[Math.min(4, r.cmb)]++;
+    dst.dm[why] = (dst.dm[why] || 0) + d;
+    if (isMe(r)) dst.dmMe += d;
+    r.gut = Math.max(0, r.gut - d);
+    r.gutHold = 0.5; // 減った分(白い帯)は、少し待ってから縮む
+    const kb = r.lastBy && t - r.lastByT < 3.5 ? r.lastBy : null;
+    if (!numMute && !isMe(r) && near(r)) num(r, r.cmb >= 2 ? `${r.cmb}コンボ −${d}` : `−${d}`, r.cmb >= 2 ? "#ffd23d" : "#ff8080", r.cmb >= 3 ? 1.3 : r.cmb >= 2 ? 1.12 : 1);
+    if (isMe(r)) gutFlash = 1;
+    if (kb && isMe(kb) && r.cmb >= 2 && r.gut > 0) pop(`${r.cmb}コンボ! ×${k}`, "#ffd23d"), snd("combo", r.cmb);
+    if (r.gut <= 0) down(r, why);
+    return d;
+  }
+  // ガッツが0: 転倒(3秒)。ハートが1つ減る(起き上がるとガッツは満タン)。ハートがなくなったら脱落
+  function down(r, why) {
+    const t = C.sim.t, by = r.lastBy && t - r.lastByT < 3.5 && r.lastBy !== r ? r.lastBy : null, fin = r.cmb >= 3;
+    if (r.crash) r.crash.T = Math.max(r.crash.T, 3); // 車・壁で転んだ: そのまま転倒に
+    else if (!crashStart(r, "ko", rnd() < 0.5 ? -1 : 1)) return void (r.gut = 1); // いまは転べない(アシスト列車など): 1だけ残す
+    r.crash.ko = true;
+    dst.down[why] = (dst.down[why] || 0) + 1;
+    r.gut = 0;
+    r.hearts = Math.max(0, r.hearts - 1);
+    r.nDown++;
+    (r.cmb = 0), (r.cmbT = 0);
+    if (by) by.nKO++;
+    const last = r.hearts <= 0, nm = snOf(r);
+    if (near(r)) num(r, last ? "脱落!" : fin ? "フィニッシュ!" : "ダウン!", last ? "#ff4f6a" : "#ffd23d", 1.6);
+    feed(`${by ? snOf(by) + " → " : ""}${nm} ${last ? "脱落!" : `ダウン(ハート残り${r.hearts})`}${fin ? " フィニッシュ" : ""}`, last ? "#ff6a6a" : "#ffd23d");
+    rowFx(r, last ? "✕" : "↓", last ? "#ff4f6a" : "#ffb020");
+    if (isMe(r)) {
+      shakeT = 0.9;
+      if (!last) shout("ダウン!", `ハート残り ${r.hearts}${by ? `(${snOf(by)}に倒された)` : ""}`, "#ff6a6a");
+    } else if (by && isMe(by)) {
+      shout(last ? "脱落させた!" : fin ? "フィニッシュ!" : "KO!", last ? `${nm}は脱落` : `${nm}がダウン(ハート残り${r.hearts})`, "#ffd23d");
+      snd("ko");
+      swing("hit", r);
+    } else if (near(r)) snd("ko", 0.35);
+    if (by && !out(by)) koReward(by, fin);
+    drawTag(r);
+    if (last) eliminate(r, by);
+  }
+  // 脱落: 道ばたに止まる(順位は、脱落した人の中で、あとまで残った人が上)。自分は、順位なしで走り続けられる
+  function eliminate(r, by) {
+    r.dnf = true;
+    r.dnfAt = raceT + nElim++ * 1e-3;
+    Object.assign(r, { item: null, imoT: 0, balT: 0, revT: 0, bellT: 0, shieldT: 0, boostT: 0, magT: 0, mag: null, sprOn: false, wetT: 0, hotT: 0, gustT: 0, dragT: 0, cmb: 0, cmbT: 0 });
+    if (isMe(r)) {
+      (rollT = 0), (rollPick = null);
+      shout("脱落…", "ハートがなくなった。ここからは順位なしで走れます(R 長押しで やり直し)", "#ff6a6a");
+      snd("elim");
+    } else if (near(r)) snd("elim", by && isMe(by) ? 0.8 : 0.4);
+    drawTag(r);
+    // 残っているのが1人だけになったら、その人に知らせる(自分なら「生き残り!」)
+    const left = R.filter((o) => !o.dnf && !o.done);
+    if (left.length === 1 && isMe(left[0])) shout("最後の1人!", "ほかの全員が脱落した。あとはゴールまで", "#ffd23d");
+  }
+  // 倒したごほうび: アイテムを持っていなければ1つ(自分はルーレット)。フィニッシュ(3コンボ以上)なら2秒のダッシュも
+  function koReward(by, fin) {
+    if (!by.item && !(isMe(by) && rollT > 0)) {
+      const k = choose(rankOf(by), gapLead(by));
+      if (isMe(by)) (rollPick = k), (rollBig = !!ITEMS[k].big), (rollT = rollBig ? 2.1 : 1.0);
+      else (by.item = k), (by.useT = (0.6 + rnd()) * D.wait), (by.holdT = 0);
+    }
+    by.boostT = Math.max(by.boostT, fin ? 2 : 0.8);
+    if (!by.crash) (by.gut = Math.min(GUT0, by.gut + 20)), (by.gutLag = Math.max(by.gutLag, by.gut)); // 倒すと元気が出る(ガッツ +20)
+  }
   // 当たったときの強さ: [速さが何割落ちるか, ふらつく秒, 順位表のしるし, 足もとの輪の色, 音]
   const HITK = { splash: [0.4, 1.4, "💧", 0x6fd0ff, "splash"], cone: [0.32, 1.0, "✸", 0xff7ac0, "pop"], imo: [0.38, 1.3, "♨", 0xff9a4d, "atsu"], fire: [0.3, 1.2, "✹", 0xff8a3d, "bang"] };
   // 当たった(水しぶき・コーン・焼きいも・ねずみ花火)。ベストがあれば1回だけ防ぐ
@@ -1956,7 +2137,91 @@ const Race = (() => {
       shout("HIT!", kind === "imo" ? `${sn(r)}の焼きいもが あちち!` : `${sn(r)}に命中`, "#7fe0ff");
       swing("hit", r);
     } else if (near(r)) snd(K[4], 0.5);
+    // ダメージ(続けて当てるとコンボ)と、しるし(水しぶき 💧ぬれ・花火と焼きいも 🔥あつい)
+    dmg(r, DMG[kind] || 8, by, kind);
+    if (kind === "splash") mark(r, "wet", by);
+    else if (hot) mark(r, "hot", by);
     return true;
+  }
+
+  // ---------- しるし と 反応 ----------
+  // 当たると4秒「しるし」が付く: 💧ぬれ(水しぶき・水たまり)・🔥あつい(花火・焼きいも)・🍃かぜ(逆風・峠おろしの人に抜かれる)。
+  // 🎈(でかふうせん)・🌀(あべこべミラー)は、その効果の間ずっと しるし になる。ちがう しるし が重なると「反応」が起きる:
+  //   💧+🔥 湯けむり(道に湯気が残り、中に入ると前が見えない)・🎈+🔥 大破裂(大きなダメージで横へ吹っ飛ぶ)・🎈+🍃 風船とばし(後ろへ引っぱられる)・
+  //   🔥+🍃 火の竜巻(まわりの人にも🔥がうつる。うつった先でも反応する)・🌀+💧 つるりん(スピン)
+  const MKN = { wet: ["💧ぬれ", "#6fd0ff"], hot: ["🔥あつい", "#ff8a3d"], gust: ["🍃かぜ", "#9fe8b0"], bal: ["🎈ふうせん", "#ff7ac8"], rev: ["🌀あべこべ", "#c9a8ff"] };
+  const RX = {
+    steam: { name: "湯けむり", col: "#eaf6ff", n: 14, sub: "湯気で前が見えない" },
+    burst: { name: "大破裂", col: "#ff5fa8", n: 50, sub: "ふうせんが熱で はじけた" },
+    fly: { name: "風船とばし", col: "#9fe8ff", n: 16, sub: "ふうせんが風に引っぱられる" },
+    whirl: { name: "火の竜巻", col: "#ff8a3d", n: 18, sub: "まわりにも🔥がうつる" },
+    slip: { name: "つるりん", col: "#9fd8ff", n: 22, sub: "あべこべで ぬれた道…スピン" },
+  };
+  let rxDepth = 0, numMute = false;
+  function mark(r, mk, by) {
+    if (out(r) || r.crash || cdT > 0) return null;
+    const has = { wet: r.wetT > 0, hot: r.hotT > 0, gust: r.gustT > 0, bal: r.balT > 0, rev: r.revT > 0 };
+    const pair = (a, b) => (mk === a && has[b]) || (mk === b && has[a]);
+    const rx = pair("hot", "bal") ? "burst" : pair("hot", "wet") ? "steam" : pair("gust", "bal") ? "fly" : pair("hot", "gust") ? "whirl" : pair("wet", "rev") ? "slip" : null;
+    if (rx && rxDepth < 3) return react(r, rx, by), rx;
+    if (mk === "wet") r.wetT = 4;
+    else if (mk === "hot") r.hotT = 4;
+    else if (mk === "gust") r.gustT = 4;
+    const nm = MKN[mk];
+    // 新しく付いたしるしを、頭の上に小さく出す。自分が付けたときは、何と反応するかも知らせる
+    if (nm && (mk === "wet" || mk === "hot" || mk === "gust") && !isMe(r) && near(r)) num(r, nm[0], nm[1], 0.85);
+    if (isMe(r) && (mk === "wet" || mk === "hot" || mk === "gust") && by) pop(`${nm[0]} がついた(4秒)`, nm[1]);
+    if (by && isMe(by) && !isMe(r)) feed(`${snOf(r)}に ${nm[0]} → ${{ wet: "🔥か🌀", hot: "💧🎈🍃", gust: "🎈か🔥", bal: "🔥か🍃", rev: "💧" }[mk]}を当てると反応`, nm[1]);
+    return null;
+  }
+  function react(r, rx, by) {
+    const X = RX[rx], side = r.side > (r.lo + r.hi) / 2 ? 1 : -1;
+    dst.rx[rx] = (dst.rx[rx] || 0) + 1;
+    rxDepth++;
+    try {
+      if (rx === "steam") (r.wetT = r.hotT = 0), addSteam(r.along, r.side, by);
+      else if (rx === "burst") {
+        (r.balT = 0), (r.hotT = 0);
+        r.pushV += side * 3.4;
+        r.shoveT = Math.max(r.shoveT, 1.2); // 道の外まで飛ばされることがある
+        r.wobT = Math.max(r.wobT, 1.6);
+        r.spinT = 1.1;
+        r.spinDir = side;
+        mulV(r, 0.72);
+        if (near(r) && G) posOf(r, G.v3), starBurst(G.v3.x, G.v3.y + 2.6, G.v3.z, PAL.bal, 46, 5.5), starBurst(G.v3.x, G.v3.y + 1.4, G.v3.z, PAL.fire, 26, 4), wave(r, 0xff5fa8);
+      } else if (rx === "fly") {
+        (r.balT = 0), (r.gustT = 0);
+        r.dragT = 1.8;
+        r.wobT = Math.max(r.wobT, 1);
+        if (near(r) && G) flyAway(r);
+      } else if (rx === "whirl") {
+        (r.gustT = 0), (r.hotT = 4);
+        whirlAt(r);
+        // まわり(前後5m・左右2.2m)の人にも 🔥 がうつる(うつった先で、また反応することがある)
+        for (const o of R) {
+          if (o === r || out(o) || o.crash || o.invT > 0 || o.towT > 0 || Math.abs(o.along - r.along) > 5 || Math.abs(o.side - r.side) > 2.2) continue;
+          dmg(o, 14, by, "whirl");
+          if (!o.crash) mark(o, "hot", by);
+        }
+      } else if (rx === "slip") {
+        (r.wetT = 0), (r.spinT = 1.3), (r.spinDir = rnd() < 0.5 ? -1 : 1);
+        r.wobT = Math.max(r.wobT, 1.4);
+        mulV(r, 0.75);
+        if (near(r)) burst(r, "splash");
+      }
+      feed(`${by && by !== r ? snOf(by) + " → " : ""}${snOf(r)}: ${X.name}!`, X.col);
+      rowFx(r, "!", X.col);
+      if (isMe(r)) shout(`${X.name}!`, X.sub, X.col), snd(rx === "burst" ? "boom" : "react"), (shakeT = Math.max(shakeT, rx === "burst" ? 0.8 : 0.4));
+      else if (by && isMe(by)) shout(`${X.name}!`, `${snOf(r)}に反応! ${X.sub}`, X.col), snd(rx === "burst" ? "boom" : "react"), swing("hit", r);
+      else if (near(r)) snd(rx === "burst" ? "boom" : "react", 0.4);
+      numMute = true;
+      const d = dmg(r, X.n, by, rx);
+      numMute = false;
+      if (near(r) && !isMe(r)) num(r, d ? `${X.name}! −${d}` : `${X.name}!`, X.col, 1.4);
+    } finally {
+      numMute = false;
+      rxDepth--;
+    }
   }
 
   // ---------- アイテムを使う ----------
@@ -1979,7 +2244,7 @@ const Race = (() => {
       if (isMe(r)) snd("sling"), pop(t ? `スリップストリーム → ${t.name}` : "スリップストリーム", "#c58bff");
       if (!t) (r.magT = 0), (r.boostT = Math.max(r.boostT, 1.5));
     } else if (k === "splash") {
-      const t = aheadOf(r, 100);
+      const t = aimAt(r, k, 100);
       throwAt(r, t);
       if (isMe(r)) snd("throw");
     } else if (k === "cone") {
@@ -2000,17 +2265,17 @@ const Race = (() => {
       if (isMe(r)) snd("boost"), shout("峠おろし!", "8秒の強い追い風", "#7dffb0");
     } else if (k === "head") {
       // 逆風: 自分より前の全員に向かい風。先頭がいちばん強く長い(6秒・20km/hまで落ちる)、すぐ前の人は弱く短い(4.5秒)。ベストで防げる
-      const tg = R.filter((o) => o !== r && !o.done && o.along > r.along + 1).sort((a, b) => b.along - a.along);
+      const tg = R.filter((o) => o !== r && !out(o) && o.along > r.along + 1).sort((a, b) => b.along - a.along);
       tg.forEach((o, j) => headHit(o, r, 1 - 0.5 * (tg.length > 1 ? j / (tg.length - 1) : 0)));
       if (isMe(r)) snd("boost"), shout("逆風!", tg.length ? `前の ${tg.length}人に向かい風` : "前にだれもいない…", "#9fb4ff");
     } else if (k === "mir") {
       // あべこべミラー: すぐ前(70m以内)の選手へ、まっすぐ速く飛ぶ
-      const t = aheadOf(r, 70);
+      const t = aimAt(r, k, 70);
       throwAt(r, t, "mir");
       if (isMe(r)) snd("throw"), snd("mirror", 0.4), t || pop("前にだれもいない…", ITEMS.mir.col);
     } else if (k === "imo") {
       // あつあつ焼きいも: 近くの選手へ投げる(前を先に。いなければ後ろ)。近くにだれもいなければ、持ったまま
-      const t = aheadOf(r, 35) || behindOf(r, 20) || aheadOf(r, 120) || behindOf(r, 80);
+      const t = aimAt(r, k, 35) || behindOf(r, 20) || aimAt(r, k, 120) || behindOf(r, 80);
       if (!t) {
         r.item = k;
         if (isMe(r)) pop("近くにだれもいない(焼きいもは持ったまま)", ITEMS.imo.col);
@@ -2022,7 +2287,7 @@ const Race = (() => {
       kuji(r);
     } else if (k === "bal") {
       // でかふうせん: すぐ前(70m以内)の選手へ、ふわっと飛んでいって付く
-      const t = aheadOf(r, 70);
+      const t = aimAt(r, k, 70);
       throwAt(r, t, "bal");
       if (isMe(r)) snd("inflate", 0.5), t || pop("前にだれもいない…", ITEMS.bal.col);
     } else if (k === "bell") {
@@ -2057,6 +2322,8 @@ const Race = (() => {
       const nm = by.kind === "rival" ? short(by.name) : by.name;
       shout("向かい風!", `${nm}の逆風 ${o.headT.toFixed(0)}秒`, "#9fb4ff"), snd("down");
     }
+    dmg(o, DMG.head, by, "head");
+    mark(o, "gust", by); // 🍃(🎈・🔥と反応する)
   }
   // 投げる(kind: splash 水しぶき・mir ミラー・imo 焼きいも・bal ふうせん)。refl: やまびこベルにはね返された物(もうはね返らない)
   function throwAt(r, t, kind, refl) {
@@ -2069,8 +2336,8 @@ const Race = (() => {
   // 投げた物が着いた。相手がやまびこベルを鳴らしていれば、1回だけ投げた人へはね返す
   function land(sh) {
     const t = sh.to, by = sh.from, kd = sh.kind || "splash";
-    if (!t || t.done) return;
-    if (t.bellT > 0 && by && by !== t && !by.done && !sh.refl && !t.crash && !(t.towT > 0)) {
+    if (out(t)) return;
+    if (t.bellT > 0 && by && by !== t && !out(by) && !sh.refl && !t.crash && !(t.towT > 0)) {
       t.bellT = 0;
       bellFx(t, by, kd);
       throwAt(t, by, kd, true);
@@ -2110,6 +2377,8 @@ const Race = (() => {
     if (isMe(r)) shout("あべこべ!", "3.5秒、←→ が逆になる", ITEMS.mir.col), snd("mirror"), (shakeT = Math.max(shakeT, 0.3));
     else if (by && isMe(by)) shout("あべこべ!", `${snOf(r)}のハンドルが逆に`, ITEMS.mir.col), snd("mirror"), swing("hit", r);
     else if (near(r)) snd("mirror", 0.35);
+    dmg(r, DMG.mir, by, "mir");
+    mark(r, "rev", by); // 🌀(💧と反応する)
   }
   // でかふうせん: 6秒、空気の抵抗が大きくなる(×3)。そのかわり、すぐ後ろの人には大きな風よけになる
   function balHit(r, by) {
@@ -2120,6 +2389,8 @@ const Race = (() => {
     if (near(r)) burst(r, "bal"), snd("inflate", isMe(r) || (by && isMe(by)) ? 1 : 0.4);
     if (isMe(r)) shout("でかふうせん!", "6秒、空気の抵抗が大きい(後ろの人には風よけ)", ITEMS.bal.col);
     else if (by && isMe(by)) shout("ふうせん命中!", `${snOf(r)}が重くなる`, ITEMS.bal.col), swing("hit", r);
+    dmg(r, DMG.bal, by, "bal");
+    mark(r, "bal", by); // 🎈(🔥・🍃と反応する)
   }
   // 焼きいもを持つ(by: はじめに投げた人、from: 渡した人。渡した人へは1.2秒もどせない)
   function imoTake(o, by, from, fuse) {
@@ -2133,7 +2404,7 @@ const Race = (() => {
   function imoStep(s, dt) {
     for (const h of R) {
       if (!(h.imoT > 0)) continue;
-      if (h.done || h.crash) {
+      if (out(h) || h.crash) {
         h.imoT = 0;
         continue;
       }
@@ -2143,7 +2414,7 @@ const Race = (() => {
         continue;
       }
       for (const o of R) {
-        if (o === h || o.done || o.crash || o.imoT > 0 || (o === h.imoFrom && s.t < h.imoSafe)) continue;
+        if (o === h || out(o) || o.crash || o.imoT > 0 || (o === h.imoFrom && s.t < h.imoSafe)) continue;
         if (Math.abs(o.along - h.along) > 1.8 || Math.abs(o.side - h.side) > 1.0) continue;
         if (blocked(o, h)) {
           (h.imoFrom = o), (h.imoSafe = s.t + 1.2);
@@ -2207,7 +2478,7 @@ const Race = (() => {
       f.along -= 6 * dt;
       let tg = null, bd = 30;
       for (const o of R) {
-        if (o === f.owner || o.done || o.crash) continue;
+        if (o === f.owner || out(o) || o.crash) continue;
         const d = f.along - o.along;
         if (d > -1 && d < bd) (bd = d), (tg = o);
       }
@@ -2215,12 +2486,35 @@ const Race = (() => {
       if (tg) f.side += Math.max(-1, Math.min(1, (tg.side - f.side) * 1.2)) * 2.0 * dt;
       f.side = Math.max(-0.5, Math.min(tg ? tg.hi : 3, f.side + Math.sin(f.t * 9 + f.ph) * 1.4 * dt));
       for (const o of R) {
-        if (o === f.owner || o.done || o.crash || o.invT > 0) continue;
+        if (o === f.owner || out(o) || o.crash || o.invT > 0) continue;
         if (Math.abs(o.along - f.along) < 0.9 && Math.abs(o.side - f.side) < 0.7) {
           f.on = false;
           hit(o, "fire", f.owner);
           break;
         }
+      }
+    }
+  }
+  // 湯けむり: 道に4.5秒残る湯気(前後4.5m・左右2.4m)。中に入ると前が見えない(ほかの選手は ゆるめて ふらつく。自分は画面が白くなる)
+  function addSteam(along, side, by) {
+    let c = steams.find((x) => !x.on);
+    if (!c) {
+      if (steams.length < 4) (c = { on: false }), steams.push(c);
+      else c = steams.reduce((a, b) => (a.t > b.t ? a : b));
+    }
+    Object.assign(c, { on: true, along, side, t: 0, T: 4.5, by, acc: 0 });
+  }
+  function steamStep(s, dt) {
+    for (const c of steams) {
+      if (!c.on) continue;
+      if ((c.t += dt) > c.T) {
+        c.on = false;
+        continue;
+      }
+      for (const r of R) {
+        if (out(r) || r.crash || Math.abs(r.along - c.along) > 4.5 || Math.abs(r.side - c.side) > 2.4) continue;
+        r.fogT = 0.5;
+        if (!isMe(r)) r.wobT = Math.max(r.wobT, 0.25);
       }
     }
   }
@@ -2301,6 +2595,7 @@ const Race = (() => {
       const r = R[i];
       move(r, dt, s, L);
       if (r.crash) slide(r, dt);
+      else if (r.dnf) steer(r, dt, null, true);
       else plan(r, dt), steer(r, dt, null, true);
     }
     s.rAlong = RV.along;
@@ -2329,7 +2624,7 @@ const Race = (() => {
         continue;
       }
       for (const r of R) {
-        if (r.done || (r === c.owner && s.t < c.safe)) continue;
+        if (out(r) || (r === c.owner && s.t < c.safe)) continue;
         if (Math.abs(r.along - c.along) < 0.9 && Math.abs(r.side - c.side) < 0.62) {
           c.on = false;
           hit(r, "cone", c.owner);
@@ -2339,6 +2634,7 @@ const Race = (() => {
     }
     fireStep(s, dt);
     imoStep(s, dt);
+    steamStep(s, dt);
     // 時間で減るもの
     for (const r of R) {
       if (r.invT > 0) r.invT -= dt;
@@ -2354,6 +2650,19 @@ const Race = (() => {
       if (r.shieldT > 0) r.shieldT -= dt;
       if (r.bellT > 0) r.bellT -= dt;
       if (r.revT > 0) r.revT -= dt;
+      // しるし・コンボ・ガッツの白い帯(減った分は、少し待ってから縮む)
+      if (r.wetT > 0) r.wetT -= dt;
+      if (r.hotT > 0) r.hotT -= dt;
+      if (r.gustT > 0) r.gustT -= dt;
+      if (r.dragT > 0) r.dragT -= dt;
+      if (r.fogT > 0) r.fogT -= dt;
+      if (r.cmbT > 0 && (r.cmbT -= dt) <= 0) r.cmb = 0;
+      if (r.gutHold > 0) r.gutHold -= dt;
+      else if (r.gutLag > r.gut) r.gutLag = Math.max(r.gut, r.gutLag - 40 * dt);
+      if (r.gutLag < r.gut) r.gutLag = r.gut;
+      // 峠おろしの人に、すぐ横を抜かれると 🍃かぜ(🎈・🔥と反応する)
+      if (r.jetT > 0 && !out(r) && !r.crash)
+        for (const o of R) if (o !== r && !(o.gustT > 0) && !out(o) && !o.crash && !(o.invT > 0) && !(o.towT > 0) && Math.abs(o.along - r.along) < 1.2 && Math.abs(o.side - r.side) < 1.8) mark(o, "gust", r);
       if (r.balT > 0 && (r.balT -= dt) <= 0) {
         // ふうせんが割れる
         if (G && near(r)) {
@@ -2369,7 +2678,7 @@ const Race = (() => {
         r.magT -= dt;
         // 吸い寄せ: 相手のすぐ後ろ(4m)に来たら、飛び出す
         const t = r.mag;
-        if (!t || t.done || t.along - r.along < 4 || r.magT <= 0) {
+        if (out(t) || t.along - r.along < 4 || r.magT <= 0) {
           r.magT = 0;
           r.mag = null;
           r.boostT = Math.max(r.boostT, 1.6);
@@ -2380,7 +2689,7 @@ const Race = (() => {
     // スリップストリーム(すぐ後ろについて1.5秒で、飛び出しのダッシュ)。ほかの選手も同じ決まりで使う(少し弱く、間も長い)
     for (const r of R) {
       r.drafting = false;
-      if (r.done) continue;
+      if (out(r)) continue;
       if (r.draftCD > 0) {
         r.draftCD -= dt;
         r.draftT = 0;
@@ -2388,7 +2697,7 @@ const Race = (() => {
       }
       if (r.v > 4)
         for (const o of R) {
-          if (o === r || o.done) continue;
+          if (o === r || out(o)) continue;
           const d = o.along - r.along;
           // でかふうせんを付けた人の後ろは、大きな風よけ(少し離れていても・少し横でも入れる。たまるのも速い)
           const bw = o.balT > 0;
@@ -2428,7 +2737,8 @@ const Race = (() => {
     if (passCD > 0) passCD -= dt;
     for (let i = 2; i < R.length; i++) {
       const r = R[i], rel = M.along - r.along;
-      if (r.prevRel != null && Math.abs(rel - r.prevRel) < 40 && s.t > 2) {
+      if (r.dnf || M.dnf) (r.armA = r.armB = false);
+      else if (r.prevRel != null && Math.abs(rel - r.prevRel) < 40 && s.t > 2) {
         if (rel <= -3) r.armA = true;
         if (rel >= 3) r.armB = true;
         if (r.armA && rel > 0.3 && r.prevRel <= 0.3) (r.armA = false), passed(r, s);
@@ -2439,7 +2749,7 @@ const Race = (() => {
     rank = rankOf(M);
     if (rank !== lastRank) {
       // 順位が変わった: 上がったら明るい音と「▲」、下がったら低い音と「▼」
-      if (raceT > 3 && !M.done) {
+      if (raceT > 3 && !M.done && !M.dnf) {
         if (rank === 1) shout("トップ!", "1位に立った", "#ffd23d"), swing("first", M);
         snd(rank < lastRank ? "rank" : "down");
         pop(rank < lastRank ? `▲ ${rank}位` : `▼ ${rank}位`, rank < lastRank ? "#ffd23d" : "#ff9a8a");
@@ -2521,6 +2831,8 @@ const Race = (() => {
     if (slip) a += 0.3;
     if (r.wobT > 0) a -= 1.2;
     if (r.revT > 0 && !isMe(r)) a -= 0.45; // あべこべ(ほかの選手): ハンドルに迷って、少し遅くなる
+    if (r.dragT > 0) a -= 4.2; // 風船とばし: ふうせんが風をはらんで、後ろへ引っぱられる
+    if (r.fogT > 0 && !isMe(r)) a -= 0.8; // 湯けむりの中: 前が見えず、ゆるめる
     if (r.drift) a -= 0.7;
     if (r.under > 0) a -= Math.min(2.5, r.under * 0.2); // タイヤがすべる分、速さが落ちる
     // 車道の外(歩道・敷地・広場): 路面が悪いので少し遅い。ダッシュ中は、ほとんど落ちない(ダッシュで近道を切る)
@@ -2691,7 +3003,7 @@ const Race = (() => {
             break;
           }
         }
-        for (const o of R) if (o !== r && !o.done && Math.abs(o.along - a) < 2.5 && Math.abs(o.side - sd) < 0.8) ok = false;
+        for (const o of R) if (o !== r && !out(o) && Math.abs(o.along - a) < 2.5 && Math.abs(o.side - sd) < 0.8) ok = false;
         if (!fb) fb = { a, sd };
         if (ok) return { a, sd };
       }
@@ -2737,7 +3049,7 @@ const Race = (() => {
     const back = kind === "car" || kind === "wall";
     if (kind === "car") r.nCar++;
     else if (kind === "out") r.nOut++;
-    r.crash = { kind, t: 0, T: kind === "out" ? 2.3 : kind === "lift" ? 2.0 : 2.8, dir, spin: rnd() < 0.5 ? -1 : 1, bv: back ? -Math.min(5, 2 + r.v * 0.35) : 0 };
+    r.crash = { kind, t: 0, T: kind === "out" ? 2.3 : kind === "lift" ? 2.0 : kind === "ko" ? 3 : 2.8, dir, spin: rnd() < 0.5 ? -1 : 1, bv: back ? -Math.min(5, 2 + r.v * 0.35) : 0 };
     setV(r, back || kind === "lift" ? 0 : r.v * 0.6);
     r.sideV = dir * (kind === "out" ? 1.6 : 2.4);
     if (kind === "lift") {
@@ -2750,6 +3062,12 @@ const Race = (() => {
     Object.assign(r, { boostT: 0, magT: 0, mag: null, wobT: 0, sprOn: false, draftT: 0, drift: false, driftT: 0, under: 0 });
     dropItem(r, true); // 落車・コースアウト: 持っていたアイテムを道に落とす(後ろの人が拾える)
     if (near(r)) burst(r, "dust"), burst(r, "spark"), burst(r, "star");
+    if (kind === "ko") {
+      // ガッツが0で転倒: 知らせは down() で出す
+      if (isMe(r)) snd("crash");
+      else if (near(r)) snd("crash", 0.45);
+      return true;
+    }
     if (isMe(r)) {
       shakeT = 0.8;
       shout(kind === "out" ? "コースアウト!" : "CRASH!", kind === "out" ? "道の外へ出た" : kind === "wall" ? "壁にぶつかった…" : "落車…", kind === "out" ? "#ffb36b" : "#ff6a6a");
@@ -2761,6 +3079,8 @@ const Race = (() => {
       if (kind === "car" && Math.abs(r.along - C.sim.along) < 45) pop(`${nm}が車に接触!`, r.css);
       rowFx(r, kind === "out" ? "↷" : "✕");
     }
+    // 落車・コースアウトもダメージ(押されて落ちたときは、押した人が「倒した」人になる)
+    dmg(r, DMG[kind] || 10, null, kind);
     return true;
   }
   function crashEnd(r) {
@@ -2769,6 +3089,15 @@ const Race = (() => {
     r.invT = 2.4;
     r.sideV = 0;
     r.kr = 0;
+    if (cr.ko) {
+      // 転倒から起き上がる: ガッツは満タン。脱落したほかの選手は、起き上がらずに道ばたに残る
+      if (r.dnf && !isMe(r)) return void ((r.invT = 0), setV(r, 0), (r.side = Math.max(r.lo, Math.min(r.hi, r.side))));
+      if (!r.dnf) (r.gut = r.gutLag = GUT0), (r.gutHold = 0);
+      if (!r.free) r.side = Math.max(r.lo, Math.min(r.hi, r.side));
+      setV(r, 0);
+      if (isMe(r)) r.dnf ? pop("ここからは順位なしで走れます", "#9fb4ff") : (pop("起き上がった! ガッツ満タン", "#7dffb0"), snd("rescue"));
+      return;
+    }
     if (cr.kind === "out" || cr.kind === "lift") {
       // 道のまん中あたりの、車・人・ほかの選手がいない所へ降ろす。向きは、いつも道の進む向き
       const sp = safeSpot(r, !!r.free);
@@ -2830,8 +3159,11 @@ const Race = (() => {
   // ほかの選手とライバル: 自分と同じ走りの式(ride)。こぐ力に掛けるのは、選手ごとの少しの差 × 強さの設定 × ゆらぎ × 追いつき(離れすぎない。数%)。
   // GO のあと、選手ごとの反応の時間だけ遅れて動き出す。角は曲がれる速さで入るが、ときどき入りすぎて外へふくらむ
   function move(r, dt, s, L) {
-    if (r.done) {
-      r.v = Math.max(0, r.v - 3 * dt);
+    if (r.done || r.dnf) {
+      // 脱落: 道ばた(左の端の外)へ寄って止まる
+      if (r.dnf) (r.tSide = r.lo - 0.25), (r.v = Math.max(0, r.v - 5 * dt));
+      else r.v = Math.max(0, r.v - 3 * dt);
+      r.along = Math.min(L, r.along + r.v * dt);
       return;
     }
     if (raceT < r.react) return void (r.v = 0);
@@ -2861,7 +3193,7 @@ const Race = (() => {
     if (C.Trains && C.Trains.limit) vmax = Math.min(vmax, C.Trains.limit(r.along, 1, 99));
     // すぐ前の同じ線に選手がいたら、追突しない(横へ出て抜く)
     for (const o of R) {
-      if (o === r || o.done) continue;
+      if (o === r || out(o)) continue;
       const d = o.along - r.along;
       if (d > 0 && d < 2.1 && Math.abs(o.side - r.side) < 0.5) vmax = Math.min(vmax, Math.max(0, o.v + (d - 1.7) * 2));
     }
@@ -2964,7 +3296,7 @@ const Race = (() => {
       for (let k = r.gi; k < gims.length && gims[k].along < r.along + 45; k++) {
         const g = gims[k], p0 = g.pts[0];
         if (!g.ok || !p0) continue;
-        if (g.type === "feed" && !g.st.got.has(r) && (r.st < 0.75 || !r.item) && r.along < g.along + g.len - 4) t = -0.3;
+        if (g.type === "feed" && !g.st.got.has(r) && (r.st < 0.75 || !r.item || r.gut < 70) && r.along < g.along + g.len - 4) t = -0.3;
         else if (g.type === "puddle" && r.aggr < 0.8 && p0.a + 2 > r.along && Math.abs(t - p0.s) < 1.5) t = p0.s + (t >= p0.s ? 1.6 : -1.6);
       }
       if (!r.item) for (const o of loose) if (o.until > s.t && o.along > r.along + 1 && o.along < r.along + 30 && !(o.from === r && s.t < o.safe)) {
@@ -2977,7 +3309,7 @@ const Race = (() => {
       r.leanCD = 1;
       if (r.aggr >= 0.6 && r.st > 0.45 && r.loseT <= 0 && r.eT < 15)
         for (const o of R) {
-          if (o === r || o.done || o.crash || Math.abs(o.along - r.along) > 1.5 || Math.abs(o.side - r.side) > 1.7) continue;
+          if (o === r || out(o) || o.crash || Math.abs(o.along - r.along) > 1.5 || Math.abs(o.side - r.side) > 1.7) continue;
           if (rnd() < 0.3 * r.aggr * (isMe(o) ? D.spr : 0.6)) (r.leanO = o), (r.leanT = 1.6), (r.leanCD = 18 + rnd() * 22);
           break;
         }
@@ -2985,7 +3317,7 @@ const Race = (() => {
     if (r.leanT > 0) {
       r.leanT -= dt;
       const o = r.leanO;
-      if (o && !o.crash && !o.done && Math.abs(o.along - r.along) < 2.2) t = o.side + (r.side >= o.side ? 0.5 : -0.5);
+      if (o && !o.crash && !out(o) && Math.abs(o.along - r.along) < 2.2) t = o.side + (r.side >= o.side ? 0.5 : -0.5);
       else r.leanT = 0;
     } else if (r.touch && (r.aggr < 0.42 || r.st < 0.15)) t = r.touch.side + (r.side >= r.touch.side ? 1.15 : -1.15);
     // 焼きいも: 持っている選手は、近く(前後18m)の選手へ寄せて、ぶつけて渡す(前の人なら、スプリントで追う)。
@@ -2993,7 +3325,7 @@ const Race = (() => {
     if (r.imoT > 0) {
       let o2 = null, bd = 18;
       for (const o of R) {
-        if (o === r || o.done || o.crash || o.imoT > 0 || (o === r.imoFrom && s.t < r.imoSafe)) continue;
+        if (o === r || out(o) || o.crash || o.imoT > 0 || (o === r.imoFrom && s.t < r.imoSafe)) continue;
         const d = Math.abs(o.along - r.along);
         if (d < bd) (bd = d), (o2 = o);
       }
@@ -3141,6 +3473,7 @@ const Race = (() => {
     if (isMe(w)) shout("競り勝ち!", `${sn(l)}を押しのけた`, "#ffd23d"), snd("rank"), rowFx(l, "▶");
     else if (isMe(l)) shout("競り負け…", `${sn(w)}に押し出された`, "#ff9a8a"), snd("down"), (shakeT = 0.5);
     if (near(l)) feed(`${sn(w)} が ${sn(l)} に競り勝ち`, w.css), burst(l, "dust");
+    dmg(l, DMG.shove, w, "shove");
   }
   function contacts(dt) {
     const M = R[0];
@@ -3160,7 +3493,7 @@ const Race = (() => {
     for (let i = 0; i < R.length; i++)
       for (let j = i + 1; j < R.length; j++) {
         const a = R[i], b = R[j];
-        if (a.done || b.done || a.crash || b.crash || a.invT > 0 || b.invT > 0) continue;
+        if (out(a) || out(b) || a.crash || b.crash || a.invT > 0 || b.invT > 0) continue;
         const da = b.along - a.along;
         if (da > 1.8 || da < -1.8) continue;
         const ds = b.side - a.side, ad = Math.abs(ds);
@@ -3181,7 +3514,7 @@ const Race = (() => {
     if (cdT <= 0)
       for (const r of R) {
         const o = r.touch;
-        if (!o || r.shCD > 0 || r.loseT > 0 || r.crash || r.done || r.st <= 0.02) continue;
+        if (!o || r.shCD > 0 || r.loseT > 0 || r.crash || out(r) || r.st <= 0.02) continue;
         const dir = o.side >= r.side ? 1 : -1;
         let go;
         if (isMe(r) && !autoMe) {
@@ -3209,7 +3542,7 @@ const Race = (() => {
         for (const c of row.caps) c.side = bandSide(row.along, c.u);
       }
       for (const r of R) {
-        if (r.done || r.crash || Math.abs(r.along - row.along) > 1.3) continue;
+        if (out(r) || r.crash || Math.abs(r.along - row.along) > 1.3) continue;
         for (const c of row.caps) {
           if (c.until >= s.t || Math.abs(c.side - r.side) > 0.75) continue;
           c.until = s.t + 5; // 5秒で、また出てくる
@@ -3230,7 +3563,7 @@ const Race = (() => {
       if (d0 < -200 || d0 > 320) continue;
       if (s.t - p.sideT > 2) (p.sideT = s.t), (p.side = bandSide(p.along, p.u));
       for (const r of R) {
-        if (r.done || r.crash) continue;
+        if (out(r) || r.crash) continue;
         const d = r.along - p.along;
         if (d < 0 || d > 10 || Math.abs(r.side - p.side) > 1.35 || p.hitBy.has(r)) continue;
         p.hitBy.add(r);
@@ -3244,7 +3577,7 @@ const Race = (() => {
   }
   // ほかの選手のアイテムの使い方(自分が「自動」のときも同じ)
   function aiItem(r, s, dt, mine) {
-    if (!r.item || r.done || r.crash) return;
+    if (!r.item || out(r) || r.crash) return;
     r.holdT += dt;
     if (!mine && (r.useT -= dt) > 0) return;
     // 使いどころを選ぶ: ダッシュは直線で(前を追う・後ろから迫られた・ゴール前)、水しぶきは前に相手がいるとき(守りのない相手を先に)、
@@ -3255,7 +3588,7 @@ const Race = (() => {
       const straight = r.cv > r.v + 2.5;
       go = r.boostT <= 0 && r.wobT <= 0 && straight && (!!aheadOf(r, 35) || !!behindOf(r, 10) || C.routeLen() - r.along < 500 || r.holdT > 6);
     } else if (k === "splash") {
-      const t = aheadOf(r, 60);
+      const t = aimAt(r, k, 60, true);
       go = !!t && (t.shieldT <= 0 || r.holdT > 5);
       if (!t && late) go = true;
     } else if (k === "draft") {
@@ -3269,7 +3602,7 @@ const Race = (() => {
       go = shots.some((sh) => sh.on && sh.to === r) || (r.imoT > 0 && r.imoT < 1.2) || (rankOf(r) <= 2 && r.holdT > 2) || r.holdT > 8;
     } else if (k === "mir" || k === "bal") {
       // ミラー・ふうせん: 前に、守りのない・まだ同じものを受けていない相手がいるとき
-      const t = aheadOf(r, k === "mir" ? 45 : 60);
+      const t = aimAt(r, k, k === "mir" ? 45 : 60, true);
       go = (!!t && t.shieldT <= 0 && !(k === "mir" ? t.revT > 0 : t.balT > 0)) || (!!t && r.holdT > 6) || (!t && late);
     } else if (k === "imo") go = !!(aheadOf(r, 30) || behindOf(r, 12)) || (late && !!(aheadOf(r, 120) || behindOf(r, 80)));
     else if (k === "kuji") go = (r.cv > r.v + 2.5 && r.boostT <= 0 && r.wobT <= 0) || r.holdT > 6;
@@ -3279,7 +3612,7 @@ const Race = (() => {
       go = (!!b && r.along - b.along > 4) || late;
     } else if (k === "train") go = gapLead(r) > 30 || r.holdT > 4;
     else if (k === "jet") go = (r.cv > r.v + 2.5 && r.boostT <= 0) || r.holdT > 8;
-    else if (k === "head") go = R.filter((o) => o !== r && !o.done && o.along > r.along + 2 && o.along < r.along + 160).length >= 2 || r.holdT > 7;
+    else if (k === "head") go = R.filter((o) => o !== r && !out(o) && o.along > r.along + 2 && o.along < r.along + 160).length >= 2 || r.holdT > 7;
     if (!go) return;
     use(r);
     if (mine) r.useT = 1.5;
@@ -3393,7 +3726,13 @@ const Race = (() => {
     const fr = s.paused ? 0 : real;
     drawCarry(t, fr);
     drawFires(s, t, fr);
+    drawGuts();
+    drawNums(t);
+    drawClouds(fr);
+    drawFx2(fr);
+    drawMarks(fr);
     if (burnT > 0) burnT = Math.max(0, burnT - fr);
+    if (gutFlash > 0) gutFlash = Math.max(0, gutFlash - fr * 2.2);
     stepParticles(fr);
     camFx(real, p, s, M);
     sycon(s, M, real);
@@ -3755,7 +4094,7 @@ const Race = (() => {
   const carHalf = (e) => (e.obj && e.obj.userData.size ? e.obj.userData.size[1] / 3 : 0.85);
   function bumpTraffic(r, dt, s) {
     if (r.hitCD > 0) return void (r.hitCD -= dt);
-    if (r.crash || r.invT > 0 || r.done || r.towT > 0) return;
+    if (r.crash || r.invT > 0 || r.done || r.towT > 0 || (r.dnf && !isMe(r))) return; // 脱落したほかの選手は、道の端で止まっている
     const me = isMe(r);
     for (const e of C.Traffic.list()) {
       const fw = e.along - r.along;
@@ -4192,6 +4531,212 @@ const Race = (() => {
       g.children[0].material.opacity = r.shieldT < 2 ? 0.08 + 0.1 * (Math.sin(t * 20) > 0 ? 1 : 0) : 0.16;
     }
   }
+  // ---------- レースデュエルの見た目 ----------
+  // 頭の上に浮かぶ文字(ダメージの数・コンボ・反応・しるし)。少し上がって 1.15秒で消える。同じ人に続けて出すときは、前の文字の上へ
+  function num(r, text, col, k = 1) {
+    if (!G || !G.nums || !r) return;
+    const sp = G.nums[(G.nNext = (G.nNext + 1) % G.nums.length)], u = sp.userData, c = u.cv.getContext("2d"), now = performance.now() / 1000;
+    c.clearRect(0, 0, 512, 96);
+    c.font = "900 62px sans-serif";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.lineJoin = "round";
+    c.lineWidth = 12;
+    c.strokeStyle = "rgba(8,10,18,0.92)";
+    c.strokeText(text, 256, 50, 490);
+    c.fillStyle = col;
+    c.fillText(text, 256, 50, 490);
+    u.tx.needsUpdate = true;
+    u.tw = Math.min(1, (c.measureText(text).width + 26) / 512); // 文字の幅(重ならないように並べるのに使う)
+    let stack = 0;
+    for (const o of G.nums) if (o !== sp && o.visible && o.userData.r === r && now - o.userData.t0 < 0.7) stack++;
+    Object.assign(u, { t0: now, r, k, lift: Math.min(3, stack) * 0.4 });
+    sp.visible = true;
+  }
+  const numL = [], numP = [];
+  function drawNums(t) {
+    const cam = C.camera, th = Math.tan(((cam.fov || 60) * Math.PI) / 360), asp = cam.aspect || 1.6;
+    numL.length = numP.length = 0;
+    for (const sp of G.nums) if (sp.visible) numL.push(sp);
+    numL.sort((a, b) => a.userData.t0 - b.userData.t0); // 先に出た文字はその場所。あとの文字が重なったら上へずらす
+    for (const sp of numL) {
+      const u = sp.userData, a = t - u.t0, b = u.r && bikeOf(u.r);
+      if (a > 1.15 || a < 0 || !b || !b.g.visible) {
+        sp.visible = false;
+        u.r = null;
+        continue;
+      }
+      const p = b.g.position, d = cam.position.distanceTo(p);
+      sp.position.set(p.x, p.y + (isMe(u.r) ? 2.5 : 3.1) + a * 0.55, p.z);
+      const pop = a < 0.12 ? 0.6 + (a / 0.12) * 0.55 : a < 0.22 ? 1.15 - ((a - 0.12) / 0.1) * 0.15 : 1;
+      const sc = 0.6 * u.k * pop * Math.max(1, Math.min(2.6, d / 16));
+      sp.scale.set(sc * 5.33, sc, 1);
+      sp.material.opacity = a > 0.8 ? Math.max(0, 1 - (a - 0.8) / 0.35) : 1;
+      // 画面の上で、前に置いた文字と重なっていたら、その上へ
+      const d2 = Math.max(1, cam.position.distanceTo(sp.position));
+      G.v3b.copy(sp.position).project(cam);
+      if (G.v3b.z > 1) continue;
+      const hh = (sc * 0.7) / (2 * d2 * th), hw = (sc * 5.33 * (u.tw || 1)) / (2 * d2 * th * asp);
+      let y = G.v3b.y;
+      const x = G.v3b.x;
+      for (let k = 0; k < 6; k++) {
+        const o = numP.find((q) => Math.abs(q.x - x) < q.hw + hw && Math.abs(q.y - y) < q.hh + hh);
+        if (!o) break;
+        const dy = o.y + o.hh + hh + 0.006 - y;
+        y += dy;
+        sp.position.y += dy * d2 * th;
+      }
+      numP.push({ x, y, hw, hh });
+    }
+  }
+  // 名札: 名前と、ハート(残りの数)。脱落したら灰色で「脱落」。plain: レースの前の名札(名前だけ)に戻す
+  function heart(c, x, y, sz, col) {
+    c.fillStyle = col;
+    c.beginPath();
+    c.moveTo(x, y + sz * 0.85);
+    c.bezierCurveTo(x - sz * 1.25, y - sz * 0.05, x - sz * 0.85, y - sz * 1.15, x, y - sz * 0.45);
+    c.bezierCurveTo(x + sz * 0.85, y - sz * 1.15, x + sz * 1.25, y - sz * 0.05, x, y + sz * 0.85);
+    c.fill();
+  }
+  function drawTag(r, plain) {
+    const sp = r && r.tag, cv = sp && sp.material && sp.material.map && sp.material.map.image;
+    if (!cv || !cv.getContext) return;
+    const sig = plain ? "p" : r.dnf ? "x" : "h" + r.hearts;
+    if (r.tagSig === sig) return;
+    r.tagSig = sig;
+    const c = cv.getContext("2d"), W = cv.width, x = !plain && r.dnf, room = plain ? W - 24 : W - 114;
+    c.clearRect(0, 0, W, cv.height);
+    c.fillStyle = x ? "rgba(36,36,42,0.7)" : "rgba(8,10,14,0.75)";
+    c.fillRect(0, 8, W, 48);
+    c.fillStyle = x ? "#666" : r.css;
+    c.fillRect(0, 8, 6, 48);
+    c.textBaseline = "middle";
+    c.textAlign = "left";
+    let fs = 30;
+    c.font = `700 ${fs}px sans-serif`;
+    const tw = c.measureText(r.name).width;
+    if (tw > room) (fs = Math.max(18, Math.floor((fs * room) / tw))), (c.font = `700 ${fs}px sans-serif`);
+    c.fillStyle = x ? "#9a9aa2" : "#fff";
+    c.fillText(r.name, 16, 33, room);
+    if (!plain) {
+      if (x) (c.font = "900 27px sans-serif"), (c.fillStyle = "#ff5a6a"), (c.textAlign = "right"), c.fillText("脱落", W - 10, 34), (c.textAlign = "left");
+      else for (let k = 0; k < HEART0; k++) heart(c, W - 22 - (HEART0 - 1 - k) * 29, 34, 12, k < r.hearts ? "#ff4f6a" : "rgba(255,255,255,0.2)");
+    }
+    sp.material.map.needsUpdate = true;
+  }
+  // ガッツのバー(名札のすぐ上)。近くの選手だけ。自分は計器に出す。下地・減った分(白)・残り(緑 → 黄 → 赤。当たった瞬間は白く光る)
+  function drawGuts() {
+    let n = 0;
+    const q = C.camera.quaternion, s = C.sim;
+    G.v3.set(1, 0, 0).applyQuaternion(q);
+    const rx = G.v3.x, ry = G.v3.y, rz = G.v3.z;
+    for (const r of R) {
+      if (isMe(r) || r.dnf || r.done || n >= 8) continue;
+      const d = r.along - s.along;
+      if (d > 50 || d < -30 || (d < 9 && d > -14)) continue; // 名札と同じ: カメラのすぐ前では出さない
+      if (r.gut >= GUT0 && r.gutLag >= GUT0 - 0.5) continue; // 満タンの人には出さない(減った人だけ)
+      const b = bikeOf(r);
+      if (!b || !b.g.visible) continue;
+      const p = b.g.position, W = 2.3, y = p.y + 2.45, f = Math.max(0, r.gut / GUT0), lg = Math.max(f, r.gutLag / GUT0);
+      G.s3.set(W + 0.07, 0.13, 1);
+      G.v3.set(p.x, y, p.z);
+      G.m4.compose(G.v3, q, G.s3);
+      G.gbBg.setMatrixAt(n, G.m4);
+      let off = (-W * (1 - lg)) / 2;
+      G.s3.set(Math.max(0.001, W * lg), 0.075, 1);
+      G.v3.set(p.x + rx * off, y + ry * off, p.z + rz * off);
+      G.m4.compose(G.v3, q, G.s3);
+      G.gbLag.setMatrixAt(n, G.m4);
+      off = (-W * (1 - f)) / 2;
+      G.s3.set(Math.max(0.001, W * f), 0.075, 1);
+      G.v3.set(p.x + rx * off, y + ry * off, p.z + rz * off);
+      G.m4.compose(G.v3, q, G.s3);
+      G.gbFill.setMatrixAt(n, G.m4);
+      if (r.gutHold > 0.38) G.col.setRGB(1.8, 1.8, 1.8);
+      else if (f > 0.5) G.col.setRGB(0.35, 1.25, 0.55);
+      else if (f > 0.25) G.col.setRGB(1.35, 1.0, 0.2);
+      else G.col.setRGB(1.45, 0.28, 0.25);
+      G.gbFill.setColorAt(n, G.col);
+      n++;
+    }
+    G.s3.set(1, 1, 1);
+    G.gbBg.count = G.gbLag.count = G.gbFill.count = n;
+    if (n) (G.gbBg.instanceMatrix.needsUpdate = G.gbLag.instanceMatrix.needsUpdate = G.gbFill.instanceMatrix.needsUpdate = true), (G.gbFill.instanceColor.needsUpdate = true);
+  }
+  // 湯けむり(白い玉が5つ、ゆっくり広がって消える)と、湯気の粒
+  function drawClouds(fr) {
+    const s = C.sim;
+    for (let i = 0; i < G.clouds.length; i++) {
+      const c = steams[i], cl = G.clouds[i], vis = !!(c && c.on && Math.abs(c.along - s.along) < 120);
+      if (cl.ps[0].visible !== vis) for (const sp of cl.ps) sp.visible = vis;
+      if (!vis) continue;
+      const u = c.t / c.T, fade = Math.min(1, c.t / 0.3) * Math.min(1, (c.T - c.t) / 1.3);
+      cl.m.opacity = 0.7 * fade;
+      for (const sp of cl.ps) {
+        const o = sp.userData.o, q = C.riderPos(c.along + o[0] * 2.4, c.side + o[1] * 1.2), sc = 2.4 + 1.8 * u + o[2] * 1.3;
+        sp.position.set(q.x, q.y + 0.75 + o[2] * 0.9 + u * 0.7, q.z);
+        sp.scale.set(sc, sc * 0.82, 1);
+      }
+      if (fr > 0 && fade > 0.3) {
+        c.acc = (c.acc || 0) + fr * 26;
+        while (c.acc >= 1) {
+          c.acc -= 1;
+          const q = C.riderPos(c.along + (rnd() - 0.5) * 7, c.side + (rnd() - 0.5) * 3.6);
+          emit(q.x, q.y + 0.3 + rnd() * 1.4, q.z, "steam", 0, 0);
+        }
+      }
+    }
+  }
+  // 反応の見た目: 火の竜巻(人のまわりを回りながら上がる火の粉)・風船とばし(ふうせんが風に持っていかれる)
+  function whirlAt(r) {
+    fx2.push({ k: "whirl", r, t: 0, T: 1.4, acc: 0 });
+  }
+  function flyAway(r) {
+    const b = bikeOf(r);
+    if (b) fx2.push({ k: "away", x: b.g.position.x, y: b.g.position.y + 3.2, z: b.g.position.z, t: 0, T: 2.2 });
+  }
+  function drawFx2(fr) {
+    let na = 0;
+    for (let i = fx2.length - 1; i >= 0; i--) {
+      const f = fx2[i];
+      f.t += fr;
+      if (f.t > f.T) {
+        fx2.splice(i, 1);
+        continue;
+      }
+      if (f.k === "whirl") {
+        const b = f.r && bikeOf(f.r);
+        if (!b || !near(f.r)) continue;
+        const p = b.g.position;
+        f.acc += fr * 80;
+        while (f.acc >= 1) {
+          f.acc -= 1;
+          const a = f.t * 14 + rnd() * 6.28, h = rnd() * 2.8, rad = 0.45 + h * 0.4;
+          emit(p.x + Math.cos(a) * rad, p.y + 0.15 + h, p.z + Math.sin(a) * rad, "fire", -Math.sin(a) * 0.7, Math.cos(a) * 0.7);
+        }
+      } else if (f.k === "away" && na < G.aways.length) {
+        const m = G.aways[na++], u = f.t / f.T;
+        m.visible = true;
+        m.position.set(f.x + Math.sin(f.t * 3) * 0.35, f.y + f.t * 2.2 + f.t * f.t * 0.7, f.z + Math.cos(f.t * 2.3) * 0.25);
+        m.rotation.set(Math.sin(f.t * 5) * 0.45, f.t * 2.4, Math.cos(f.t * 4) * 0.35);
+        m.scale.setScalar(Math.max(0.05, 1 - Math.max(0, u - 0.7) * 3));
+      }
+    }
+    for (let i = na; i < G.aways.length; i++) if (G.aways[i].visible) G.aways[i].visible = false;
+  }
+  // しるしの粒: 🔥 火の粉が上がる・💧 しずくが落ちる・🍃 風の筋
+  function drawMarks(fr) {
+    if (fr <= 0) return;
+    for (const r of R) {
+      if (out(r) || r.crash || !(r.wetT > 0 || r.hotT > 0 || r.gustT > 0) || !near(r) || (isMe(r) && fpOn)) continue;
+      const b = bikeOf(r);
+      if (!b || !b.g.visible) continue;
+      const p = b.g.position;
+      if (r.hotT > 0 && rnd() < fr * 24) emit(p.x + (rnd() - 0.5) * 0.5, p.y + 0.9 + rnd() * 0.8, p.z + (rnd() - 0.5) * 0.5, "fire", 0, 0);
+      if (r.wetT > 0 && rnd() < fr * 16) emit(p.x + (rnd() - 0.5) * 0.6, p.y + 0.8 + rnd() * 0.7, p.z + (rnd() - 0.5) * 0.6, "splash", 0, 0);
+      if (r.gustT > 0 && rnd() < fr * 18) emit(p.x + (rnd() - 0.5) * 0.9, p.y + 0.5 + rnd() * 1.3, p.z + (rnd() - 0.5) * 0.9, "gust", 0, 0);
+    }
+  }
   // 競り合いのメーター(カメラの方を向く板)。緑 → 黄 → 赤。押された瞬間は白く光って少し大きくなる
   function drawDuel() {
     let n = 0;
@@ -4238,6 +4783,7 @@ const Race = (() => {
     bal: [[1, 0.3, 0.6], [1, 0.75, 0.9], [1, 1, 1]],
     bell: [[1, 0.85, 0.3], [1, 1, 0.75], [1, 0.7, 0.2]],
     kuji: [[1, 1, 1], [1, 0.25, 0.3], [1, 0.85, 0.3]],
+    gust: [[0.85, 1, 0.92], [1, 1, 1], [0.7, 0.95, 0.85]],
   };
   // 星の形のきらめき(大きい粒)を、その場所から飛ばす
   function starBurst(x, y, z, pal, n, sp) {
@@ -4388,11 +4934,31 @@ const Race = (() => {
     }
     if (M.revT > 0) return [170, 110, 255, 0.17 + 0.08 * Math.sin(t * 9)];
     if (burnT > 0) return [255, 140, 50, 0.32 * Math.min(1, burnT)];
+    if (M.dragT > 0) return [150, 230, 255, 0.22];
+    // しるしが付いている間は、うすく色を付ける(🔥だいだい・💧水色・🍃緑)
+    if (M.hotT > 0) return [255, 120, 40, 0.1 + 0.04 * Math.sin(t * 7)];
+    if (M.wetT > 0) return [90, 190, 255, 0.1];
+    if (M.gustT > 0) return [150, 255, 190, 0.09];
     return null;
   }
+  let fogK = 0, fogEl = null;
   function overlay(real, bk) {
-    const k = Math.max(bk, padFlash), tc = tintOf(R[0], performance.now() / 1000);
-    if (k < 0.02 && hitFlash < 0.02 && !tc) {
+    const k = Math.max(bk, padFlash), tc = tintOf(R[0], performance.now() / 1000), M0 = R[0];
+    // 湯けむりの中: 画面が白くかすむ(入ると すぐ、出ると ゆっくり晴れる)
+    fogK += ((M0 && M0.fogT > 0 && !M0.done ? 1 : 0) - fogK) * Math.min(1, real * (M0 && M0.fogT > 0 ? 6 : 1.6));
+    // 霧は、計器の下に置いた板で(計器は読めるまま)
+    const fo = fogK >= 0.02 ? Math.round(fogK * 40) / 40 : 0;
+    if (fo || (fogEl && fogEl._o)) {
+      if (!fogEl || !fogEl.isConnected) {
+        fogEl = document.createElement("div");
+        fogEl.id = "rc-fog";
+        fogEl.style.cssText = "position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at 50% 46%,rgba(246,249,255,.92),rgba(236,242,250,.74) 70%,rgba(228,235,246,.62))";
+        const h = C.$("ct-hud") || document.body;
+        h.insertBefore(fogEl, h.firstChild);
+      }
+      if (fogEl._o !== fo) (fogEl._o = fo), (fogEl.style.opacity = fo);
+    }
+    if (k < 0.02 && hitFlash < 0.02 && !tc && gutFlash < 0.02) {
       if (cvOn && g2) g2.clearRect(0, 0, cv.width, cv.height), (cvOn = false);
       return;
     }
@@ -4435,6 +5001,14 @@ const Race = (() => {
         g2.lineTo(cx + ux * r1, cy + uy * r1);
         g2.stroke();
       }
+    }
+    if (gutFlash >= 0.02) {
+      // ダメージを受けた: 画面のふちが赤く光る
+      const R0 = Math.hypot(W, H) * 0.5, gr = g2.createRadialGradient(cx, cy, R0 * 0.42, cx, cy, R0 * 1.02);
+      gr.addColorStop(0, "rgba(255,40,60,0)");
+      gr.addColorStop(1, `rgba(255,40,60,${(0.42 * gutFlash).toFixed(3)})`);
+      g2.fillStyle = gr;
+      g2.fillRect(0, 0, W, H);
     }
     if (hitFlash >= 0.02) {
       // 水しぶきが画面にかかったように見せる(すぐ消える)
@@ -4486,7 +5060,7 @@ body.rc .bd{display:none!important}
 @keyframes rc-jack{0%{transform:scale(2) rotate(-9deg)}30%{transform:scale(.9) rotate(3deg)}52%{transform:scale(1.14)}100%{transform:scale(1)}}
 .rc-iname{font-size:.72rem;font-weight:800}
 .rc-key{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 6px;font:800 .7rem/1 system-ui;border-radius:5px;background:linear-gradient(180deg,#3a4152,#232834);border:1px solid #59627a;border-bottom-width:3px;color:#fff}
-.rc-list{position:relative;width:190px;margin-top:6px;pointer-events:none}
+.rc-list{position:relative;width:228px;margin-top:6px;pointer-events:none}
 .rc-list .row{position:absolute;left:0;right:0;height:24px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:7px;background:rgba(8,12,22,.62);font-size:.78rem;font-weight:700;transition:transform .45s cubic-bezier(.3,1.4,.5,1)}
 .rc-list .row b{width:18px;text-align:right;font-style:italic;font-variant-numeric:tabular-nums}
 .rc-list .row i{width:10px;height:10px;border-radius:50%;box-shadow:0 0 6px currentColor}
@@ -4521,6 +5095,15 @@ body.rc .bd{display:none!important}
 .rc-stm .bar{grid-column:1/3;position:relative;height:.72em;border-radius:.36em;background:rgba(255,255,255,.13);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.5)}
 .rc-stm .bar u{display:block;height:100%;width:100%;border-radius:.36em;background:linear-gradient(90deg,#ffd23d,#7dffb0);transition:width .15s linear}
 .rc-stm .bar:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1.5px),rgba(6,9,16,.75) calc(10% - 1.5px) 10%)}
+.rc-stm .bar.gut i{position:absolute;left:0;top:0;bottom:0;width:100%;border-radius:.36em;background:rgba(255,255,255,.75)}
+.rc-stm .bar.gut u{position:relative;background:#7dffb0;transition:width .1s linear}
+.rc-stm .bar.gut.hit{animation:rc-guth .45s ease-out}
+@keyframes rc-guth{0%{transform:translateX(-4px);box-shadow:0 0 14px #ff4f6a}30%{transform:translateX(4px)}60%{transform:translateX(-2px)}100%{transform:none}}
+.rc-stm .rt.hp{color:#ff4f6a;letter-spacing:.05em}
+.rc-stm .rt.hp q{quotes:none;color:rgba(255,255,255,.2)}
+.rc-stm .rt.hp.dnf{color:#ff5a6a;letter-spacing:.1em}
+.rc-big.dnf b{font-size:clamp(40px,4.2em,140px);color:#8a8a94!important}
+.rc-big.dnf .un small{display:none}
 .rc-posr{grid-column:1/3;display:flex;align-items:center;gap:.5em;margin-top:.15em;white-space:nowrap}
 .rc-posr svg{width:3.1em;height:2.9em;overflow:visible;fill:none;stroke:#9fb0c8;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .rc-posr svg .bd{stroke:#7dffb0;stroke-width:3.2}
@@ -4564,10 +5147,15 @@ body.rc .bd{display:none!important}
 .ct-hud.rc-on:not(.kb) .rc-gauge{bottom:calc(150px + env(safe-area-inset-bottom))}
 .ct-hud.rc-on .ct-banner{bottom:calc(270px + env(safe-area-inset-bottom))}
 .ct-hud.rc-on.kb .ct-banner{bottom:150px!important}
-@media (max-width:899px){.rc-slot{width:64px;height:64px;border-radius:16px}.rc-slot .rc-ic{width:40px;height:40px}.rc-slotw{top:calc(58px + env(safe-area-inset-top))}.rc-list{width:150px}.rc-pbox{min-width:130px}.rc-pbox .d{font-size:1.1rem}}
+@media (max-width:899px){.rc-slot{width:64px;height:64px;border-radius:16px}.rc-slot .rc-ic{width:40px;height:40px}.rc-slotw{top:calc(58px + env(safe-area-inset-top))}.rc-list{width:168px}.rc-list .row .hp{font-size:.5rem}.rc-pbox{min-width:130px}.rc-pbox .d{font-size:1.1rem}}
 /* せまい画面(スマホ・大きく拡大したとき): 計器は速さとスタミナだけにして、順位は大きいまま */
 @media (max-width:760px){.rc-posr em,.rc-posr .rc-key{display:none}.rc-ins{display:none}.rc-cl{grid-template-columns:auto;padding:.5em .6em}.rc-gw{grid-row:auto;width:9.6em;height:7.8em}.rc-gw .v b{font-size:3em}.rc-stm{min-width:0}.rc-big b{font-size:clamp(58px,6.4em,120px)}}
 .rc-list .row s{text-decoration:none;font-size:.56rem;font-weight:700;opacity:.62;letter-spacing:.02em}
+.rc-list .row .hp{font:inherit;font-size:.6rem;color:#ff4f6a;letter-spacing:-.06em;white-space:nowrap}
+.rc-list .row .hp q{quotes:none;color:rgba(255,255,255,.22)}
+.rc-list .row.dnf{background:rgba(30,30,36,.55);color:#8a8a94}
+.rc-list .row.dnf i{opacity:.35;box-shadow:none}
+.rc-list .row.dnf .hp{color:#ff5a6a;font-weight:900;font-size:.62rem;letter-spacing:.04em}
 .rc-list .row .fx{position:absolute;right:-22px;top:1px;width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:#ff4f7a;color:#fff;font-size:.74rem;font-weight:900;text-decoration:none;opacity:0;box-shadow:0 0 10px #ff4f7a}
 .rc-list .row.hitfx{animation:rc-rowhit 1.5s ease-out}
 .rc-list .row.hitfx .fx{animation:rc-rowfx 1.8s ease-out}
@@ -4695,6 +5283,9 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
 .rc-res tr.me td{color:#1a0d00;background:linear-gradient(90deg,#ffd23d,#ff9a2e);font-weight:800}
 .rc-res tr.p1 td:first-child{color:#ffd23d}
 .rc-res i{display:inline-block;width:.75em;height:.75em;border-radius:50%;margin-right:6px}
+.rc-res .ko{margin-left:8px;padding:1px 7px;border-radius:99px;background:rgba(255,79,106,.85);color:#fff;font-size:.72em;font-weight:900;font-style:normal;white-space:nowrap}
+.rc-res tr.dnf td{color:#8a8a94;background:rgba(255,255,255,.025)}
+.rc-res tr.dnf td:last-child{color:#ff5a6a;font-weight:800}
 `;
     document.head.appendChild(st);
   }
@@ -4720,7 +5311,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     mk("rc-slotw", "rc-slotw", `<div class="rc-slot" id="rc-slot"><span class="rc-ic" id="rc-ic"></span></div><div class="rc-iname" id="rc-iname">アイテムなし</div><div><span class="rc-key">E</span> <small style="opacity:.75">で使う</small></div>`);
     // 順位の一覧は、右上の地図の下に入れる(地図の大きさが変わっても重ならない)
     const right = hud.querySelector(".ct-right");
-    const list = mk("rc-list", "rc-list", R.map((r, i) => `<div class="row${i === 0 ? " me" : ""}" data-i="${i}"><b></b><i style="background:${r.css};color:${r.css}"></i><span>${esc(r.kind === "rival" ? short(r.name) : r.name)}</span><s>${(BIKES[r.bike] || BIKES.all).tag}</s><em></em><u class="fx"></u></div>`).join(""), right || hud);
+    const list = mk("rc-list", "rc-list", R.map((r, i) => `<div class="row${i === 0 ? " me" : ""}" data-i="${i}"><b></b><i style="background:${r.css};color:${r.css}"></i><span>${esc(r.kind === "rival" ? short(r.name) : r.name)}</span><s>${(BIKES[r.bike] || BIKES.all).tag}</s><kbd class="hp"></kbd><em></em><u class="fx"></u></div>`).join(""), right || hud);
     // 順位表の下の短い知らせ(だれが だれに 何を当てたか・落車・コースアウト)
     const fd = mk("rc-feed", "rc-feed", "", right || hud);
     fd.style.top = R.length * 27 + 12 + "px";
@@ -4740,7 +5331,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       return `<path d="M${(66 + c * r0).toFixed(1)} ${(62 - sn * r0).toFixed(1)}L${(66 + c * r1).toFixed(1)} ${(62 - sn * r1).toFixed(1)}" stroke="rgba(255,255,255,${k % 2 ? 0.28 : 0.6})" stroke-width="${k % 2 ? 1 : 1.6}"/>`;
     }).join("");
     const ARC = "M27.8 100.2 A54 54 0 1 1 104.2 100.2";
-    mk("rc-gauge", "rc-gauge", `<div class="rc-cl"><div class="rc-gw"><svg viewBox="0 0 132 110"><defs><linearGradient id="rc-gg" x1="0" x2="1"><stop offset="0" stop-color="#4fd8ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient><linearGradient id="rc-gb" x1="0" x2="1"><stop offset="0" stop-color="#ffd23d"/><stop offset="1" stop-color="#ff4f6a"/></linearGradient></defs><path d="${ARC}" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="9" stroke-linecap="round"/><path id="rc-arc" d="${ARC}" fill="none" stroke="url(#rc-gg)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>${ticks}</svg><div class="v"><b id="rc-kmh">0</b><small>km/h</small></div><div class="dr" id="rc-draft" title="スリップストリーム"><u id="rc-dbar"></u></div></div><div class="rc-ins"><div class="i"><small>CADENCE</small><b><span id="rc-cad">0</span><em>rpm</em></b></div><div class="i" id="rc-gearb"><small>GEAR</small><b id="rc-gear">50×17</b></div><div class="i"><small>POWER</small><b><span id="rc-pw">0</span><em>W</em></b></div></div><div class="rc-stm"><span class="lb">STAMINA</span><span class="rt" id="rc-strate">+0.0%/秒</span><div class="bar" title="スタミナ"><u id="rc-stb"></u></div><div class="rc-posr" id="rc-posr"><svg viewBox="0 0 44 41"><circle cx="9" cy="33" r="6.2"/><circle cx="35" cy="33" r="6.2"/><path d="M9 33L17 22L30 22L35 33M17 22L22 33L30 22M15 19.5h5" class="fr"/><g id="rc-posg"><path d="M18 20L27 8L33 17" class="bd"/><circle cx="30.5" cy="4.5" r="3.4" class="hd"/></g></svg><b id="rc-posn">ブラケット</b><em id="rc-post"></em><span class="rc-key">Q</span></div></div></div><div class="rc-big" id="rc-big"><b id="rc-pos">${R.length}</b><span class="un"><small>位</small><span class="of">/ ${R.length}人</span></span></div><div class="rc-st" id="rc-st"></div>`);
+    mk("rc-gauge", "rc-gauge", `<div class="rc-cl"><div class="rc-gw"><svg viewBox="0 0 132 110"><defs><linearGradient id="rc-gg" x1="0" x2="1"><stop offset="0" stop-color="#4fd8ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient><linearGradient id="rc-gb" x1="0" x2="1"><stop offset="0" stop-color="#ffd23d"/><stop offset="1" stop-color="#ff4f6a"/></linearGradient></defs><path d="${ARC}" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="9" stroke-linecap="round"/><path id="rc-arc" d="${ARC}" fill="none" stroke="url(#rc-gg)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>${ticks}</svg><div class="v"><b id="rc-kmh">0</b><small>km/h</small></div><div class="dr" id="rc-draft" title="スリップストリーム"><u id="rc-dbar"></u></div></div><div class="rc-ins"><div class="i"><small>CADENCE</small><b><span id="rc-cad">0</span><em>rpm</em></b></div><div class="i" id="rc-gearb"><small>GEAR</small><b id="rc-gear">50×17</b></div><div class="i"><small>POWER</small><b><span id="rc-pw">0</span><em>W</em></b></div></div><div class="rc-stm"><span class="lb">STAMINA</span><span class="rt" id="rc-strate">+0.0%/秒</span><div class="bar" title="スタミナ"><u id="rc-stb"></u></div><span class="lb">ガッツ</span><span class="rt hp" id="rc-hp"></span><div class="bar gut" id="rc-gutw" title="ガッツ: 0になると転ぶ(ハートが1つ減る)"><i id="rc-gutl"></i><u id="rc-gut"></u></div><div class="rc-posr" id="rc-posr"><svg viewBox="0 0 44 41"><circle cx="9" cy="33" r="6.2"/><circle cx="35" cy="33" r="6.2"/><path d="M9 33L17 22L30 22L35 33M17 22L22 33L30 22M15 19.5h5" class="fr"/><g id="rc-posg"><path d="M18 20L27 8L33 17" class="bd"/><circle cx="30.5" cy="4.5" r="3.4" class="hd"/></g></svg><b id="rc-posn">ブラケット</b><em id="rc-post"></em><span class="rc-key">Q</span></div></div></div><div class="rc-big" id="rc-big"><b id="rc-pos">${R.length}</b><span class="un"><small>位</small><span class="of">/ ${R.length}人</span></span></div><div class="rc-st" id="rc-st"></div>`);
     const cd = mk("rc-cd", "rc-cd", `<div class="lights"><i></i><i></i><i></i></div><div class="n" id="rc-cdn"></div>`);
     cd.hidden = true;
     // やり直しの知らせ(R を押している間、まん中に出る)と、⚙ の中のボタン
@@ -4769,8 +5360,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
         } catch (err) {}
       };
     }
-    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), sec: hud.querySelector("#rc-sec"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, zone: zoneEl, miss: missEl, edge, feed: fd, rst, rstBar: rst.querySelector("u"), stb: hud.querySelector("#rc-stb"), cad: hud.querySelector("#rc-cad"), gear: hud.querySelector("#rc-gear"), gearb: hud.querySelector("#rc-gearb"), pw: hud.querySelector("#rc-pw"), strate: hud.querySelector("#rc-strate"), posr: hud.querySelector("#rc-posr"), posn: hud.querySelector("#rc-posn"), post: hud.querySelector("#rc-post"), posg: hud.querySelector("#rc-posg") };
-    for (const row of el.rows) (row._em = row.querySelector("em")), (row._fx = row.querySelector(".fx"));
+    el = { rem: hud.querySelector("#rc-rem"), pb: hud.querySelector("#rc-pb"), tm: hud.querySelector("#rc-tm"), sec: hud.querySelector("#rc-sec"), slot: hud.querySelector("#rc-slot"), ic: hud.querySelector("#rc-ic"), iname: hud.querySelector("#rc-iname"), rows: [...list.children], arc: hud.querySelector("#rc-arc"), kmh: hud.querySelector("#rc-kmh"), draft: hud.querySelector("#rc-draft"), dbar: hud.querySelector("#rc-dbar"), big: hud.querySelector("#rc-big"), pos: hud.querySelector("#rc-pos"), st: hud.querySelector("#rc-st"), cd, cdn: cd.querySelector("#rc-cdn"), lights: [...cd.querySelectorAll("i")], last: {}, shout: shoutEl, turn: turnEl, off: offEl, zone: zoneEl, miss: missEl, edge, feed: fd, rst, rstBar: rst.querySelector("u"), stb: hud.querySelector("#rc-stb"), cad: hud.querySelector("#rc-cad"), gear: hud.querySelector("#rc-gear"), gearb: hud.querySelector("#rc-gearb"), pw: hud.querySelector("#rc-pw"), strate: hud.querySelector("#rc-strate"), posr: hud.querySelector("#rc-posr"), posn: hud.querySelector("#rc-posn"), post: hud.querySelector("#rc-post"), posg: hud.querySelector("#rc-posg"), gutw: hud.querySelector("#rc-gutw"), gut: hud.querySelector("#rc-gut"), gutl: hud.querySelector("#rc-gutl"), hp: hud.querySelector("#rc-hp") };
+    for (const row of el.rows) (row._em = row.querySelector("em")), (row._fx = row.querySelector(".fx")), (row._hp = row.querySelector(".hp"));
     // ◀ ▶ とアイテムのボタン(こぐ・ブレーキの上の段。タッチの端末だけ出る)
     const ctrl = hud.querySelector(".ct-ctrl");
     if (ctrl) {
@@ -4818,11 +5409,28 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     el.rem.textContent = (Math.max(0, RL - s.along) / 1000).toFixed(2);
     el.pb.style.width = ((100 * s.along) / RL).toFixed(1) + "%";
     el.tm.textContent = fmtT(rt);
-    if (L.rank !== rank) {
-      el.pos.textContent = rank;
-      el.big.style.color = RCOL[rank - 1] || "#fff";
+    const rk = M.dnf ? "x" : rank;
+    if (L.rank !== rk) {
+      el.pos.textContent = M.dnf ? "脱落" : rank;
+      el.big.style.color = M.dnf ? "#8a8a94" : RCOL[rank - 1] || "#fff";
+      el.big.classList.toggle("dnf", M.dnf);
       if (L.rank) el.big.classList.remove("pop"), void el.big.offsetWidth, el.big.classList.add("pop");
-      L.rank = rank;
+      L.rank = rk;
+    }
+    // ガッツ(当たると減る。0で転ぶ)とハート(残り)
+    const gw = M.dnf ? 0 : Math.round(M.gut), gl = M.dnf ? 0 : Math.round(Math.max(M.gut, M.gutLag));
+    if (L.gw !== gw) {
+      if (L.gw != null && gw < L.gw) el.gutw.classList.remove("hit"), void el.gutw.offsetWidth, el.gutw.classList.add("hit");
+      L.gw = gw;
+      el.gut.style.width = gw + "%";
+      el.gut.style.background = gw > 50 ? "#7dffb0" : gw > 25 ? "#ffd23d" : "#ff5a5a";
+    }
+    if (L.gl !== gl) (L.gl = gl), (el.gutl.style.width = gl + "%");
+    const hk = M.dnf ? "x" : M.hearts;
+    if (L.hk !== hk) {
+      L.hk = hk;
+      el.hp.innerHTML = M.dnf ? "脱落" : "♥".repeat(M.hearts) + `<q>${"♥".repeat(Math.max(0, HEART0 - M.hearts))}</q>`;
+      el.hp.classList.toggle("dnf", M.dnf);
     }
     // アイテム枠: ルーレット中はアイコンを次々に替える
     let key = M.item, rolling = rollT > 0;
@@ -4844,16 +5452,19 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       if (el.use) el.use.classList.toggle("has", !!M.item && !rolling);
     }
     // 順位の一覧: 行を順位の位置へ動かす(CSS のアニメーション)
-    const order = R.slice().sort((a, b) => (a.done && b.done ? a.ft - b.ft : a.done ? -1 : b.done ? 1 : b.along - a.along));
+    const order = R.slice().sort(byRank);
     for (let k = 0; k < order.length; k++) {
       const r = order[k], row = el.rows[R.indexOf(r)];
-      const sig2 = k + (r === M ? "" : r.along > M.along ? "+" + Math.round(r.along - M.along) : String(Math.round(r.along - M.along)));
+      const sig2 = k + (r.dnf ? "x" : "h" + r.hearts) + (r === M || r.dnf ? "" : r.along > M.along ? "+" + Math.round(r.along - M.along) : String(Math.round(r.along - M.along)));
       if (row._s === sig2) continue;
       row._s = sig2;
       row.style.transform = `translateY(${k * 27}px)`;
-      row.children[0].textContent = k + 1;
-      row.children[0].style.color = RCOL[k] || "#fff";
-      row._em.textContent = r === M ? "" : r.done ? "ゴール" : (r.along > M.along ? "+" : "") + Math.round(r.along - M.along) + "m";
+      row.children[0].textContent = r.dnf ? "−" : k + 1;
+      row.children[0].style.color = r.dnf ? "#8a8a94" : RCOL[k] || "#fff";
+      row.classList.toggle("dnf", r.dnf);
+      const hk = r.dnf ? "x" : r.hearts;
+      if (row._hk !== hk) (row._hk = hk), (row._hp.innerHTML = r.dnf ? "脱落" : "♥".repeat(r.hearts) + `<q>${"♥".repeat(Math.max(0, HEART0 - r.hearts))}</q>`);
+      row._em.textContent = r === M || r.dnf ? "" : r.done ? "ゴール" : (r.along > M.along ? "+" : "") + Math.round(r.along - M.along) + "m";
     }
     // 速さのメーター(ダッシュ中は暖かい色)
     const kmh = s.v * 3.6;
@@ -4934,7 +5545,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       }
       if (L.off !== sig4) (L.off = sig4), (el.off.hidden = !show);
     }
-    const st = (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.bellT > 0 ? `ベル ${M.bellT.toFixed(0)}秒  ` : "") + (M.imoT > 0 ? `焼きいも あと${M.imoT.toFixed(1)}秒! ぶつけて渡せ` : M.revT > 0 ? `あべこべ! ←→が逆 あと${M.revT.toFixed(1)}秒` : M.balT > 0 ? `でかふうせん: 空気の抵抗 ×3 あと${M.balT.toFixed(1)}秒` : M.towT > 0 ? `アシスト列車 あと ${M.towT.toFixed(1)}秒(当たらない)` : M.headT > 0 ? `向かい風… あと ${M.headT.toFixed(1)}秒` : M.jetT > 0 ? `峠おろし あと ${M.jetT.toFixed(1)}秒` : M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.wkT > 0 ? "バリケードに接触…" : M.windT > 0 ? (M.windDir > 0 ? "横風 →→" : "←← 横風") + (M.pos ? "(下ハンで流されにくい)" : "(下ハンにすると流されにくい)") : M.slickT > 0 ? "水たまり: すべる!" : M.tailT > 0 ? "追い風の区間(空気の抵抗 −35%)" : M.train >= 2 ? `トレイン ×${M.train + 1}(よく進む)` : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
+    const mk = (M.wetT > 0 ? "💧ぬれ " : "") + (M.hotT > 0 ? "🔥あつい " : "") + (M.gustT > 0 ? "🍃かぜ " : "");
+    const st = M.dnf ? "脱落: 順位なしで走っています" : (mk ? mk + " " : "") + (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.bellT > 0 ? `ベル ${M.bellT.toFixed(0)}秒  ` : "") + (M.imoT > 0 ? `焼きいも あと${M.imoT.toFixed(1)}秒! ぶつけて渡せ` : M.revT > 0 ? `あべこべ! ←→が逆 あと${M.revT.toFixed(1)}秒` : M.balT > 0 ? `でかふうせん: 空気の抵抗 ×3 あと${M.balT.toFixed(1)}秒` : M.towT > 0 ? `アシスト列車 あと ${M.towT.toFixed(1)}秒(当たらない)` : M.headT > 0 ? `向かい風… あと ${M.headT.toFixed(1)}秒` : M.jetT > 0 ? `峠おろし あと ${M.jetT.toFixed(1)}秒` : M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.wkT > 0 ? "バリケードに接触…" : M.windT > 0 ? (M.windDir > 0 ? "横風 →→" : "←← 横風") + (M.pos ? "(下ハンで流されにくい)" : "(下ハンにすると流されにくい)") : M.slickT > 0 ? "水たまり: すべる!" : M.tailT > 0 ? "追い風の区間(空気の抵抗 −35%)" : M.train >= 2 ? `トレイン ×${M.train + 1}(よく進む)` : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
     if (L.st !== st) (el.st.textContent = st), (L.st = st);
   }
   // 画面のまん中上の大きな文字(CRASH! / コースアウト! / HIT! / ラスト1km!)
@@ -4986,17 +5598,18 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     const t0 = goAt || 0;
     M.done = true;
     M.ft = s.t;
-    const list = R.slice().sort((a, b) => (a.done && b.done ? a.ft - b.ft : a.done ? -1 : b.done ? 1 : b.along - a.along));
+    const list = R.slice().sort(byRank);
     const L = C.routeLen();
     const rows2 = list
       .map((r, i) => {
-        const t = r.done ? fmtT(Math.max(0, r.ft - t0)) : `あと${Math.max(0, L - r.along).toFixed(0)}m`;
-        return `<tr class="${r === M ? "me" : ""} p${i + 1}"><td>${i + 1}位</td><td><i style="background:${r.css}"></i>${esc(r.kind === "rival" ? short(r.name) : r.name)}</td><td>${t}</td></tr>`;
+        const t = r.dnf ? "脱落" : r.done ? fmtT(Math.max(0, r.ft - t0)) : `あと${Math.max(0, L - r.along).toFixed(0)}m`;
+        const ko = r.nKO ? `<small class="ko">倒した ${r.nKO}</small>` : "";
+        return `<tr class="${r === M ? "me" : ""}${r.dnf ? " dnf" : ""} p${i + 1}"><td>${r.dnf ? "−" : i + 1 + "位"}</td><td><i style="background:${r.css}"></i>${esc(r.kind === "rival" ? short(r.name) : r.name)}${ko}</td><td>${t}</td></tr>`;
       })
       .join("");
-    const my = list.indexOf(M) + 1;
+    const my = list.indexOf(M) + 1, kos = M.nKO ? ` ・ 倒した ${M.nKO}人` : "";
     if (el) el.cd.hidden = true;
-    return { rank: my, title: `レース ${my}位 / ${R.length}人`, html: `<table class="rc-res">${rows2}</table>` };
+    return { rank: my, dnf: M.dnf, ko: M.nKO, title: M.dnf ? `レース 脱落 / ${R.length}人${kos}` : `レース ${my}位 / ${R.length}人${kos}`, html: `<table class="rc-res">${rows2}</table>` };
   }
 
   // ---------- 入力 ----------
@@ -5611,6 +6224,31 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
         case "kuji": // おみくじの箱をふる: カラカラ
           for (let i = 0; i < 4; i++) noise(a, t + i * 0.06, 0.05, "bandpass", 1900, 1500, 0.3 * v, 3);
           break;
+        case "combo": // コンボ: 数が増えるほど高くなる2音(vol に 2〜4 のコンボ数を入れる。音量は一定)
+          {
+            const n = Math.max(2, Math.min(5, vol)), f = 660 * Math.pow(1.122, n * 2);
+            tone(a, t, f, f, 0.07, "square", 0.06);
+            tone(a, t + 0.06, f * 1.5, f * 1.5, 0.16, "triangle", 0.16);
+          }
+          break;
+        case "ko": // 転倒させた: 重い一撃と、鐘
+          tone(a, t, 120, 40, 0.35, "sine", 0.6 * v);
+          noise(a, t, 0.35, "lowpass", 2200, 200, 0.5 * v, 0.8);
+          [523, 659, 784, 1046].forEach((f, i) => tone(a, t + 0.12 + i * 0.07, f, f, 0.3, "triangle", 0.12 * v));
+          break;
+        case "elim": // 脱落: 下がっていく3音と、低い響き
+          [392, 330, 262].forEach((f, i) => tone(a, t + i * 0.16, f, f * 0.98, 0.3, "triangle", 0.18 * v));
+          tone(a, t + 0.5, 98, 70, 0.9, "sine", 0.35 * v);
+          break;
+        case "react": // 反応(湯けむり・大破裂など): はじける音と、上がるうなり
+          noise(a, t, 0.5, "bandpass", 600, 4000, 0.55 * v, 1.2);
+          tone(a, t, 220, 880, 0.35, "sawtooth", 0.07 * v);
+          tone(a, t + 0.18, 1320, 1760, 0.25, "triangle", 0.12 * v);
+          break;
+        case "boom": // 大破裂: ドカン
+          tone(a, t, 90, 30, 0.6, "sine", 0.8 * v);
+          noise(a, t, 0.7, "lowpass", 3000, 150, 0.8 * v, 0.6);
+          break;
       }
     } catch (e) {}
   }
@@ -5642,7 +6280,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       }
     },
     // 試験・開発用
-    _st: () => ({ R, rows, pads, cones, shots, fires, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg, gims, loose, mission, zoneHud, bends, secs, deco }),
+    _st: () => ({ R, rows, pads, cones, shots, fires, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg, gims, loose, mission, zoneHud, bends, secs, deco, dst }),
     _assist: (v) => (assist = !!v),
     _pos: (a, sd) => C.riderPos(a, sd),
     _bike: (k) => BIKES[k] && R.length && ((R[0].bike = k), (R[0].bk = perfOf(BIKES[k].st))),
@@ -5655,6 +6293,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     _give: (k) => R.length && ((R[0].item = k), (rollT = 0)),
     _drop: (i) => R[i] && dropItem(R[i], true),
     _hit: (i, kind, by) => R[i] && hit(R[i], kind, by == null ? null : R[by]),
+    _dmg: (i, n, by) => R[i] && dmg(R[i], n, by == null ? null : R[by], "test"),
+    _mark: (i, mk, by) => R[i] && mark(R[i], mk, by == null ? null : R[by]),
     use: useMine,
     _rig: (k) => (rig = k),
     // 試験用: 今の位置でスタートの列に並び直して、カウントダウンからやり直す
@@ -5662,7 +6302,10 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       const s = C.sim;
       for (let i = 2; i < R.length; i++) (R[i].along = s.along + 4 + 4 * (2 - Math.floor((i - 2) / 2))), (R[i].side = (i - 2) % 2 ? 1.3 : 0.15), (R[i].v = 0), (R[i].prevRel = null);
       for (const r of R) Object.assign(r, { go: false, st: 1, sprOn: false, sprT: 0, item: null, boostT: 0, wobT: 0, shieldT: 0, draftT: 0, draftCD: 0, done: false, ft: 0, passDir: 0, revT: 0, imoT: 0, imoBy: null, imoFrom: null, balT: 0, balD: false, bellT: 0 });
+      for (const r of R) Object.assign(r, { gut: GUT0, gutLag: GUT0, gutHold: 0, hearts: HEART0, dnf: false, dnfAt: 0, nKO: 0, nDown: 0, lastBy: null, lastByT: -99, cmb: 0, cmbT: 0, wetT: 0, hotT: 0, gustT: 0, dragT: 0, fogT: 0 }), drawTag(r);
       for (const f of fires) f.on = false;
+      for (const c of steams) c.on = false;
+      (fx2.length = 0), (nElim = 0), (gutFlash = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 });
       s.rAlong = s.along;
       (R[1].along = s.along), (R[1].v = 0), (R[1].side = R[1].tSide = 1.1);
       R[0].side = 0.15;
