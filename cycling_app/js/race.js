@@ -158,6 +158,18 @@ const Race = (() => {
     jet: ICO("jet", ["#b8ffd0", "#1c9a5c"], FILL("M3 57L24 19l9 13 8-9 20 34z") + FILL("M24 19l6 9-3-1-3 4-3-4-3 1z", "#ffffff", 2.6) + `<path d="M5 12C22 7 38 18 46 30" stroke="${OL}" stroke-width="11"/><path d="M5 12C22 7 38 18 46 30" stroke="#5ef0ff" stroke-width="6"/>` + FILL("M50 22l3 15-14-6z", "#5ef0ff", 3) + `<path d="M6 11C16 8 26 10 32 14" stroke="#fff" stroke-width="2" stroke-opacity=".8"/>`),
     // 逆風: 前の人たちへ向かい風を吹きつける、重たい雲(青紫)
     head: ICO("head", ["#e8ecff", "#6f7cff"], FILL("M14 33a10 10 0 0 1 9-13a13 13 0 0 1 24 1a9 9 0 0 1 4 17H20a7 7 0 0 1-6-5z") + `<ellipse cx="27" cy="23" rx="8" ry="3.4" fill="§g" opacity=".9"/>` + FAT("M58 46H18M58 55H30", 4.5) + FILL("M22 41l-10 5 10 5z", "#9fb0ff", 2.8) + FILL("M34 50l-10 5 10 5z", "#9fb0ff", 2.8) + `<path d="M40 30l-3 4 3 1-2 4" stroke="#ffe14a" stroke-width="3"/>`),
+    // あべこべミラー: 金の柄の手鏡(紫)。鏡の中に、入れかわる左右の矢じるし
+    mir: ICO("mir", ["#f6eeff", "#8f5cff"], FILL("M27 40L19 57a3.2 3.2 0 0 0 5.6 2.6L35 44z", "#ffcf5a", 3) + `<circle cx="37" cy="25" r="20" fill="§a" stroke="${OL}" stroke-width="3.4"/><circle cx="37" cy="25" r="13.5" fill="#e8f7ff" stroke="${OL}" stroke-width="2.4"/>` + `<path d="M29 21h15M40 17l4 4-4 4M45 30H30M34 26l-4 4 4 4" stroke="#7a3cff" stroke-width="3"/>` + `<ellipse cx="30" cy="15" rx="6" ry="2.6" fill="§g" opacity=".9"/>`),
+    // あつあつ焼きいも: 皮の赤い焼きいも(切り口が黄色)と、立ちのぼる湯気
+    imo: ICO("imo", ["#ff9cbc", "#a8204f"], `<path d="M20 19c-3-3 3-5 0-9M31 17c-3-3 3-5 0-9M42 19c-3-3 3-5 0-9" stroke="${OL}" stroke-width="5"/><path d="M20 19c-3-3 3-5 0-9M31 17c-3-3 3-5 0-9M42 19c-3-3 3-5 0-9" stroke="#fff" stroke-width="2.4"/>` + FILL("M6 41c0-10 15-19 31-19c12 0 19 5 19 11c0 9-14 18-30 18C14 51 6 47 6 41z") + FILL("M49 25c6 2 9 6 8 10s-6 7-11 6c-3-5-2-12 3-16z", "#ffd84a", 3) + `<path d="M19 33c3 2 3 7 0 10M30 29c3 3 3 9 0 13" stroke="${OL}" stroke-width="2" opacity=".45"/>` + `<ellipse cx="22" cy="32" rx="7" ry="2.4" fill="§g" opacity=".85"/>`),
+    // おみくじ: 赤い六角の箱から棒が1本。金のきらめき
+    kuji: ICO("kuji", ["#ffb3a6", "#d41f2c"], `<g transform="rotate(-12 32 38)">` + FILL("M29 4h6v20h-6z", "#ffe7a8", 2.6) + FILL("M29 4h6v5h-6z", "#ff4d5a", 2.2) + FILL("M14 25l9-5h18l9 5v27l-9 5H23l-9-5z") + `<path d="M23 20v37M41 20v37" stroke="${OL}" stroke-width="2.2" opacity=".5"/>` + FILL("M23 32h18v14H23z", "#fff8e8", 2.4) + `<path d="M28 36.5h8M28 41.5h8" stroke="#d41f2c" stroke-width="2.6"/><ellipse cx="18.5" cy="36" rx="2.2" ry="9" fill="§g" opacity=".8"/></g>` + FILL("M53 8l2.4 6 6 2.4-6 2.4L53 25l-2.4-6.2-6-2.4 6-2.4z", "#ffe14a", 2.4)),
+    // でかふうせん: 大きな丸いふうせん(ピンク)と、うしろへ流れる風
+    bal: ICO("bal", ["#ffc8e4", "#ff2d7a"], `<path d="M32 55c-5 3 5 5 0 8" stroke="${OL}" stroke-width="2.4"/>` + FILL("M32 4c12 0 21 9 21 21c0 13-10 22-21 26C21 47 11 38 11 25C11 13 20 4 32 4z") + FILL("M28.5 50h7l-3.5 5.5z", "§a", 2.4) + `<ellipse cx="23" cy="17" rx="4.5" ry="8" fill="§g" opacity=".9" transform="rotate(28 23 17)"/>` + `<path d="M55 30h7M53 39h8" stroke="${OL}" stroke-width="5"/><path d="M55 30h7M53 39h8" stroke="#fff" stroke-width="2.2"/>`),
+    // やまびこベル: 金のベルと、両側へ返る音の波
+    bell: ICO("bell", ["#fff3a0", "#ee9a00"], `<path d="M9 18c-5 7-5 15 0 22M55 18c5 7 5 15 0 22" stroke="${OL}" stroke-width="5.5"/><path d="M9 18c-5 7-5 15 0 22M55 18c5 7 5 15 0 22" stroke="#fff" stroke-width="2.4"/>` + FILL("M29 4h6v6h-6z", "§a", 2.4) + FILL("M32 9c-9 0-14 7-14 16v9l-5 8h38l-5-8v-9c0-9-5-16-14-16z") + FILL("M12 42h40v5H12z", "§a", 2.8) + `<circle cx="32" cy="52" r="4.2" fill="#ffe14a" stroke="${OL}" stroke-width="2.6"/><ellipse cx="26" cy="22" rx="3" ry="8" fill="§g" opacity=".9"/>`),
+    // ねずみ花火: うずまきの花火(赤〜黄)と、はじける火花
+    fire: ICO("fire", ["#ffe36a", "#ff3d2e"], FAT("M29 32a3 3 0 1 1 6 0a7 7 0 1 1-14 0a11 11 0 1 1 22 0a15 15 0 1 1-30 0", 4.2) + `<path d="M9 39l-5 6M13 44l-2 8M6 31H1" stroke="${OL}" stroke-width="5"/><path d="M9 39l-5 6M13 44l-2 8M6 31H1" stroke="#ffe14a" stroke-width="2.4"/>` + FILL("M54 6l2 5 5 2-5 2-2 5-2-5-5-2 5-2z", "#fff35a", 2.2) + FILL("M57 44l1.6 4 4 1.6-4 1.6-1.6 4-1.6-4-4-1.6 4-1.6z", "#ff9a3d", 2)),
   };
   const ITEMS = {
     wind: { name: "追い風", note: "3秒ダッシュ", col: "#7fe0ff", ic: ICONS.wind },
@@ -166,6 +178,13 @@ const Race = (() => {
     splash: { name: "水しぶきボトル", note: "前の選手に投げる(ふらつく)", col: "#4dc3ff", ic: ICONS.splash },
     cone: { name: "紙吹雪コーン", note: "後ろに置く(当たると減速)", col: "#ff5fa8", ic: ICONS.cone },
     vest: { name: "ウインドベスト", note: "1回だけ攻撃・衝突を防ぐ", col: "#7dffb0", ic: ICONS.vest },
+    // 2026-12-06 追加(トリッキーなもの)。名前・決まり・絵は、このアプリのオリジナル
+    mir: { name: "あべこべミラー", note: "前の選手の ←→ を3.5秒 逆にする", col: "#c9a8ff", ic: ICONS.mir },
+    imo: { name: "あつあつ焼きいも", note: "前の選手に投げる。ぶつかると渡せる。7秒で あちち!", col: "#ff9a4d", ic: ICONS.imo },
+    kuji: { name: "おみくじ", note: "大吉〜凶の運だめし(吉はもう1回アイテム)", col: "#ff6a6a", ic: ICONS.kuji },
+    bal: { name: "でかふうせん", note: "前の選手に付ける(空気の抵抗が大きくなる。後ろの人の風よけにもなる)", col: "#ff7ac8", ic: ICONS.bal },
+    bell: { name: "やまびこベル", note: "投げられた物を1回、投げた人へはね返す", col: "#ffd84a", ic: ICONS.bell },
+    fire: { name: "ねずみ花火", note: "後ろへ走って、後ろの選手を追いかける", col: "#ff8a3d", ic: ICONS.fire },
     // 一発逆転のアイテム(big)。3位より下で、先頭との差が大きいほど出やすい(choose)。1位・2位には出ない
     train: { name: "アシスト列車", note: "チームの列が前へ運ぶ(差が大きいほど長い。その間は落車しない)", col: "#ffd23d", big: true, ic: ICONS.train },
     jet: { name: "峠おろし", note: "8秒の強い追い風", col: "#7dffb0", big: true, ic: ICONS.jet },
@@ -181,7 +200,7 @@ const Race = (() => {
 
   // ---------- 状態 ----------
   let R = []; // 走る人: [0]=自分, [1]=ライバル, [2..]=ほかの選手
-  let rows = [], pads = [], cones = [], shots = [], bends = [];
+  let rows = [], pads = [], cones = [], shots = [], bends = [], fires = [];
   let rollT = 0, rollPick = null, rollIx = 0, rollBig = false;
   let input = { l: 0, r: 0, tl: 0, tr: 0, gx: 0, d: 0, lastT: -99 };
   let draftT = 0, draftCD = 0, draftOn = false, padFlash = 0, hitFlash = 0, kickFov = 0, passCD = 0, bumpCD = 0;
@@ -196,7 +215,7 @@ const Race = (() => {
   let G = null;
 
   function mkRacer(kind, name, css) {
-    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, towT: 0, towT0: 0, jetT: 0, headT: 0, headK: 0, slickT: 0, tailT: 0, windT: 0, windDir: 0, wkT: 0, pA: null, train: 0, gi: 0, zoneG: null, curbT: 0, curbS: 0, inC: false, shCD: 0, duelT: 0, duelHit: 0, loseT: 0, hitT: 0, pushV: 0, touch: null, leanT: 0, leanCD: 3, leanO: null, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0 };
+    return { kind, name, css, along: 0, v: 0, side: 0, sideV: 0, tSide: 0, base: 0.2, lineT: 0, lo: -0.55, hi: 2.4, item: null, useT: 0, shieldT: 0, wobT: 0, boostT: 0, magT: 0, mag: null, done: false, ft: 0, b: null, cvT: 0, cv: 99, dodgeT: 0, dodge: 0, carNear: false, lean: 0, pw: 1, react: 0.25, aggr: 0.6, st: 1, sprOn: false, sprT: 0, sprCD: 0, go: false, draftT: 0, draftCD: 0, drafting: false, holdT: 0, passDir: 0, bk: perfOf([3, 3, 3, 3, 3]), bike: "all", pwK: 1, P: 0, kr: 0, krT: 0, stRate: 0, pos: 0, posK: 0, posT: 0, under: 0, warn: 0, eR: 3, crash: null, invT: 0, dropT: 0, shoveT: 0, stumT: 0, mist: 1, towT: 0, towT0: 0, jetT: 0, headT: 0, headK: 0, slickT: 0, tailT: 0, windT: 0, windDir: 0, wkT: 0, pA: null, train: 0, gi: 0, zoneG: null, curbT: 0, curbS: 0, inC: false, shCD: 0, duelT: 0, duelHit: 0, loseT: 0, hitT: 0, pushV: 0, touch: null, leanT: 0, leanCD: 3, leanO: null, tgt: 0, eT: 0, rescCD: 0, W: 4, nCar: 0, nOut: 0, drift: false, driftT: 0, hitCD: 0, sprNow: false, armA: false, armB: false, prevRel: null, shadow: true, vis: true, ix: 0, revT: 0, revJ: 0, revS: 0, imoT: 0, imoBy: null, imoFrom: null, imoSafe: 0, balT: 0, balD: false, bellT: 0, dgT: 0, dgOk: false };
   }
   const isMe = (r) => r.kind === "me";
   const sfxOn = () => !!(C && C.$("ct-bgm") && C.$("ct-bgm").checked);
@@ -394,6 +413,7 @@ const Race = (() => {
     pads = [];
     cones = [];
     shots = [];
+    fires = [];
     bends = [];
     (gims = []), (loose = []), (zoneHud = null), (mission = null), (missT = 35);
     (secs = []), (deco = []), (dI = 0), (secIx = -1), (xsT = -99), (secQ = null), (shoutT = 0);
@@ -708,6 +728,77 @@ const Race = (() => {
       root.add(g);
       shields.push(g);
     }
+    // ---- 2026-12-06 の新しいアイテムの物(形も色も、このアプリのオリジナル) ----
+    const V2 = (a) => a.map((p) => new THREE.Vector2(p[0], p[1]));
+    const goldM = new THREE.MeshStandardMaterial({ color: 0xffc83d, metalness: 0.8, roughness: 0.25, emissive: 0x6a4000, emissiveIntensity: 0.55, side: THREE.DoubleSide });
+    // あべこべミラー(飛ぶ手鏡): 銀の鏡と金のふち
+    const mirG = new THREE.CylinderGeometry(0.21, 0.21, 0.025, 22).rotateX(Math.PI / 2), mirRimG = new THREE.TorusGeometry(0.21, 0.035, 8, 26);
+    const mirM = new THREE.MeshStandardMaterial({ color: 0xeaf6ff, metalness: 0.95, roughness: 0.08, emissive: 0x7a4cff, emissiveIntensity: 0.6 });
+    // 焼きいも: 赤紫の皮と、黄色い切り口(長い向きは x)
+    const imoG = new THREE.LatheGeometry(V2([[0, -0.29], [0.07, -0.25], [0.12, -0.16], [0.152, -0.05], [0.15, 0.06], [0.13, 0.14], [0.11, 0.185]]), 14).rotateZ(-Math.PI / 2);
+    const imoCutG = new THREE.CircleGeometry(0.11, 14).rotateX(-Math.PI / 2).translate(0, 0.185, 0).rotateZ(-Math.PI / 2);
+    const imoM = new THREE.MeshStandardMaterial({ color: 0x6e1b3f, roughness: 0.85, emissive: 0xff5a00, emissiveIntensity: 0.06, side: THREE.DoubleSide });
+    const imoCutM = new THREE.MeshBasicMaterial({ color: 0xffd23d, side: THREE.DoubleSide });
+    // でかふうせん: 少したてに長い玉と結び目。ひもは細い円柱を、2点の間にのばす
+    const balG = new THREE.SphereGeometry(0.62, 22, 16).scale(1, 1.16, 1), knotG = new THREE.ConeGeometry(0.07, 0.15, 8).translate(0, -0.79, 0);
+    const balM = new THREE.MeshStandardMaterial({ color: 0xff3d8f, roughness: 0.2, metalness: 0.05, emissive: 0x6a0a30, emissiveIntensity: 0.55 });
+    const strG = new THREE.CylinderGeometry(0.009, 0.009, 1, 4).translate(0, 0.5, 0), strM = new THREE.MeshBasicMaterial({ color: 0xf4f4f4 });
+    // やまびこベル: 金のベル(頭の上でゆれる)と、体のまわりの金の輪
+    const bellG = new THREE.LatheGeometry(V2([[0.215, -0.09], [0.21, -0.06], [0.17, -0.02], [0.14, 0.05], [0.13, 0.14], [0.11, 0.23], [0.06, 0.28], [0, 0.295]]), 18);
+    const clapG = new THREE.SphereGeometry(0.05, 10, 8).translate(0, -0.08, 0), loopG = new THREE.TorusGeometry(0.045, 0.014, 6, 14).translate(0, 0.33, 0);
+    const haloG = new THREE.TorusGeometry(0.62, 0.02, 6, 48).rotateX(Math.PI / 2);
+    // あべこべのうず: 頭の上で回る、2本の曲がった矢じるし(紫)
+    const th = Math.PI * 0.8, arcG = new THREE.TorusGeometry(0.3, 0.035, 6, 20, th).rotateX(Math.PI / 2);
+    const tipG = new THREE.ConeGeometry(0.08, 0.18, 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-Math.sin(th), 0, Math.cos(th)))).translate(Math.cos(th) * 0.3, 0, Math.sin(th) * 0.3);
+    const swirlG = mergeG([arcG, tipG, arcG.clone().rotateY(Math.PI), tipG.clone().rotateY(Math.PI)]);
+    const swirlM = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xc39bff).convertSRGBToLinear().multiplyScalar(1.3), toneMapped: false });
+    // ねずみ花火: 平たい輪と芯(だいだいと黄色で点滅。まわりに火花の粒)
+    const fwG = mergeG([new THREE.TorusGeometry(0.2, 0.07, 6, 18).rotateX(Math.PI / 2), new THREE.SphereGeometry(0.09, 8, 6)]), fwGlowG = new THREE.SphereGeometry(0.5, 14, 10);
+    const fwGlowM = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff7a2a).convertSRGBToLinear(), transparent: true, opacity: 0.42, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const fwA = new THREE.Color(0xff6a2a).convertSRGBToLinear().multiplyScalar(1.5), fwB = new THREE.Color(0xffe14a).convertSRGBToLinear().multiplyScalar(1.4);
+    const fwM = new THREE.MeshBasicMaterial({ color: fwA.clone(), toneMapped: false });
+    const grp = (...ms) => {
+      const g = new THREE.Group();
+      g.add(...ms);
+      g.visible = false;
+      root.add(g);
+      return g;
+    };
+    // 飛んでいく物(種類ごとに4つ)
+    const fly = { mir: [], imo: [], bal: [] };
+    for (let i = 0; i < 4; i++) {
+      fly.mir.push(grp(new THREE.Mesh(mirG, mirM), new THREE.Mesh(mirRimG, goldM)));
+      fly.imo.push(grp(new THREE.Mesh(imoG, imoM), new THREE.Mesh(imoCutG, imoCutM)));
+      fly.bal.push(grp(new THREE.Mesh(balG, balM), new THREE.Mesh(knotG, balM)));
+    }
+    // 人ごと(8人分): 持っている焼きいも(残りが少ないほど赤く光るので、材質は1つずつ)・ふうせんとひも・ベルと輪・あべこべのうず
+    const imos = [], bals = [], strs = [], bells = [], revs = [];
+    for (let i = 0; i < 8; i++) {
+      const m = imoM.clone();
+      const p = grp(new THREE.Mesh(imoG, m), new THREE.Mesh(imoCutG, imoCutM));
+      p.userData.m = m;
+      imos.push(p);
+      const b = grp(new THREE.Mesh(balG, balM), new THREE.Mesh(knotG, balM));
+      b.children[0].castShadow = true;
+      bals.push(b);
+      const st = new THREE.Mesh(strG, strM);
+      st.visible = false;
+      root.add(st);
+      strs.push(st);
+      const bb = new THREE.Group();
+      bb.add(new THREE.Mesh(bellG, goldM), new THREE.Mesh(clapG, goldM), new THREE.Mesh(loopG, goldM));
+      const hl = new THREE.Mesh(haloG, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd84a).convertSRGBToLinear().multiplyScalar(1.4), transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+      hl.position.y = 1.0;
+      const bl = grp(bb, hl);
+      Object.assign(bl.userData, { bell: bb, halo: hl });
+      bells.push(bl);
+      const rv = new THREE.Mesh(swirlG, swirlM);
+      rv.visible = false;
+      root.add(rv);
+      revs.push(rv);
+    }
+    const fws = [];
+    for (let i = 0; i < 6; i++) fws.push(grp(new THREE.Mesh(fwG, fwM), new THREE.Mesh(fwGlowG, fwGlowM)));
     // 水しぶき・紙吹雪の粒(使い回し)
     const NP = 240;
     const pPos = new Float32Array(NP * 3), pCol = new Float32Array(NP * 3);
@@ -726,6 +817,7 @@ const Race = (() => {
       cA: new THREE.Color(0xff2d95).convertSRGBToLinear(), cB: new THREE.Color(0xffd23d).convertSRGBToLinear(),
       m4: new THREE.Matrix4(), q: new THREE.Quaternion(), qB: new THREE.Quaternion(), e: new THREE.Euler(0, 0, 0, "YXZ"), v3: new THREE.Vector3(), s3: new THREE.Vector3(1, 1, 1), col: new THREE.Color(),
       fx: null,
+      fly, imos, bals, strs, bells, revs, fws, fwM, fwA, fwB, up: new THREE.Vector3(0, 1, 0), v3b: new THREE.Vector3(),
     };
   }
 
@@ -1775,7 +1867,8 @@ const Race = (() => {
       return BIGK[0];
     }
     const q = (rk - 1) / Math.max(1, R.length - 1); // 0=1位、1=最下位
-    const w = { wind: 0.8 + 4 * q, gel: 2 + q, draft: rk === 1 ? 0 : 0.3 + 4 * q, splash: rk === 1 ? 0.4 : 2 + q, cone: 3 - 2 * q, vest: 3 - 2.2 * q };
+    // 2026-12-06 の6つ: 前へ投げる物(ミラー・ふうせん)は後ろの人ほど、守り・後ろへの仕掛け(ベル・花火)は前の人ほど出やすい。焼きいも・おみくじは、どこでも
+    const w = { wind: 0.8 + 4 * q, gel: 2 + q, draft: rk === 1 ? 0 : 0.3 + 4 * q, splash: rk === 1 ? 0.4 : 2 + q, cone: 3 - 2 * q, vest: 3 - 2.2 * q, mir: rk === 1 ? 0.3 : 1 + 0.8 * q, imo: 1 + 0.4 * q, kuji: 1.2, bal: rk === 1 ? 0.3 : 1 + q, bell: 1.6 - 0.8 * q, fire: 1.4 - 0.6 * q };
     let sum = 0;
     for (const k of SMALLK) sum += w[k];
     let x = rnd() * sum;
@@ -1819,38 +1912,50 @@ const Race = (() => {
   }
   const near = (r) => Math.abs(r.along - C.sim.along) < 140;
 
-  // 当たった(水しぶき・コーン・ぶつかった)。ベストがあれば1回だけ防ぐ
-  function hit(r, kind, by) {
-    if (r.crash || r.invT > 0 || r.towT > 0) return false; // アシスト列車に引かれている間は、当たらない
+  // 当たらない・防いだ: 走り終えた人・落車中・復帰の直後・アシスト列車の間は、だまって外れる。ベストは1回だけ防ぐ(true なら防いだ)
+  function blocked(r, by) {
+    if (r.done || r.crash || r.invT > 0 || r.towT > 0) return true;
     if (r.shieldT > 0) {
       r.shieldT = 0;
       if (near(r)) burst(r, "vest");
       if (isMe(r)) pop("ベストが防いだ!", "#7dffb0"), snd("shield");
       else if (by && isMe(by)) pop(`${r.name}のベストに防がれた`, "#7dffb0"), snd("shield");
-      return false;
+      return true;
     }
-    mulV(r, 1 - (kind === "splash" ? 0.4 : kind === "cone" ? 0.32 : 0.25) * Math.min(1.25, 80 / r.bk.mass));
-    r.wobT = kind === "splash" ? 1.4 : 1.0;
+    return false;
+  }
+  const snOf = (x) => (isMe(x) ? "YOU" : x.kind === "rival" ? short(x.name) : x.name);
+  // 当たったときの強さ: [速さが何割落ちるか, ふらつく秒, 順位表のしるし, 足もとの輪の色, 音]
+  const HITK = { splash: [0.4, 1.4, "💧", 0x6fd0ff, "splash"], cone: [0.32, 1.0, "✸", 0xff7ac0, "pop"], imo: [0.38, 1.3, "♨", 0xff9a4d, "atsu"], fire: [0.3, 1.2, "✹", 0xff8a3d, "bang"] };
+  // 当たった(水しぶき・コーン・焼きいも・ねずみ花火)。ベストがあれば1回だけ防ぐ
+  function hit(r, kind, by) {
+    if (blocked(r, by)) return false;
+    const K = HITK[kind] || [0.25, 1.0, "✸", 0xff7ac0, "pop"], hot = kind === "imo" || kind === "fire";
+    mulV(r, 1 - K[0] * Math.min(1.25, 80 / r.bk.mass));
+    r.wobT = K[1];
     r.spinT = 1; // 自転車がくるっと回る(約1秒)
     r.spinDir = rnd() < 0.5 ? -1 : 1;
     if (r.item && rnd() < 0.5) dropItem(r, false); // 当たると、半分の割合で持っていたアイテムを落とす
-    const item = ITEMS[kind === "splash" ? "splash" : "cone"], sn = (x) => (x.kind === "rival" ? short(x.name) : x.name);
-    if (near(r)) burst(r, kind), burst(r, "spark"), burst(r, "dust"), burst(r, "star"), wave(r, kind === "splash" ? 0x6fd0ff : 0xff7ac0);
+    const item = ITEMS[HITK[kind] ? kind : "cone"], sn = (x) => (x.kind === "rival" ? short(x.name) : x.name);
+    if (near(r)) burst(r, hot ? "fire" : kind), burst(r, "spark"), burst(r, "dust"), burst(r, "star"), wave(r, K[3]);
     // 順位表: 当たった選手の行が光る。下に「だれ → だれ に 何が命中」
-    rowFx(r, kind === "splash" ? "💧" : "✸");
-    feed(by && by !== r ? `${sn(by)} → ${sn(r)} に ${item.name}命中!` : `${sn(r)} が ${item.name}に当たった`, item.col);
+    rowFx(r, K[2]);
+    if (kind === "imo") feed(by && by !== r ? `${sn(r)} の焼きいもが あちち!(${sn(by)}から)` : `${sn(r)} の焼きいもが あちち!`, item.col);
+    else feed(by && by !== r ? `${sn(by)} → ${sn(r)} に ${item.name}命中!` : `${sn(r)} が ${item.name}に当たった`, item.col);
     if (isMe(r)) {
       shakeT = 0.6;
-      hitFlash = kind === "splash" ? 1 : 0.4;
-      snd(kind === "splash" ? "splash" : "pop");
-      shout("やられた!", by && by !== r ? `${sn(by)}の${item.name}` : item.name, "#ff7ab0");
+      if (hot) burnT = 0.9;
+      else hitFlash = kind === "splash" ? 1 : 0.4;
+      snd(K[4]);
+      if (kind === "imo") shout("あちちっ!", "焼きいもが はじけた", "#ff9a4d");
+      else shout("やられた!", by && by !== r ? `${sn(by)}の${item.name}` : item.name, "#ff7ab0");
       swing("me", r);
     } else if (by && isMe(by)) {
-      snd(kind === "splash" ? "splash" : "pop");
+      snd(K[4]);
       snd("rank");
-      shout("HIT!", `${sn(r)}に命中`, "#7fe0ff");
+      shout("HIT!", kind === "imo" ? `${sn(r)}の焼きいもが あちち!` : `${sn(r)}に命中`, "#7fe0ff");
       swing("hit", r);
-    } else if (near(r)) snd(kind === "splash" ? "splash" : "pop", 0.5);
+    } else if (near(r)) snd(K[4], 0.5);
     return true;
   }
 
@@ -1898,6 +2003,34 @@ const Race = (() => {
       const tg = R.filter((o) => o !== r && !o.done && o.along > r.along + 1).sort((a, b) => b.along - a.along);
       tg.forEach((o, j) => headHit(o, r, 1 - 0.5 * (tg.length > 1 ? j / (tg.length - 1) : 0)));
       if (isMe(r)) snd("boost"), shout("逆風!", tg.length ? `前の ${tg.length}人に向かい風` : "前にだれもいない…", "#9fb4ff");
+    } else if (k === "mir") {
+      // あべこべミラー: すぐ前(70m以内)の選手へ、まっすぐ速く飛ぶ
+      const t = aheadOf(r, 70);
+      throwAt(r, t, "mir");
+      if (isMe(r)) snd("throw"), snd("mirror", 0.4), t || pop("前にだれもいない…", ITEMS.mir.col);
+    } else if (k === "imo") {
+      // あつあつ焼きいも: 近くの選手へ投げる(前を先に。いなければ後ろ)。近くにだれもいなければ、持ったまま
+      const t = aheadOf(r, 35) || behindOf(r, 20) || aheadOf(r, 120) || behindOf(r, 80);
+      if (!t) {
+        r.item = k;
+        if (isMe(r)) pop("近くにだれもいない(焼きいもは持ったまま)", ITEMS.imo.col);
+        return false;
+      }
+      throwAt(r, t, "imo");
+      if (isMe(r)) snd("throw"), pop(`焼きいも → ${snOf(t)}`, ITEMS.imo.col);
+    } else if (k === "kuji") {
+      kuji(r);
+    } else if (k === "bal") {
+      // でかふうせん: すぐ前(70m以内)の選手へ、ふわっと飛んでいって付く
+      const t = aheadOf(r, 70);
+      throwAt(r, t, "bal");
+      if (isMe(r)) snd("inflate", 0.5), t || pop("前にだれもいない…", ITEMS.bal.col);
+    } else if (k === "bell") {
+      r.bellT = 12;
+      if (isMe(r)) snd("bell"), pop("やまびこベル! 投げられた物を1回はね返す(12秒)", ITEMS.bell.col);
+    } else if (k === "fire") {
+      dropFire(r);
+      if (isMe(r)) snd("fire"), pop("ねずみ花火! 後ろの選手を追いかける", ITEMS.fire.col);
     }
     // 逆転アイテムは、だれが使ったかを、順位表(行が金色に光って ★)と知らせで出す(自分が使ったときも)
     if (ITEMS[k].big) {
@@ -1906,9 +2039,10 @@ const Race = (() => {
       rowFx(r, "★", "#ffb020");
       if (!isMe(r)) pop(`★ ${nm}: ${ITEMS[k].name}!`, ITEMS[k].col), snd("jack", 0.35);
     }
-    if (!isMe(r) && near(r) && C.ticker && (k === "splash" || k === "cone" || k === "draft")) C.ticker(`${r.name}: ${ITEMS[k].name}`, "opp");
+    if (!isMe(r) && near(r) && C.ticker && TICK.has(k)) C.ticker(`${r.name}: ${ITEMS[k].name}`, "opp");
     return true;
   }
+  const TICK = new Set(["splash", "cone", "draft", "mir", "imo", "kuji", "bal", "bell", "fire"]); // ほかの選手が使ったら、知らせに出すもの
   function headHit(o, by, st) {
     if (o.towT > 0 || o.crash) return;
     if (o.shieldT > 0) {
@@ -1924,11 +2058,171 @@ const Race = (() => {
       shout("向かい風!", `${nm}の逆風 ${o.headT.toFixed(0)}秒`, "#9fb4ff"), snd("down");
     }
   }
-  function throwAt(r, t) {
-    const sh = shots.find((x) => !x.on) || (shots.length < 6 ? (shots[shots.length] = { on: false }) : null);
+  // 投げる(kind: splash 水しぶき・mir ミラー・imo 焼きいも・bal ふうせん)。refl: やまびこベルにはね返された物(もうはね返らない)
+  function throwAt(r, t, kind, refl) {
+    const sh = shots.find((x) => !x.on) || (shots.length < 10 ? (shots[shots.length] = { on: false }) : null);
     if (!sh) return;
-    const d = t ? t.along - r.along : 40;
-    Object.assign(sh, { on: true, from: r, to: t, t: 0, T: 0.35 + d / 95, sx: null, along: r.along, side: r.side, bot: -1 });
+    const kd = kind || "splash", d = t ? Math.abs(t.along - r.along) : 40;
+    const T = kd === "mir" ? 0.2 + d / 150 : kd === "bal" ? 0.45 + d / 70 : kd === "imo" ? 0.35 + d / 80 : 0.35 + d / 95;
+    Object.assign(sh, { on: true, kind: kd, refl: !!refl, from: r, to: t, t: 0, T, sx: null, along: r.along, side: r.side, bot: -1 });
+  }
+  // 投げた物が着いた。相手がやまびこベルを鳴らしていれば、1回だけ投げた人へはね返す
+  function land(sh) {
+    const t = sh.to, by = sh.from, kd = sh.kind || "splash";
+    if (!t || t.done) return;
+    if (t.bellT > 0 && by && by !== t && !by.done && !sh.refl && !t.crash && !(t.towT > 0)) {
+      t.bellT = 0;
+      bellFx(t, by, kd);
+      throwAt(t, by, kd, true);
+      return;
+    }
+    if (kd === "splash") hit(t, "splash", by);
+    else if (kd === "mir") mirHit(t, by);
+    else if (kd === "bal") balHit(t, by);
+    else if (kd === "imo") {
+      if (blocked(t, by)) return;
+      if (t.imoT > 0) {
+        // もう持っている人に、もう1個: 残りの時間が2秒へる
+        t.imoT = Math.max(1.2, t.imoT - 2);
+        rowFx(t, "♨");
+        if (isMe(t)) shout("焼きいもが もう1個!", `あと ${t.imoT.toFixed(1)}秒`, ITEMS.imo.col), snd("atsu", 0.6);
+        return;
+      }
+      imoTake(t, by, by, 7);
+    }
+  }
+  function bellFx(r, by, kd) {
+    const nm = ITEMS[kd].name, loud = isMe(r) || isMe(by);
+    if (near(r)) burst(r, "bell"), wave(r, 0xffd84a);
+    if (loud || near(r)) snd("bell", loud ? 1 : 0.4);
+    rowFx(r, "🔔");
+    feed(`${snOf(r)} のやまびこベル! ${nm}が ${snOf(by)} へ`, ITEMS.bell.col);
+    if (isMe(r)) shout("やまびこ!", `${nm}を ${snOf(by)} へはね返した`, ITEMS.bell.col);
+    else if (isMe(by)) shout("はね返された!", `${snOf(r)}のやまびこベル`, ITEMS.bell.col);
+  }
+  // あべこべミラー: 3.5秒、ハンドルの左右が逆になる(自分: ←→ が逆。ほかの選手: ふらふら左右へ・少し遅くなる)
+  function mirHit(r, by) {
+    if (blocked(r, by)) return;
+    (r.revT = 3.5), (r.revJ = 0);
+    rowFx(r, "⇄");
+    feed(by && by !== r ? `${snOf(by)} → ${snOf(r)} に あべこべミラー!` : `${snOf(r)} が あべこべに`, ITEMS.mir.col);
+    if (near(r)) burst(r, "mir"), wave(r, 0xb98cff);
+    if (isMe(r)) shout("あべこべ!", "3.5秒、←→ が逆になる", ITEMS.mir.col), snd("mirror"), (shakeT = Math.max(shakeT, 0.3));
+    else if (by && isMe(by)) shout("あべこべ!", `${snOf(r)}のハンドルが逆に`, ITEMS.mir.col), snd("mirror"), swing("hit", r);
+    else if (near(r)) snd("mirror", 0.35);
+  }
+  // でかふうせん: 6秒、空気の抵抗が大きくなる(×3)。そのかわり、すぐ後ろの人には大きな風よけになる
+  function balHit(r, by) {
+    if (blocked(r, by)) return;
+    r.balT = 6;
+    rowFx(r, "🎈");
+    feed(by && by !== r ? `${snOf(by)} → ${snOf(r)} に でかふうせん!` : `${snOf(r)} に でかふうせん`, ITEMS.bal.col);
+    if (near(r)) burst(r, "bal"), snd("inflate", isMe(r) || (by && isMe(by)) ? 1 : 0.4);
+    if (isMe(r)) shout("でかふうせん!", "6秒、空気の抵抗が大きい(後ろの人には風よけ)", ITEMS.bal.col);
+    else if (by && isMe(by)) shout("ふうせん命中!", `${snOf(r)}が重くなる`, ITEMS.bal.col), swing("hit", r);
+  }
+  // 焼きいもを持つ(by: はじめに投げた人、from: 渡した人。渡した人へは1.2秒もどせない)
+  function imoTake(o, by, from, fuse) {
+    Object.assign(o, { imoT: fuse, imoBy: by, imoFrom: from, imoSafe: C.sim.t + 1.2 });
+    rowFx(o, "♨");
+    if (isMe(o)) shout("焼きいもが来た!", `${fuse.toFixed(0)}秒で あちち! だれかにぶつけて渡せ`, ITEMS.imo.col), snd("atsu", 0.6);
+    else if (from && isMe(from)) pop(`焼きいもを ${snOf(o)} に渡した!`, ITEMS.imo.col), snd("toss");
+    else if (near(o)) feed(`${from ? snOf(from) + " → " : ""}${snOf(o)} に 焼きいも`, ITEMS.imo.col), snd("toss", 0.4);
+  }
+  // 持っている人がほかの選手にぶつかると、焼きいもが渡る(残りの時間は少しのびる・最低2.5秒)。ベストで防がれたら持ったまま
+  function imoStep(s, dt) {
+    for (const h of R) {
+      if (!(h.imoT > 0)) continue;
+      if (h.done || h.crash) {
+        h.imoT = 0;
+        continue;
+      }
+      if ((h.imoT -= dt) <= 0) {
+        h.imoT = 0;
+        hit(h, "imo", h.imoFrom && h.imoFrom !== h ? h.imoFrom : null);
+        continue;
+      }
+      for (const o of R) {
+        if (o === h || o.done || o.crash || o.imoT > 0 || (o === h.imoFrom && s.t < h.imoSafe)) continue;
+        if (Math.abs(o.along - h.along) > 1.8 || Math.abs(o.side - h.side) > 1.0) continue;
+        if (blocked(o, h)) {
+          (h.imoFrom = o), (h.imoSafe = s.t + 1.2);
+          break;
+        }
+        const f = h.imoT;
+        h.imoT = 0;
+        if (near(h)) burst(o, "fire");
+        imoTake(o, h.imoBy, h, Math.max(2.5, f + 0.5));
+        break;
+      }
+    }
+  }
+  // おみくじ: 順位が下の人ほど、大吉が出やすく凶が出にくい。吉は、もう1回アイテム(ルーレット)
+  function kuji(r) {
+    const s = C.sim, q = (rankOf(r) - 1) / Math.max(1, R.length - 1), x = rnd();
+    const pD = 0.1 + 0.12 * q, pC = pD + 0.24, pS = pC + 0.24, pK = pS + 0.18;
+    let res, sub, col;
+    if (x < pD) (res = "大吉"), (sub = "6秒ダッシュ+守り"), (col = "#ffd23d"), (r.boostT = Math.max(r.boostT, 6)), (r.shieldT = Math.max(r.shieldT, 6));
+    else if (x < pC) (res = "中吉"), (sub = "4秒ダッシュ"), (col = "#ffb84d"), (r.boostT = Math.max(r.boostT, 4));
+    else if (x < pS) {
+      (res = "小吉"), (sub = "スタミナ満タン+小ダッシュ"), (col = "#7fe0ff"), (r.st = 1), (r.boostT = Math.max(r.boostT, 1.5));
+      if (isMe(r)) s.stamina = 1;
+    } else if (x < pK) {
+      (res = "吉"), (sub = "もう1回アイテム"), (col = "#7dffb0");
+      let k2 = "kuji";
+      for (let n = 0; n < 6 && k2 === "kuji"; n++) k2 = choose(rankOf(r), gapLead(r));
+      if (k2 === "kuji") k2 = "wind";
+      if (isMe(r)) (rollPick = k2), (rollBig = !!ITEMS[k2].big), (rollT = rollBig ? 2.1 : 1.0);
+      else (r.item = k2), (r.useT = 0.8 + rnd()), (r.holdT = 0);
+    } else (res = "凶"), (sub = "ふらふら… 少し遅くなる"), (col = "#9fb4ff"), (r.wobT = Math.max(r.wobT, 1.6)), (r.boostT = 0), mulV(r, 0.88);
+    if (near(r) && G) {
+      posOf(r, G.v3);
+      starBurst(G.v3.x, G.v3.y + 1.6, G.v3.z, res === "凶" ? PAL.steam : PAL.kuji, res === "大吉" ? 30 : 16, 3.5);
+    }
+    rowFx(r, res.slice(0, 1), res === "大吉" ? "#ffb020" : undefined);
+    if (isMe(r)) shout(`${res}!`, sub, col), snd("kuji"), snd(res === "凶" ? "down" : res === "大吉" ? "jack" : "got");
+    else if (near(r)) feed(`${snOf(r)} のおみくじ: ${res}`, col);
+    return res;
+  }
+  // ねずみ花火: 道に沿って後ろへ走り(6m/秒)、後ろ30m以内のいちばん近い選手へ寄っていく(ジグザグ)。5.5秒で消える
+  function dropFire(r) {
+    let f = fires.find((x) => !x.on);
+    if (!f) {
+      if (fires.length < 6) (f = { on: false }), fires.push(f);
+      else f = fires.reduce((a, b) => (a.t > b.t ? a : b));
+    }
+    Object.assign(f, { on: true, along: Math.max(0, r.along - 1.6), side: r.side, owner: r, t: 0, T: 5.5, ph: rnd() * 6.28, eAcc: 0, tgt: null });
+  }
+  function fireStep(s, dt) {
+    for (const f of fires) {
+      if (!f.on) continue;
+      if ((f.t += dt) > f.T || f.along < 0.5) {
+        f.on = false;
+        if (G && Math.abs(f.along - s.along) < 80) {
+          const q = C.riderPos(f.along, f.side);
+          starBurst(q.x, q.y + 0.2, q.z, PAL.fire, 10, 2.2);
+        }
+        continue;
+      }
+      f.along -= 6 * dt;
+      let tg = null, bd = 30;
+      for (const o of R) {
+        if (o === f.owner || o.done || o.crash) continue;
+        const d = f.along - o.along;
+        if (d > -1 && d < bd) (bd = d), (tg = o);
+      }
+      f.tgt = tg;
+      if (tg) f.side += Math.max(-1, Math.min(1, (tg.side - f.side) * 1.2)) * 2.0 * dt;
+      f.side = Math.max(-0.5, Math.min(tg ? tg.hi : 3, f.side + Math.sin(f.t * 9 + f.ph) * 1.4 * dt));
+      for (const o of R) {
+        if (o === f.owner || o.done || o.crash || o.invT > 0) continue;
+        if (Math.abs(o.along - f.along) < 0.9 && Math.abs(o.side - f.side) < 0.7) {
+          f.on = false;
+          hit(o, "fire", f.owner);
+          break;
+        }
+      }
+    }
   }
   function dropCone(r) {
     let c = cones.find((x) => !x.on);
@@ -1982,8 +2276,9 @@ const Race = (() => {
     if (raceT > 12 && !M.crash) vRef += (Math.max(4, Math.min(16, s.v)) - vRef) * Math.min(1, dt / 8);
     for (const r of R) lims(r, dt);
     // 自分の横の動き: 入力があれば入力、なければ(自動でこぐとき)ほかの選手と同じように自分で走る線を選ぶ
-    const u = Math.max(-1, Math.min(1, input.r + input.tr - input.l - input.tl + input.gx));
+    let u = Math.max(-1, Math.min(1, input.r + input.tr - input.l - input.tl + input.gx));
     if (u !== 0) input.lastT = s.t;
+    if (M.revT > 0) u = -u; // あべこべミラー: ←→ が逆
     curU = u;
     const manual = s.t - input.lastT < 4;
     autoMe = !!s.auto && !manual;
@@ -2017,13 +2312,13 @@ const Race = (() => {
     for (const r of R) bumpTraffic(r, dt, s);
     pickups(s);
     gimStep(s, dt);
-    // 投げたボトル
+    // 投げた物(ボトル・ミラー・焼きいも・ふうせん)
     for (const sh of shots) {
       if (!sh.on) continue;
       sh.t += dt;
       if (sh.t >= sh.T) {
         sh.on = false;
-        if (sh.to && !sh.to.done) hit(sh.to, "splash", sh.from);
+        land(sh);
       }
     }
     // コーン
@@ -2042,6 +2337,8 @@ const Race = (() => {
         }
       }
     }
+    fireStep(s, dt);
+    imoStep(s, dt);
     // 時間で減るもの
     for (const r of R) {
       if (r.invT > 0) r.invT -= dt;
@@ -2055,6 +2352,17 @@ const Race = (() => {
       if (r.towT > 0 && (r.towT -= dt) <= 0 && isMe(r)) pop("列車が離れた。ここからは自分の脚で!", "#ffd23d");
       if (r.crash && (r.crash.t += dt) >= r.crash.T) crashEnd(r);
       if (r.shieldT > 0) r.shieldT -= dt;
+      if (r.bellT > 0) r.bellT -= dt;
+      if (r.revT > 0) r.revT -= dt;
+      if (r.balT > 0 && (r.balT -= dt) <= 0) {
+        // ふうせんが割れる
+        if (G && near(r)) {
+          posOf(r, G.v3);
+          starBurst(G.v3.x, G.v3.y + 3, G.v3.z, PAL.bal, 14, 3);
+          snd("bpop", isMe(r) ? 1 : 0.4);
+        }
+        if (isMe(r)) pop("ふうせんが割れた!", ITEMS.bal.col);
+      }
       if (r.wobT > 0) r.wobT -= dt;
       if (r.boostT > 0) r.boostT -= dt;
       if (r.magT > 0) {
@@ -2082,15 +2390,19 @@ const Race = (() => {
         for (const o of R) {
           if (o === r || o.done) continue;
           const d = o.along - r.along;
-          if (d > 0.8 && d < 7 && Math.abs(o.side - r.side) < 0.7) {
+          // でかふうせんを付けた人の後ろは、大きな風よけ(少し離れていても・少し横でも入れる。たまるのも速い)
+          const bw = o.balT > 0;
+          if (d > 0.8 && d < (bw ? 11 : 7) && Math.abs(o.side - r.side) < (bw ? 1.0 : 0.7)) {
             r.drafting = true;
+            r.balD = bw;
             // トレイン: 前の選手も、だれかの後ろについている(3人以上の列)。空気の抵抗がさらに減り、たまるのも速い
             r.train = o.drafting ? Math.min(4, (o.train || 1) + 1) : 1;
             break;
           }
         }
       if (!r.drafting) r.train = 0;
-      r.draftT = r.drafting ? r.draftT + dt * (r.train >= 2 ? 1.4 : 1) : Math.max(0, r.draftT - dt * 0.8);
+      if (!r.drafting) r.balD = false;
+      r.draftT = r.drafting ? r.draftT + dt * (r.train >= 2 ? 1.4 : 1) * (r.balD ? 1.6 : 1) : Math.max(0, r.draftT - dt * 0.8);
       if (r.draftT >= 1.5) {
         r.draftT = 0;
         r.draftCD = 3;
@@ -2194,7 +2506,7 @@ const Race = (() => {
     }
     r.P = P;
     const slip = r.drafting && r.draftCD <= 0;
-    let a = (P * (1 + B.low * Math.max(0, 1 - r.v / 11))) / Math.max(r.v, 1.2) / B.mass - (0.6 * B.cda * ps.cda * (slip ? (r.train >= 2 ? 0.72 : 0.8) : 1) * (r.tailT > 0 ? 0.65 : 1) * r.v * r.v) / B.mass - (r.v > 0.05 ? 0.049 : 0) - 9.81 * (g / 100);
+    let a = (P * (1 + B.low * Math.max(0, 1 - r.v / 11))) / Math.max(r.v, 1.2) / B.mass - (0.6 * B.cda * ps.cda * (slip ? (r.train >= 2 || r.balD ? 0.72 : 0.8) : 1) * (r.tailT > 0 ? 0.65 : 1) * (r.balT > 0 ? 3 : 1) * r.v * r.v) / B.mass - (r.v > 0.05 ? 0.049 : 0) - 9.81 * (g / 100);
     if (c.brake) a -= 4.5;
     if ((r.cvT -= dt) <= 0) (r.cvT = 0.1), (r.cv = C.cornerV(r.along, r.side) * B.gripV);
     // 自動でブレーキをかける人(ハンドル補助あり・ほかの選手)は、曲がれる速さをこえてまでダッシュしない
@@ -2208,6 +2520,7 @@ const Race = (() => {
     if (r.magT > 0 && r.mag && r.v < B.boostV - 1 && room) a += 3;
     if (slip) a += 0.3;
     if (r.wobT > 0) a -= 1.2;
+    if (r.revT > 0 && !isMe(r)) a -= 0.45; // あべこべ(ほかの選手): ハンドルに迷って、少し遅くなる
     if (r.drift) a -= 0.7;
     if (r.under > 0) a -= Math.min(2.5, r.under * 0.2); // タイヤがすべる分、速さが落ちる
     // 車道の外(歩道・敷地・広場): 路面が悪いので少し遅い。ダッシュ中は、ほとんど落ちない(ダッシュで近道を切る)
@@ -2675,6 +2988,23 @@ const Race = (() => {
       if (o && !o.crash && !o.done && Math.abs(o.along - r.along) < 2.2) t = o.side + (r.side >= o.side ? 0.5 : -0.5);
       else r.leanT = 0;
     } else if (r.touch && (r.aggr < 0.42 || r.st < 0.15)) t = r.touch.side + (r.side >= r.touch.side ? 1.15 : -1.15);
+    // 焼きいも: 持っている選手は、近く(前後18m)の選手へ寄せて、ぶつけて渡す(前の人なら、スプリントで追う)。
+    // 持っていない選手は、持っている人が近くにいたら、半分くらいがよける(1秒ごとに決め直す)
+    if (r.imoT > 0) {
+      let o2 = null, bd = 18;
+      for (const o of R) {
+        if (o === r || o.done || o.crash || o.imoT > 0 || (o === r.imoFrom && s.t < r.imoSafe)) continue;
+        const d = Math.abs(o.along - r.along);
+        if (d < bd) (bd = d), (o2 = o);
+      }
+      if (o2) {
+        t = o2.side;
+        if (!isMe(r) && o2.along > r.along + 1 && r.st > 0.15) (r.sprOn = true), (r.sprT = Math.max(r.sprT, 0.6));
+      }
+    } else {
+      if ((r.dgT -= dt) <= 0) (r.dgT = 1), (r.dgOk = rnd() < 0.55);
+      if (r.dgOk) for (const o of R) if (o !== r && o.imoT > 0 && Math.abs(o.along - r.along) < 6 && Math.abs(o.side - t) < 1.1) t = o.side + (t >= o.side ? 1.2 : -1.2);
+    }
     // 車: 前(32m以内)の車の横をすり抜ける。向こうから来る車は左へ、同じ向きの車は近い側(空いていれば)へ。どちらも無理なら、後ろで待つ
     r.blockV = 99;
     let carL = null, carD = 99;
@@ -2716,6 +3046,17 @@ const Race = (() => {
       if (!c.on) continue;
       const d = c.along - r.along;
       if (d > 0 && d < 25 && Math.abs(c.side - t) < 0.8) t = c.side + (t >= c.side ? 0.95 : -0.95);
+    }
+    // ねずみ花火(前から向かってくる): よけようとする(追いかけてくるので、よけきれないこともある)
+    for (const f of fires) {
+      if (!f.on || f.owner === r) continue;
+      const d = f.along - r.along;
+      if (d > 0 && d < 20 && Math.abs(f.side - t) < 1.0) t = f.side + (t >= f.side ? 1.3 : -1.3);
+    }
+    // あべこべミラー: ハンドルが逆になって、ふらふら左右へ
+    if (r.revT > 0) {
+      if ((r.revJ -= dt) <= 0) (r.revJ = 0.35 + rnd() * 0.3), (r.revS = (rnd() < 0.5 ? -1 : 1) * (0.7 + rnd() * 0.9));
+      t = r.side + r.revS;
     }
     r.tSide = Math.max(r.curbT > 0 ? Math.min(r.lo, r.curbS) : r.lo, Math.min(r.hi, t));
   }
@@ -2924,7 +3265,18 @@ const Race = (() => {
       const b = behindOf(r, 22);
       go = (!!b && r.along - b.along > 3 && Math.abs(b.side - r.side) < 1.3) || late;
     } else if (k === "vest") {
-      go = shots.some((sh) => sh.on && sh.to === r) || (rankOf(r) <= 2 && r.holdT > 2) || r.holdT > 8;
+      // 狙われた・上位にいる・焼きいもがはじけそう(ベストで防げる)
+      go = shots.some((sh) => sh.on && sh.to === r) || (r.imoT > 0 && r.imoT < 1.2) || (rankOf(r) <= 2 && r.holdT > 2) || r.holdT > 8;
+    } else if (k === "mir" || k === "bal") {
+      // ミラー・ふうせん: 前に、守りのない・まだ同じものを受けていない相手がいるとき
+      const t = aheadOf(r, k === "mir" ? 45 : 60);
+      go = (!!t && t.shieldT <= 0 && !(k === "mir" ? t.revT > 0 : t.balT > 0)) || (!!t && r.holdT > 6) || (!t && late);
+    } else if (k === "imo") go = !!(aheadOf(r, 30) || behindOf(r, 12)) || (late && !!(aheadOf(r, 120) || behindOf(r, 80)));
+    else if (k === "kuji") go = (r.cv > r.v + 2.5 && r.boostT <= 0 && r.wobT <= 0) || r.holdT > 6;
+    else if (k === "bell") go = shots.some((sh) => sh.on && sh.to === r && !sh.refl) || (rankOf(r) <= 3 && r.holdT > 3) || r.holdT > 9;
+    else if (k === "fire") {
+      const b = behindOf(r, 30);
+      go = (!!b && r.along - b.along > 4) || late;
     } else if (k === "train") go = gapLead(r) > 30 || r.holdT > 4;
     else if (k === "jet") go = (r.cv > r.v + 2.5 && r.boostT <= 0) || r.holdT > 8;
     else if (k === "head") go = R.filter((o) => o !== r && !o.done && o.along > r.along + 2 && o.along < r.along + 160).length >= 2 || r.holdT > 7;
@@ -3039,6 +3391,9 @@ const Race = (() => {
     drawDuel();
     // 止まっている間(見せ場の演出など)は、粒や画面の効果も止めておく
     const fr = s.paused ? 0 : real;
+    drawCarry(t, fr);
+    drawFires(s, t, fr);
+    if (burnT > 0) burnT = Math.max(0, burnT - fr);
     stepParticles(fr);
     camFx(real, p, s, M);
     sycon(s, M, real);
@@ -3711,13 +4066,18 @@ const Race = (() => {
     return out.copy(r.b.g.position);
   }
   const tmpA = { x: 0, y: 0, z: 0 };
+  // 飛んでいる物: 投げた人から相手へ、山なりに。ミラーは低く速く(回りながら)、焼きいもは高く、ふうせんはふわっと上へ(相手の頭の上に着く)
+  const ARC = { splash: 2.2, mir: 0.7, imo: 2.8, bal: 1.4 }, LANDY = { splash: 1.1, mir: 1.2, imo: 2.0, bal: 2.8 }, nShot = { splash: 0, mir: 0, imo: 0, bal: 0 };
   function drawShots(s) {
-    for (let i = 0; i < G.bots.length; i++) G.bots[i].visible = false;
-    let k = 0;
+    for (const m of G.bots) m.visible = false;
+    for (const k in G.fly) for (const m of G.fly[k]) m.visible = false;
+    for (const k in nShot) nShot[k] = 0;
     for (const sh of shots) {
-      if (!sh.on || k >= G.bots.length) continue;
+      if (!sh.on) continue;
+      const kd = sh.kind || "splash", pool = kd === "splash" ? G.bots : G.fly[kd];
+      if (!pool || nShot[kd] >= pool.length) continue;
       if (!near(sh.from) && !(sh.to && near(sh.to))) continue;
-      const m = G.bots[k++];
+      const m = pool[nShot[kd]++];
       if (sh.sx == null) {
         posOf(sh.from, G.v3);
         (sh.sx = G.v3.x), (sh.sy = G.v3.y + 1.3), (sh.sz = G.v3.z);
@@ -3730,10 +4090,93 @@ const Race = (() => {
       const a = Math.min(1, sh.t / sh.T);
       tmpA.x = sh.sx + (G.v3.x - sh.sx) * a;
       tmpA.z = sh.sz + (G.v3.z - sh.sz) * a;
-      tmpA.y = sh.sy + (G.v3.y + 1.1 - sh.sy) * a + Math.sin(a * Math.PI) * 2.2;
+      tmpA.y = sh.sy + (G.v3.y + LANDY[kd] - sh.sy) * a + Math.sin(a * Math.PI) * ARC[kd];
       m.position.set(tmpA.x, tmpA.y, tmpA.z);
-      m.rotation.set(sh.t * 14, 0, sh.t * 9);
+      if (kd === "mir") m.rotation.set(0, sh.t * 22, 0);
+      else if (kd === "imo") m.rotation.set(sh.t * 4, sh.t * 9, sh.t * 6), m.scale.setScalar(1.3);
+      else if (kd === "bal") m.rotation.set(0, sh.t * 2, Math.sin(sh.t * 7) * 0.3), m.scale.setScalar(0.35 + 0.65 * a);
+      else m.rotation.set(sh.t * 14, 0, sh.t * 9);
       m.visible = true;
+    }
+  }
+  // 人に付いている物: 焼きいも(頭の上で跳ねる。残りが少ないほど赤く光って、速く跳ねる)・あべこべのうず・やまびこベル(と体のまわりの金の輪)・でかふうせん(ひもで後ろの上に)
+  function drawCarry(t, fr) {
+    for (let i = 0; i < 8; i++) {
+      const r = R[i], b = r && bikeOf(r), show = !!(r && b && b.g.visible && !r.done && near(r));
+      const pot = G.imos[i], bal = G.bals[i], str = G.strs[i], bel = G.bells[i], rev = G.revs[i];
+      const hI = show && r.imoT > 0, hB = show && r.balT > 0, hL = show && r.bellT > 0, hR = show && r.revT > 0;
+      if (pot.visible !== hI) pot.visible = hI;
+      if (bal.visible !== hB) (bal.visible = hB), (str.visible = hB);
+      if (bel.visible !== hL) bel.visible = hL;
+      if (rev.visible !== hR) rev.visible = hR;
+      if (!(hI || hB || hL || hR)) continue;
+      const p = b.g.position, me = isMe(r);
+      // 頭の上: 名札(2.15m)のある選手は、名札の上に。自分は頭のすぐ上(一人称・ハンドルの視点では、カメラにかぶるので出さない)
+      let top = me ? 2.05 : 2.8;
+      if (me && fpOn) (pot.visible = rev.visible = false), (bel.userData.bell.visible = false);
+      else bel.userData.bell.visible = true;
+      if (hI) {
+        const u = 1 - Math.min(1, r.imoT / 7), f = 5 + 14 * u;
+        pot.position.set(p.x, p.y + top + Math.abs(Math.sin(t * f)) * (0.12 + 0.1 * u), p.z);
+        pot.rotation.set(Math.sin(t * 9) * 0.25, t * 2.2, Math.sin(t * 7) * 0.3);
+        pot.scale.setScalar(1.3);
+        pot.userData.m.emissiveIntensity = 0.08 + u * 0.9 * (0.55 + 0.45 * Math.sin(t * f * 2));
+        if (fr > 0 && rnd() < fr * 12) emit(pot.position.x, pot.position.y + 0.18, pot.position.z, "steam", 0, 0);
+        top += 0.5;
+      }
+      if (hR) {
+        rev.position.set(p.x, p.y + top + 0.05, p.z);
+        rev.rotation.set(Math.sin(t * 3) * 0.2, t * 7, 0);
+        top += 0.35;
+      }
+      if (hL) {
+        bel.position.copy(p);
+        const bb = bel.userData.bell, hl = bel.userData.halo;
+        bb.position.y = top + 0.22;
+        bb.rotation.z = Math.sin(t * 6) * 0.4;
+        hl.rotation.y = t * 1.5;
+        hl.material.opacity = r.bellT < 2 && Math.sin(t * 20) < 0 ? 0.12 : 0.5;
+      }
+      if (hB) {
+        // ほかの選手: 後ろの上(3.4m)。自分: カメラの前をふさがないように、右の横の上に小さめに
+        const q = C.riderPos(r.along, r.side), sw = (me ? 1.05 : 0) + Math.sin(t * 1.7 + i) * 0.18, bk = me ? 0.15 : 1.0;
+        const bx = p.x - q.tx * bk - q.tz * sw, bz = p.z - q.tz * bk + q.tx * sw, by = p.y + (me ? 2.7 : 3.4) + Math.sin(t * 2.3 + i) * 0.08;
+        // 付いた直後はふくらみ、終わる前(1秒)はしぼむ
+        const k = (me ? 0.62 : 1) * (r.balT < 1 ? 0.6 + 0.4 * r.balT : Math.min(1, 0.3 + (6 - r.balT) * 3));
+        bal.position.set(bx, by, bz);
+        bal.rotation.set(Math.sin(t * 1.3 + i) * 0.12, 0, sw * 0.5);
+        bal.scale.setScalar(k);
+        // ひも: サドルの後ろの上から、ふうせんの結び目まで
+        const sx = p.x - q.tx * 0.3, sy = p.y + 1.1, sz = p.z - q.tz * 0.3;
+        G.v3b.set(bx - sx, by - 0.86 * k - sy, bz - sz);
+        const len = G.v3b.length() || 1;
+        str.position.set(sx, sy, sz);
+        str.quaternion.setFromUnitVectors(G.up, G.v3b.divideScalar(len));
+        str.scale.set(1, len, 1);
+      }
+    }
+  }
+  // ねずみ花火: 地面で回る輪(だいだいと黄色で点滅)と、まわりに飛ぶ火花
+  function drawFires(s, t, fr) {
+    G.fwM.color.copy(Math.floor(t * 12) % 2 ? G.fwA : G.fwB);
+    for (let i = 0; i < G.fws.length; i++) {
+      const f = fires[i], m = G.fws[i], vis = !!(f && f.on && Math.abs(f.along - s.along) < 150);
+      if (m.visible !== vis) m.visible = vis;
+      if (!vis) continue;
+      const q = C.riderPos(f.along, f.side);
+      m.position.set(q.x, q.y + 0.12, q.z);
+      m.rotation.y = t * 28;
+      m.children[1].scale.setScalar(0.8 + 0.35 * Math.abs(Math.sin(t * 17 + i)));
+      if (fr > 0 && Math.abs(f.along - s.along) < 90) {
+        f.eAcc += fr * 55;
+        while (f.eAcc >= 1) {
+          f.eAcc -= 1;
+          const a = rnd() * 6.283;
+          emit(q.x, q.y + 0.15, q.z, "fire", Math.cos(a), Math.sin(a));
+          // ときどき、大きな星の火花も(遠くからでも見える)
+          if (rnd() < 0.12) starBurst(q.x, q.y + 0.25, q.z, PAL.fire, 1, 1.6);
+        }
+      }
     }
   }
   function drawShields(s, t) {
@@ -3789,6 +4232,12 @@ const Race = (() => {
     spark: [[1, 0.95, 0.4], [1, 1, 1], [1, 0.6, 0.15], [1, 0.4, 0.8]],
     star: [[1, 0.9, 0.3], [1, 1, 1], [0.5, 0.95, 1], [1, 0.5, 0.75]],
     dust: [[0.62, 0.56, 0.48], [0.75, 0.7, 0.62], [0.5, 0.46, 0.4]],
+    fire: [[1, 0.55, 0.15], [1, 0.85, 0.3], [1, 0.3, 0.1], [1, 1, 0.7]],
+    steam: [[0.95, 0.95, 0.95], [0.85, 0.86, 0.9], [1, 0.92, 0.82]],
+    mir: [[0.78, 0.6, 1], [0.95, 0.9, 1], [0.55, 0.75, 1]],
+    bal: [[1, 0.3, 0.6], [1, 0.75, 0.9], [1, 1, 1]],
+    bell: [[1, 0.85, 0.3], [1, 1, 0.75], [1, 0.7, 0.2]],
+    kuji: [[1, 1, 1], [1, 0.25, 0.3], [1, 0.85, 0.3]],
   };
   // 星の形のきらめき(大きい粒)を、その場所から飛ばす
   function starBurst(x, y, z, pal, n, sp) {
@@ -3818,8 +4267,8 @@ const Race = (() => {
     if (!G) return;
     posOf(r, G.v3);
     if (kind === "star") return starBurst(G.v3.x, G.v3.y + 1.1, G.v3.z, PAL.star, 26, 4.5);
-    const pal = PAL[kind] || PAL.pick, n = kind === "cone" ? 60 : kind === "splash" ? 50 : kind === "spark" ? 40 : 30;
-    const dust = kind === "dust", spk = kind === "spark";
+    const pal = PAL[kind] || PAL.pick, n = kind === "cone" ? 60 : kind === "splash" ? 50 : kind === "spark" || kind === "fire" ? 40 : 30;
+    const dust = kind === "dust", spk = kind === "spark" || kind === "fire";
     for (let k = 0; k < n; k++) {
       const i = G.pNext;
       G.pNext = (G.pNext + 1) % G.NP;
@@ -3841,7 +4290,7 @@ const Race = (() => {
   }
   function emit(x, y, z, kind, bx, bz) {
     if (!G) return;
-    const i = G.pNext, pal = PAL[kind] || PAL.dust, c = pal[(i * 7) % pal.length], spk = kind === "spark";
+    const i = G.pNext, pal = PAL[kind] || PAL.dust, c = pal[(i * 7) % pal.length], spk = kind === "spark" || kind === "fire";
     G.pNext = (G.pNext + 1) % G.NP;
     (G.pPos[i * 3] = x), (G.pPos[i * 3 + 1] = y), (G.pPos[i * 3 + 2] = z);
     const sp = spk ? 3.5 : 1.6;
@@ -3929,9 +4378,21 @@ const Race = (() => {
   const LN = 56, lnA = new Float32Array(LN), lnP = new Float32Array(LN), lnW = new Float32Array(LN);
   for (let i = 0; i < LN; i++) (lnA[i] = Math.random() * Math.PI * 2), (lnP[i] = Math.random()), (lnW[i] = 0.5 + Math.random() * 1.5);
   const DROPS = Array.from({ length: 14 }, () => [Math.random(), Math.random(), 0.03 + Math.random() * 0.07]);
+  // 画面のふちの色: 焼きいもを持っている(だいだい。残りが少ないほど強く、速く点滅)・あべこべ(紫)・やけど(焼きいも・花火が当たった直後)
+  let burnT = 0;
+  function tintOf(M, t) {
+    if (!M || M.done) return null;
+    if (M.imoT > 0) {
+      const u = 1 - Math.min(1, M.imoT / 7), b = 0.5 + 0.5 * Math.sin(t * (5 + 16 * u));
+      return [255, 120, 40, 0.08 + 0.06 * b + 0.22 * u * b];
+    }
+    if (M.revT > 0) return [170, 110, 255, 0.17 + 0.08 * Math.sin(t * 9)];
+    if (burnT > 0) return [255, 140, 50, 0.32 * Math.min(1, burnT)];
+    return null;
+  }
   function overlay(real, bk) {
-    const k = Math.max(bk, padFlash);
-    if (k < 0.02 && hitFlash < 0.02) {
+    const k = Math.max(bk, padFlash), tc = tintOf(R[0], performance.now() / 1000);
+    if (k < 0.02 && hitFlash < 0.02 && !tc) {
       if (cvOn && g2) g2.clearRect(0, 0, cv.width, cv.height), (cvOn = false);
       return;
     }
@@ -3947,6 +4408,13 @@ const Race = (() => {
     g2.clearRect(0, 0, W, H);
     cvOn = true;
     const cx = W / 2, cy = H * 0.47, t = performance.now() / 1000;
+    if (tc) {
+      const R0 = Math.hypot(W, H) * 0.5, gr = g2.createRadialGradient(cx, cy, R0 * 0.45, cx, cy, R0 * 1.02);
+      gr.addColorStop(0, `rgba(${tc[0]},${tc[1]},${tc[2]},0)`);
+      gr.addColorStop(1, `rgba(${tc[0]},${tc[1]},${tc[2]},${tc[3].toFixed(3)})`);
+      g2.fillStyle = gr;
+      g2.fillRect(0, 0, W, H);
+    }
     if (k >= 0.02) {
       // ダッシュ中は、画面のふちを水色に光らせる
       const R0 = Math.hypot(W, H) * 0.5, gr = g2.createRadialGradient(cx, cy, R0 * 0.5, cx, cy, R0 * 1.02);
@@ -4466,7 +4934,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       }
       if (L.off !== sig4) (L.off = sig4), (el.off.hidden = !show);
     }
-    const st = (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.towT > 0 ? `アシスト列車 あと ${M.towT.toFixed(1)}秒(当たらない)` : M.headT > 0 ? `向かい風… あと ${M.headT.toFixed(1)}秒` : M.jetT > 0 ? `峠おろし あと ${M.jetT.toFixed(1)}秒` : M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.wkT > 0 ? "バリケードに接触…" : M.windT > 0 ? (M.windDir > 0 ? "横風 →→" : "←← 横風") + (M.pos ? "(下ハンで流されにくい)" : "(下ハンにすると流されにくい)") : M.slickT > 0 ? "水たまり: すべる!" : M.tailT > 0 ? "追い風の区間(空気の抵抗 −35%)" : M.train >= 2 ? `トレイン ×${M.train + 1}(よく進む)` : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
+    const st = (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.bellT > 0 ? `ベル ${M.bellT.toFixed(0)}秒  ` : "") + (M.imoT > 0 ? `焼きいも あと${M.imoT.toFixed(1)}秒! ぶつけて渡せ` : M.revT > 0 ? `あべこべ! ←→が逆 あと${M.revT.toFixed(1)}秒` : M.balT > 0 ? `でかふうせん: 空気の抵抗 ×3 あと${M.balT.toFixed(1)}秒` : M.towT > 0 ? `アシスト列車 あと ${M.towT.toFixed(1)}秒(当たらない)` : M.headT > 0 ? `向かい風… あと ${M.headT.toFixed(1)}秒` : M.jetT > 0 ? `峠おろし あと ${M.jetT.toFixed(1)}秒` : M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.wkT > 0 ? "バリケードに接触…" : M.windT > 0 ? (M.windDir > 0 ? "横風 →→" : "←← 横風") + (M.pos ? "(下ハンで流されにくい)" : "(下ハンにすると流されにくい)") : M.slickT > 0 ? "水たまり: すべる!" : M.tailT > 0 ? "追い風の区間(空気の抵抗 −35%)" : M.train >= 2 ? `トレイン ×${M.train + 1}(よく進む)` : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
     if (L.st !== st) (el.st.textContent = st), (L.st = st);
   }
   // 画面のまん中上の大きな文字(CRASH! / コースアウト! / HIT! / ラスト1km!)
@@ -5104,6 +5572,45 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
           tone(a, t, 1318, 1318, 0.08, "square", 0.05 * v);
           tone(a, t + 0.07, 1760, 1760, 0.14, "square", 0.05 * v);
           break;
+        case "mirror": // あべこべミラー: 下がって上がる、きらきらした音
+          tone(a, t, 1700, 420, 0.22, "triangle", 0.12 * v);
+          tone(a, t + 0.16, 420, 1700, 0.24, "triangle", 0.12 * v);
+          noise(a, t, 0.4, "highpass", 4000, 7000, 0.12 * v, 0.6);
+          break;
+        case "bell": // やまびこベル: カーン(少しおくれて、小さなこだま)
+          for (const [d, k] of [[0, 1], [0.28, 0.35]]) {
+            tone(a, t + d, 1320, 1316, 1.1, "sine", 0.16 * v * k);
+            tone(a, t + d, 1985, 1980, 0.8, "sine", 0.09 * v * k);
+            tone(a, t + d, 3310, 3300, 0.45, "sine", 0.05 * v * k);
+          }
+          break;
+        case "inflate": // ふうせんがふくらむ
+          tone(a, t, 190, 520, 0.45, "sine", 0.13 * v);
+          noise(a, t, 0.4, "bandpass", 500, 1400, 0.12 * v, 2);
+          break;
+        case "bpop": // ふうせんが割れる: パン
+          noise(a, t, 0.12, "highpass", 1400, 400, 0.6 * v, 0.8);
+          tone(a, t, 300, 90, 0.08, "square", 0.1 * v);
+          break;
+        case "fire": // ねずみ花火に火がつく: シュルシュル
+          noise(a, t, 0.7, "bandpass", 2800, 5200, 0.3 * v, 3);
+          tone(a, t, 1700, 2600, 0.6, "triangle", 0.04 * v);
+          break;
+        case "bang": // ねずみ花火が当たった: パパン
+          noise(a, t, 0.18, "lowpass", 5000, 600, 0.7 * v, 0.7);
+          for (let i = 0; i < 4; i++) noise(a, t + 0.06 + i * 0.07, 0.05, "highpass", 2500, 1500, 0.35 * v, 1);
+          break;
+        case "atsu": // 焼きいも: ジュワッ
+          noise(a, t, 0.5, "highpass", 4200, 2400, 0.3 * v, 1);
+          tone(a, t, 900, 300, 0.3, "sawtooth", 0.05 * v);
+          break;
+        case "toss": // 焼きいもを渡した: ポンッ
+          tone(a, t, 520, 940, 0.1, "triangle", 0.15 * v);
+          noise(a, t, 0.06, "bandpass", 1400, 1000, 0.15 * v, 2);
+          break;
+        case "kuji": // おみくじの箱をふる: カラカラ
+          for (let i = 0; i < 4; i++) noise(a, t + i * 0.06, 0.05, "bandpass", 1900, 1500, 0.3 * v, 3);
+          break;
       }
     } catch (e) {}
   }
@@ -5135,7 +5642,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       }
     },
     // 試験・開発用
-    _st: () => ({ R, rows, pads, cones, shots, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg, gims, loose, mission, zoneHud, bends, secs, deco }),
+    _st: () => ({ R, rows, pads, cones, shots, fires, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg, gims, loose, mission, zoneHud, bends, secs, deco }),
     _assist: (v) => (assist = !!v),
     _pos: (a, sd) => C.riderPos(a, sd),
     _bike: (k) => BIKES[k] && R.length && ((R[0].bike = k), (R[0].bk = perfOf(BIKES[k].st))),
@@ -5154,7 +5661,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     _grid() {
       const s = C.sim;
       for (let i = 2; i < R.length; i++) (R[i].along = s.along + 4 + 4 * (2 - Math.floor((i - 2) / 2))), (R[i].side = (i - 2) % 2 ? 1.3 : 0.15), (R[i].v = 0), (R[i].prevRel = null);
-      for (const r of R) Object.assign(r, { go: false, st: 1, sprOn: false, sprT: 0, item: null, boostT: 0, wobT: 0, shieldT: 0, draftT: 0, draftCD: 0, done: false, ft: 0, passDir: 0 });
+      for (const r of R) Object.assign(r, { go: false, st: 1, sprOn: false, sprT: 0, item: null, boostT: 0, wobT: 0, shieldT: 0, draftT: 0, draftCD: 0, done: false, ft: 0, passDir: 0, revT: 0, imoT: 0, imoBy: null, imoFrom: null, balT: 0, balD: false, bellT: 0 });
+      for (const f of fires) f.on = false;
       s.rAlong = s.along;
       (R[1].along = s.along), (R[1].v = 0), (R[1].side = R[1].tSide = 1.1);
       R[0].side = 0.15;
