@@ -78,8 +78,8 @@ const City = (() => {
     if (cr(a, b, c) * cr(a, b, d) < 0 && cr(c, d, a) * cr(c, d, b) < 0) return 0;
     return Math.min(pd(a, c, d), pd(b, c, d), pd(c, a, b), pd(d, a, b));
   }
-  // 建物(輪郭 pts)が、走るルートに重なるか、すぐ横(CLEAR m以内)にあるか
-  function onRoute(pts) {
+  // 建物(輪郭 pts)が、走るルートに重なるか、すぐ横(clear m以内)にあるか
+  function onRoute(pts, clear = CLEAR) {
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     for (const p of pts) (x0 = Math.min(x0, p[0])), (x1 = Math.max(x1, p[0])), (z0 = Math.min(z0, p[1])), (z1 = Math.max(z1, p[1]));
     const done = new Set();
@@ -96,9 +96,178 @@ const City = (() => {
             if (p[1] > a[1] !== q[1] > a[1] && a[0] < ((q[0] - p[0]) * (a[1] - p[1])) / (q[1] - p[1]) + p[0]) inside = !inside;
           }
           if (inside) return true;
-          for (let j = 0; j < pts.length; j++) if (segDist(a, b, pts[j], pts[(j + 1) % pts.length]) < CLEAR) return true;
+          for (let j = 0; j < pts.length; j++) if (segDist(a, b, pts[j], pts[(j + 1) % pts.length]) < clear) return true;
         }
     return false;
+  }
+  // ---------- 走る線に近い建物(near)を建ててよいか ----------
+  // 道の中心から CLEAR より近い建物は、前はすべて外していた。細い道(幅4mほど)では、道の外にある最初の列の家まで外れて、
+  // 道ぞいが空き地のように見えていた。道の中心から NEAR_HARD より近い物は今も必ず外す(plateau-worker.js も同じ値)。
+  // その間の建物は、道の形(PLATEAU の道路の面と、測った道幅)がわかる所で、次をすべて満たすときだけ建てる:
+  //   1) 輪郭が道路の面(車道・交差点・歩道・島・区別のない道路)にかからない(軒の出の 0.3m は大目に見る)
+  //   2) 走る道の端から NEAR_EDGE m 以上外(端の外 0.35m に電柱が立つので、それに当たらない)
+  //   3) 自分が実際に走る線から NEAR_RIDE m 以上離れている(前後14mを1mごとに調べる。角で内側を通っても当たらない)
+  //   4) すぐ後ろから追うカメラ(乗り手の左 0.45m を通る)からも NEAR_CAM m 以上離れている。
+  //      家の2階のベランダは壁から 0.95m、玄関の庇は 0.66m 道へ出る。近すぎると、カメラがその下をかすめ、
+  //      ぼやけた壁と庇が画面の左半分をふさぐ
+  // 道の形がそろっていない所・測れない所では、前と同じく外す(nearReady)
+  const NEAR_HARD = 1.5, NEAR_EDGE = 0.6, NEAR_RIDE = 1.5, NEAR_CAM = 2.0;
+  const nearStat = { ok: 0, no: 0, nodata: 0 };
+  // 点を走る道(中心線)に投げる: { d: 線からの距離, al: ルート上の位置, lat: 横のずれ(左が正) }。近くに線がなければ null
+  function routeProj(x, z) {
+    let best = null;
+    const cx = Math.floor(x / 50), cz = Math.floor(z / 50);
+    for (let i = cx - 1; i <= cx + 1; i++)
+      for (let j = cz - 1; j <= cz + 1; j++)
+        for (const s of route.grid.get(i + ":" + j) || []) {
+          const a = route.xy[s], b = route.xy[s + 1], ex = b[0] - a[0], ez = b[1] - a[1], L = Math.hypot(ex, ez);
+          if (!L) continue;
+          const t = Math.max(0, Math.min(L, ((x - a[0]) * ex + (z - a[1]) * ez) / L)), d = Math.hypot(x - a[0] - (ex * t) / L, z - a[1] - (ez * t) / L);
+          if (!best || d < best.d) best = { d, al: route.cum[s] + t, lat: ((x - a[0]) * ez - (z - a[1]) * ex) / L };
+        }
+    return best;
+  }
+  // 点と多角形(輪郭 [[x, z], …])の距離。中なら 0
+  function polyDist(r, x, z) {
+    let inside = false, d = 1e9;
+    for (let j = 0, k = r.length - 1; j < r.length; k = j++) {
+      const p = r[j], q = r[k];
+      if (p[1] > z !== q[1] > z && x < ((q[0] - p[0]) * (z - p[1])) / (q[1] - p[1]) + p[0]) inside = !inside;
+      const vx = q[0] - p[0], vz = q[1] - p[1], L = vx * vx + vz * vz, t = L ? Math.max(0, Math.min(1, ((x - p[0]) * vx + (z - p[1]) * vz) / L)) : 0;
+      d = Math.min(d, Math.hypot(x - p[0] - vx * t, z - p[1] - vz * t));
+    }
+    return inside ? 0 : d;
+  }
+  // 道の形が、この建物を決めるのに足りるだけ読めているか: 1 = そろった、0 = 読みこみ中(待てばそろう)、-1 = そろわない
+  // 要る区画: 輪郭の点の区画と、前後 約80m の走る道の、中心線から左右16m(道幅を測る範囲)の区画。
+  // 道幅の値は、前後の測った値をならして決まる(ride ±48m、rideAt ±16m、走る線を調べる範囲 ±14m)。
+  // 一部の区画だけで決めると、道幅を狭く測って、道にかかる建物を建ててしまう
+  function nearReady(r) {
+    let res = 1, a0 = 1e9, a1 = -1e9;
+    const chk = (x, z) => {
+      const st = Roads.stateAt(x, z);
+      if (st !== "ok") res = Math.min(res, st === "wait" || st === "load" ? 0 : -1);
+    };
+    for (const p of r) {
+      chk(p[0], p[1]);
+      const q = routeProj(p[0], p[1]);
+      if (q) (a0 = Math.min(a0, q.al)), (a1 = Math.max(a1, q.al));
+    }
+    if (!(a1 >= a0)) return -1;
+    for (let a = Math.max(0, a0 - 80); a <= Math.min(route.length, a1 + 80) && res >= 0; a += 20) {
+      const p = at(a);
+      chk(p.x, p.z), chk(p.x + p.tz * 16, p.z - p.tx * 16), chk(p.x - p.tz * 16, p.z + p.tx * 16);
+    }
+    return res;
+  }
+  function nearOK(r) {
+    if (!r || r.length < 3) return false;
+    let cx = 0, cz = 0;
+    for (const p of r) (cx += p[0]), (cz += p[1]);
+    (cx /= r.length), (cz /= r.length);
+    if (nearReady(r) < 1) return false;
+    // 調べる点: 輪郭の点・辺の中点と、中心
+    const raw = [[cx, cz]];
+    for (let j = 0; j < r.length; j++) {
+      const p = r[j], q = r[(j + 1) % r.length];
+      raw.push(p, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]);
+    }
+    for (const [x, z] of raw) {
+      // 1) 道路の面にかからない(軒の出の分、中心へ 0.3m 寄せた所で調べる)
+      const dx = cx - x, dz = cz - z, L = Math.hypot(dx, dz), k = L > 0.9 ? 0.3 / L : 0;
+      if (Roads.kindAt(x + dx * k, z + dz * k) >= 0) return false;
+      // 2) 走る道の端から NEAR_EDGE m 以上外(軒の先で調べる)
+      const pr = routeProj(x, z);
+      if (!pr || pr.d > CLEAR + 6) continue;
+      const w = Roads.ride(pr.al);
+      if (!w) return false;
+      const hi = w.off + 0.9, lo = w.off + 0.9 - Math.min(w.W, 14); // 道の左端・右端(左が正。交差点で広すぎる幅は14mまで)
+      if (pr.lat > lo - NEAR_EDGE && pr.lat < hi + NEAR_EDGE) return false;
+    }
+    // 3) 自分が走る線から NEAR_RIDE m 以上・4) カメラの通り道から NEAR_CAM m 以上
+    const c = routeProj(cx, cz);
+    if (!c) return false;
+    let seen = 0;
+    for (let a = Math.max(0, c.al - 14); a <= Math.min(route.length, c.al + 14); a += 1) {
+      const q = rideAt(a);
+      if (!q || !q.r) continue;
+      seen++;
+      const p = lane(a, q.off);
+      if (polyDist(r, p.x, p.z) < NEAR_RIDE) return false;
+      const cm = lane(a, q.off + 0.45);
+      if (polyDist(r, cm.x, cm.z) < NEAR_CAM) return false;
+    }
+    return seen > 0;
+  }
+  // PLATEAU の建物の near(ワーカーが残した、走る線に近い建物)のうち、建ててはいけない物の形と細部を取り除く。
+  // 道の形が読みこみ中なら、そろうまで待つ(最大 約15秒。道の形は先読みしてあるので、ふつうはすぐそろう)。そろわなかった建物は、前と同じく外す
+  async function nearFilter(d) {
+    const nr = d.near, list = [];
+    for (let o = 0; o + 2 < nr.length; o += 3 + nr[o + 2] * 2) {
+      const r = [];
+      for (let j = 0; j < nr[o + 2]; j++) r.push([nr[o + 3 + j * 2], nr[o + 4 + j * 2]]);
+      list.push({ ax: nr[o], az: nr[o + 1], r });
+    }
+    if (!list.length) return;
+    for (let k = 0; k < 50 && list.some((b) => nearReady(b.r) === 0); k++) await new Promise((res) => setTimeout(res, 300));
+    const bad = new Map(); // 外す建物: 中心x → 中心z の並び(頂点の anc と同じ値)
+    const keep = []; // 建てる建物の輪郭: [種類 0, 足もとy, 選びの値, 点の数 n, x0, z0, … ](foot と同じ形)
+    let nb = 0, nd = 0;
+    for (const b of list) {
+      const rd = nearReady(b.r);
+      if (rd === 1 && nearOK(b.r)) {
+        keep.push(0, 0, 0, b.r.length);
+        for (const p of b.r) keep.push(p[0], p[1]);
+        continue;
+      }
+      rd === 1 ? nb++ : nd++;
+      const l = bad.get(b.ax);
+      l ? l.push(b.az) : bad.set(b.ax, [b.az]);
+    }
+    nearStat.ok += list.length - nb - nd;
+    nearStat.no += nb;
+    nearStat.nodata += nd;
+    // 建てる near の家も、塀・門を置く Yard に「ほかの建物」として入れる(種類 0 = 自分の塀は置かない)。
+    // 入れないと、うしろの列の家が「前は道まで空いている」と見て、この家を突きぬける塀を道の方へ置く
+    if (keep.length) {
+      const old = d.foot && d.foot.length ? d.foot : new Float32Array(0), f = new Float32Array(old.length + keep.length);
+      f.set(old), f.set(keep, old.length);
+      d.foot = f;
+    }
+    if (!nb && !nd) return;
+    const isBad = (x, z) => {
+      const l = bad.get(x);
+      return !!l && l.indexOf(z) >= 0;
+    };
+    // 形: 三角形ごと(3頂点とも同じ建物の anc)
+    for (const g of d.groups) {
+      const anc = g.anc, nv = anc ? anc.length / 3 : 0;
+      let w = 0;
+      for (let v = 0; v < nv; v += 3) {
+        if (isBad(anc[v * 3], anc[v * 3 + 2])) continue;
+        if (w !== v) {
+          g.pos.copyWithin(w * 3, v * 3, v * 3 + 9);
+          g.nor.copyWithin(w * 3, v * 3, v * 3 + 9);
+          g.uv.copyWithin(w * 2, v * 2, v * 2 + 6);
+          g.col.copyWithin(w * 3, v * 3, v * 3 + 9);
+          anc.copyWithin(w * 3, v * 3, v * 3 + 9);
+        }
+        w += 3;
+      }
+      if (w < nv) Object.assign(g, { pos: g.pos.slice(0, w * 3), nor: g.nor.slice(0, w * 3), uv: g.uv.slice(0, w * 2), col: g.col.slice(0, w * 3), anc: anc.slice(0, w * 3) });
+    }
+    // 細部(窓枠・ベランダ・室外機など): 1つぶん KIT_STRIDE 個の数。11・13番目がその建物の中心
+    if (d.inst && d.inst.length) {
+      const a = d.inst, n = Math.floor(a.length / KIT_STRIDE);
+      let w = 0;
+      for (let i = 0; i < n; i++) {
+        const o = i * KIT_STRIDE;
+        if (isBad(a[o + 11], a[o + 13])) continue;
+        if (w !== i) a.copyWithin(w * KIT_STRIDE, o, o + KIT_STRIDE);
+        w++;
+      }
+      if (w < n) d.inst = a.slice(0, w * KIT_STRIDE);
+    }
   }
   // ルート上の along(m)の位置と向き
   function at(along) {
@@ -2179,7 +2348,8 @@ const City = (() => {
         if (pts.length > 3 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
         if (pts.length < 3) continue;
         // 走る道の上に重なる建物は建てない(建物に当たらないように)。輪郭は取っておいて、地面の写真に写った屋根を舗装に見せる
-        if (onRoute(pts)) {
+        // 道の中心から CLEAR より近くても、道の外にあって走る線から離れている家は建てる(nearOK)
+        if (onRoute(pts) && (onRoute(pts, NEAR_HARD) || !nearOK(pts))) {
           bcut.push(pts);
           continue;
         }
@@ -2854,7 +3024,7 @@ const City = (() => {
   })();
   const Plateau = (() => {
     const IDX = typeof PLATEAU_INDEX !== "undefined" ? PLATEAU_INDEX : [];
-    let leaves = null, worker = null, waiting = new Map(), loaded = new Map(), queue = [], busy = 0, fails = 0, broken = false, prepared = null;
+    let leaves = null, worker = null, waiting = new Map(), loaded = new Map(), queue = [], busy = 0, nearWait = 0, fails = 0, broken = false, prepared = null;
     const R = () => (innerWidth < 900 ? 230 : 330); // 読む範囲(m)
     let keyBase = ""; // 保存のキーの頭(ルートの印と、ワーカーに渡した設定)
     const covers = (lat, lon) => !broken && IDX.some((c) => lon >= c[4] && lon <= c[6] && lat >= c[5] && lat <= c[7]);
@@ -3002,6 +3172,17 @@ const City = (() => {
         const t = loaded.get(L.key);
         if (t && plateauOn) {
           const THREE = T();
+          // 走る線に近い建物(near)のうち、道の面にかかる物・走る線に近すぎる物を取り除く。
+          // 道の形を待つ間も、ほかの区画は読み進める(枠を空けておく)
+          if (d.near && d.near.length) {
+            busy--, nearWait++;
+            pump();
+            try {
+              await nearFilter(d);
+            } finally {
+              busy++, nearWait--;
+            }
+          }
           // 写真(壁や屋根のテクスチャ)
           const texs = await Promise.all((d.images || []).map(toTexture));
           // 写真を描画の装置へ送るのは、1コマに1枚ずつ(まとめて送ると、その瞬間に画面が止まる)
@@ -3027,6 +3208,7 @@ const City = (() => {
           t.mesh = new THREE.Group();
           t.texs = texs.filter(Boolean);
           for (const g of d.groups) {
+            if (!g.pos || !g.pos.length) continue; // near を取り除いて空になった組
             if (g.kind === "p" && g.style != null) {
               // 写真のない建物: 外壁の種類ごと
               const geo = new THREE.BufferGeometry();
@@ -3158,7 +3340,7 @@ const City = (() => {
       prepare,
       // 走り出してよいか(ルートの最初の区画が出た/読めない/区画がない)
       ready: () => !plateauOn || broken || (leaves && (!leaves.length || [...loaded.values()].some((t) => t.state !== "load"))),
-      left: () => queue.length + busy,
+      left: () => queue.length + busy + nearWait,
       fails: () => fails,
       broken: () => broken,
     };
@@ -4126,10 +4308,11 @@ const City = (() => {
   const Roads = (() => {
     const IDX = typeof PLATEAU_ROADS !== "undefined" ? PLATEAU_ROADS : [];
     const Z = 16, NT = 2 ** Z, CELL = 20, STEP = 4;
-    const tl = new Map(); // "x:y" → { state, group, rect }
+    const tl = new Map(); // "x:y" → { state("wait"/"load"/"data"=形だけ読んだ/"ok"/"fail"), group, rect, polys, pre=先読み }
     const grid = new Map(); // 20m のマス → 多角形の一覧
     const raw = []; // ルートの STEP m ごとの { L, R, cross } (測れたところだけ)
     let queue = [], busy = 0, worker = null, fails = 0, visible = true, stripDirty = false, stripT = 0;
+    const preQ = [], preFail = new Map(); // 先読み(道の形だけ)を待つ区画 / 読めなかった区画 → もう一度読んでよい時刻
     const refurn = new Set(); // 道ばたの物を置き直す区画
     function refurnish(key) {
       const t = tl.get(key);
@@ -5923,8 +6106,16 @@ const City = (() => {
             if (dist < 160 && (!need.has(key) || need.get(key) > dist + Math.max(0, d))) need.set(key, dist + Math.max(0, d));
           }
       }
-      for (const key of need.keys()) if (!tl.has(key)) tl.set(key, { state: "wait" }), queue.push(key);
-      queue = queue.filter((k) => need.has(k) && tl.get(k).state === "wait");
+      for (const key of need.keys()) {
+        const t = tl.get(key);
+        if (!t) tl.set(key, { state: "wait" }), queue.push(key);
+        else if (t.state === "data" || (t.pre && t.state === "wait")) {
+          // 先読み(道の形だけ)の区画: 形を読み終えていれば、見た目だけ作る。まだなら、ふつうに読む
+          t.pre = false;
+          if (!queue.includes(key)) queue.push(key);
+        }
+      }
+      queue = queue.filter((k) => need.has(k) && (tl.get(k).state === "wait" || tl.get(k).state === "data"));
       queue.sort((a, b) => need.get(a) - need.get(b));
       // 通り過ぎた区画の見た目は片づける(道幅の値は残す)
       const p0 = at(along);
@@ -5938,56 +6129,41 @@ const City = (() => {
           t.group = null;
         }
       }
+      // 道の形だけの先読み: 見た目(道の面・白線・道ばたの物)を作る範囲より先も、走る道ぞい(中心線の左右16m)の区画は、
+      // 形と道幅だけ読んでおく(見た目は作らない)。建物の区画は 800m ほど先まで読むので、道の外の家を建ててよいかを、
+      // 道の形がそろってから決められるように(nearReady)
+      for (let d = ahead + 50; d <= ahead + 1000; d += 50) {
+        const p = at(along + d);
+        for (const s of [-16, 0, 16]) {
+          const key = keyAt(p.x + p.tz * s, p.z - p.tx * s);
+          if (!tl.has(key) && !(preFail.get(key) > performance.now())) tl.set(key, { state: "wait", pre: true }), preQ.push(key);
+        }
+      }
       pump();
+      pumpPre();
+    }
+    // (x, z) を含む区画(z16)の名前
+    function keyAt(x, z) {
+      const lat = route.lat0 - z / route.kz, lon = route.lon0 + x / route.kx;
+      return Math.floor(((lon + 180) / 360) * NT) + ":" + Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * NT);
+    }
+    // (x, z) を含む区画の道の形の読みこみの様子: "ok"(形を読めた。形の無い区画も)・"fail"・"wait"・"load"・undefined(読む予定がない)
+    function stateAt(x, z) {
+      const t = tl.get(keyAt(x, z));
+      return !t ? undefined : t.polys ? "ok" : t.state;
     }
     async function pump() {
       if (busy >= 2 || !queue.length) return;
       const key = queue.shift();
       const t = tl.get(key);
-      if (!t || t.state !== "wait") return pump();
+      if (!t || (t.state !== "wait" && t.state !== "data")) return pump();
+      const had = t.state === "data"; // 先読みで、道の形はもう読んである。見た目だけ作る
       t.state = "load";
       busy++;
       try {
-        const [x, y] = key.split(":").map(Number);
-        const lat = latOf(y + 0.5), lon = lonOf(x + 0.5);
-        const srcs = [];
-        for (const c of IDX)
-          for (const [u, b, mz, lod] of [[c[2], c[3], c[4], 2], [c[5], c[6], c[7], 1]]) {
-            if (!u || !b || lon < b[0] - 0.01 || lon > b[2] + 0.01 || lat < b[1] - 0.01 || lat > b[3] + 0.01) continue;
-            if (mz && mz < Z) continue;
-            srcs.push({ url: u.replace("{z}", Z).replace("{x}", x).replace("{y}", y), lod });
-          }
-        let polys = [];
-        if (srcs.length) {
-          startWorker();
-          const ask = (msg, tr) =>
-            new Promise((res) => {
-              const id = Math.random();
-              waiting.set(id, res);
-              worker.postMessage(Object.assign(msg, { id }), tr || []);
-            });
-          // 保存してある道の形があれば、それを読むだけ
-          const skey = ["r", Saved.proj(), Saved.hash(srcs.map((q) => q.lod + q.url).join("|"))].join("|");
-          let d = await ask({ type: "load", kind: "mvt", key: skey });
-          if (!d || d.miss || d.error || !d.polys) {
-            const bufs = [], flag = {};
-            for (const q of srcs) {
-              const buf = await get(q.url, flag);
-              if (buf) bufs.push({ buf, lod: q.lod });
-            }
-            // 元データが無い区画も、空の結果として保存する(次から問い合わせない)。通信の不調で取れなかったときは保存しない
-            d = await ask({ type: "mvt", bufs, z: Z, x, y, key: flag.soft ? null : skey }, bufs.map((b) => b.buf));
-          }
-          if (d.error) throw new Error(d.error);
-          d.saved ? Saved.stat.rHit++ : Saved.stat.rNew++;
-          polys = d.polys;
-        }
-        for (const p of polys) addPoly(p);
-        t.rect = tileRect(x, y);
-        t.polys = polys;
-        measureRect(t.rect);
+        if (!had) await readPolys(key, t);
         const rt0 = performance.now();
-        t.group = buildTile(polys, t.rect);
+        t.group = buildTile(t.polys, t.rect);
         Perf.span("道を作る", performance.now() - rt0);
         t.group.visible = visible;
         scene.add(t.group);
@@ -6007,6 +6183,71 @@ const City = (() => {
       }
       busy--;
       pump();
+      pumpPre();
+    }
+    // 先読み(道の形だけ)。ふつうの読みこみが空いているときに、1区画ずつ
+    let preBusy = false;
+    async function pumpPre() {
+      if (preBusy || busy || queue.length) return;
+      const key = preQ.shift();
+      if (key === undefined) return;
+      const t = tl.get(key);
+      if (!t || !t.pre || t.state !== "wait") return pumpPre();
+      t.state = "load";
+      preBusy = true;
+      try {
+        await readPolys(key, t);
+        t.state = "data";
+      } catch (e) {
+        // 読めなかった区画: 見た目を作るときに、もう一度読む。先読みは30秒あけてから
+        tl.delete(key);
+        preFail.set(key, performance.now() + 30000);
+      }
+      preBusy = false;
+      pump();
+      pumpPre();
+    }
+    // 区画(z16)の道の形を読む(保存した形があればそれを、なければ元データから)。道路の面を足して、道幅を測り直す
+    async function readPolys(key, t) {
+      const [x, y] = key.split(":").map(Number);
+      const lat = latOf(y + 0.5), lon = lonOf(x + 0.5);
+      const srcs = [];
+      for (const c of IDX)
+        for (const [u, b, mz, lod] of [[c[2], c[3], c[4], 2], [c[5], c[6], c[7], 1]]) {
+          if (!u || !b || lon < b[0] - 0.01 || lon > b[2] + 0.01 || lat < b[1] - 0.01 || lat > b[3] + 0.01) continue;
+          if (mz && mz < Z) continue;
+          srcs.push({ url: u.replace("{z}", Z).replace("{x}", x).replace("{y}", y), lod });
+        }
+      let polys = [];
+      if (srcs.length) {
+        startWorker();
+        const ask = (msg, tr) =>
+          new Promise((res) => {
+            const id = Math.random();
+            waiting.set(id, res);
+            worker.postMessage(Object.assign(msg, { id }), tr || []);
+          });
+        // 保存してある道の形があれば、それを読むだけ
+        const skey = ["r", Saved.proj(), Saved.hash(srcs.map((q) => q.lod + q.url).join("|"))].join("|");
+        let d = await ask({ type: "load", kind: "mvt", key: skey });
+        if (!d || d.miss || d.error || !d.polys) {
+          const bufs = [], flag = {};
+          for (const q of srcs) {
+            const buf = await get(q.url, flag);
+            if (buf) bufs.push({ buf, lod: q.lod });
+          }
+          // 元データが無い区画も、空の結果として保存する(次から問い合わせない)。通信の不調で取れなかったときは保存しない
+          d = await ask({ type: "mvt", bufs, z: Z, x, y, key: flag.soft ? null : skey }, bufs.map((b) => b.buf));
+        }
+        if (d.error) throw new Error(d.error);
+        d.saved ? Saved.stat.rHit++ : Saved.stat.rNew++;
+        polys = d.polys;
+      }
+      for (const p of polys) addPoly(p);
+      t.rect = tileRect(x, y);
+      t.polys = polys;
+      measureRect(t.rect);
+      rideMemo.clear(); // 測り直した道幅を、すぐ使う(覚えておいた古い値を使わない)
     }
     function update(along, dt) {
       // 置き直しは1コマに1区画まで
@@ -6030,6 +6271,7 @@ const City = (() => {
       mats,
       // ルート上の交差点の区間 [始まり, 終わり](m)
       crossings,
+      stateAt,
       left: () => queue.length + busy,
       refurnLeft: () => refurn.size,
       fails: () => fails,
@@ -19049,5 +19291,5 @@ void main() {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, menuBike, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate }), ride: (a) => Roads.ride(a) };
+  return { at, turnAhead, readTile, menuBike, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate, nearStat, nearOK }), ride: (a) => Roads.ride(a) };
 })();

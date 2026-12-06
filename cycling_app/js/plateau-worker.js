@@ -6,6 +6,8 @@
 // 出力: { id, groups: [{ kind: "t"(写真)/"c"(色つき)/"p"(色なし), img(写真の番号), pos, nor, uv, col }], images: [{ bitmap | bytes, mime }], names, n, skipped }
 //   foot: 建物の輪郭(凸包)。画面側で、戸建ての前のブロック塀・門を道の形に合わせて置くのに使う(下の build の foot を参照)
 //   cut: 走る道に重なって外した建物の輪郭(凸包)。画面側で、地面の航空写真に写ったその建物の屋根を、舗装に見せるのに使う
+//   near: 走る線から clear より近いが、NEAR_HARD よりは遠い建物(形は残してある)。画面側で、道の面にかからず走る線から
+//         離れているかを道の形で調べ、だめな物だけ形と細部を取り除く。[中心x, 中心z(=頂点の anc), 点の数 n, x0, z0, … ] を続ける
 //   inst: 建物の細部(窓枠・ベランダ・室外機など)の部品の置き方。1つぶん15個の数(下の KIT_* を参照)
 //   壁の写真つきの版(LOD2/3/4)は、写真をそのまま貼る(大きすぎる写真は texMax の幅に縮める)
 
@@ -22,6 +24,8 @@ const dracoGet = () =>
 
 let R = null; // 走るルート { xy, lat0, lon0, kx, kz, grid }
 let CLEAR = 3.5;
+// 走る線(道の中心)からこれより近い建物は、道の上にあると決めて必ず外す(m)。CLEAR までの間は「near」(画面側で決める)
+const NEAR_HARD = 1.5;
 let TEXMAX = 4096;
 let TERRAIN = false;
 
@@ -29,7 +33,7 @@ let TERRAIN = false;
 // 2回目からは、ここで保存した形を読むだけにして、展開と組み立てを飛ばす。読み書きはワーカーの中でやる(画面を止めない)。
 // 保存するのは PLATEAU から自前で組み立てた結果だけ。
 // ★ 出力の形式や作り方(建物・道の形に関わる所)を変えたら、SHAPE_VER を上げる。古い版の保存は使われず、消される。
-const SHAPE_VER = 5; // 5: 走る道に重なって外した建物の輪郭(cut)を出すようにした
+const SHAPE_VER = 6; // 5: 走る道に重なって外した建物の輪郭(cut)を出すようにした / 6: 走る線に近い建物を near として残す
 const SHAPE_MAX = 600 * 1048576; // 上限(約600MB)。超えたら、使っていない古い順に消す
 const Shapes = (() => {
   const PRE = "s" + SHAPE_VER + ":";
@@ -148,6 +152,7 @@ self.onmessage = async (e) => {
       if (out.inst) tr.push(out.inst.buffer);
       if (out.foot) tr.push(out.foot.buffer);
       if (out.cut) tr.push(out.cut.buffer);
+      if (out.near) tr.push(out.near.buffer);
       for (const im of out.images) tr.push(im.bitmap || im.bytes);
       self.postMessage(out, tr);
     } catch (err) {
@@ -192,6 +197,7 @@ self.onmessage = async (e) => {
       if (out.inst) tr.push(out.inst.buffer), (size += out.inst.byteLength);
       if (out.foot) tr.push(out.foot.buffer), (size += out.foot.byteLength);
       if (out.cut) tr.push(out.cut.buffer), (size += out.cut.byteLength);
+      if (out.near) tr.push(out.near.buffer), (size += out.near.byteLength);
       // 保存: 形と、写真のもとの画像(縮める前のバイト列)。配列を画面側へ渡す前に写し取らせる
       const raws = out.raws;
       delete out.raws;
@@ -412,13 +418,17 @@ function build(parts, center, bt, raw) {
     if (z > bz1[b]) bz1[b] = z;
   }
   // 2) 走る道に重なる建物を外す(建物の輪郭=頂点の凸包に、道の線が入る/近すぎる)
+  //    道の中心から NEAR_HARD より近いものだけ、ここで外す。CLEAR までの間(near)は形を残し、画面側が道の形を見て決める
+  //    (前は CLEAR より近いものを全部外していたので、細い道では道ぞいの最初の列の家が、道の外にあっても建たなかった)
   const pts = Array.from({ length: NB }, () => []);
   for (let i = 0; i < total; i++) pts[B[i]].push(P[i * 3], P[i * 3 + 2]);
-  const skip = new Uint8Array(NB);
+  const skip = new Uint8Array(NB), near = new Uint8Array(NB);
   let skipped = 0;
   for (let b = 0; b < NB; b++) {
     if (!pts[b].length) continue;
-    if (onRoute(pts[b], bx0[b], bx1[b], bz0[b], bz1[b])) (skip[b] = 1), skipped++;
+    const d = routeDist(pts[b], bx0[b], bx1[b], bz0[b], bz1[b]);
+    if (d < NEAR_HARD) (skip[b] = 1), skipped++;
+    else if (d < CLEAR) near[b] = 1;
   }
   // 3) 三角形ごとに書き出す。写真つきは写真の座標、色つきはその色、色なしは壁に窓の模様・屋根は暗い色
   const groups = new Map();
@@ -1106,7 +1116,7 @@ function build(parts, center, bt, raw) {
   // 戸建ての前の塀・門扉は、道の形(画面側にしかない)を見て置くので、ここでは輪郭だけ渡す
   const FT = [];
   for (let b = 0; b < NB; b++) {
-    if (skip[b] || !pts[b].length) continue;
+    if (skip[b] || near[b] || !pts[b].length) continue; // near は画面側で外すことがあるので、塀・門は置かない
     const h = hull(pts[b]);
     if (h.length < 3) continue;
     const w = bx1[b] - bx0[b], d = bz1[b] - bz0[b], hh = maxY[b] - minY[b];
@@ -1117,15 +1127,21 @@ function build(parts, center, bt, raw) {
   // 走る道に重なって外した建物の輪郭(凸包): [点の数 n, x0, z0, … ] を建物ごとに続ける。
   // 建物は建てないが、地面の航空写真にはその屋根が写っている(道ぞいに、屋根の絵が地面にべったり貼られて見える)。
   // 画面側で、この輪郭の所の写真を、舗装(コンクリート)に置きかえる
-  const CUT = [];
+  // near の建物も入れる(建てるときは建物の下になって見えない。外すときは舗装に見える)
+  const CUT = [], NEAR = [];
   for (let b = 0; b < NB; b++) {
-    if (!skip[b] || !pts[b].length) continue;
+    if (!(skip[b] || near[b]) || !pts[b].length) continue;
     const h = hull(pts[b]);
     if (h.length < 3) continue;
     CUT.push(h.length);
     for (const q of h) CUT.push(q[0], q[1]);
+    // near: 頂点の anc と同じ式の中心(画面側で、この値の頂点・細部を取り除く)
+    if (near[b]) {
+      NEAR.push((bx0[b] + bx1[b]) / 2, (bz0[b] + bz1[b]) / 2, h.length);
+      for (const q of h) NEAR.push(q[0], q[1]);
+    }
   }
-  return { groups: out, inst: new Float32Array(INST), foot: new Float32Array(FT), cut: new Float32Array(CUT), names: lm, n: NB - skipped, skipped, hc, feet, terrain: TERRAIN };
+  return { groups: out, inst: new Float32Array(INST), foot: new Float32Array(FT), cut: new Float32Array(CUT), near: new Float32Array(NEAR), names: lm, n: NB - skipped, skipped, hc, feet, terrain: TERRAIN };
 }
 
 // 細部の部品の番号(city.js の KIT と同じ並び)。1つぶんの書き出し: [部品, x, y, z, 向き, 大きさx, y, z, 色r, g, b, 建物の中心x, 足もとy, 中心z, fl]
@@ -1174,13 +1190,15 @@ function segDist(a, b, c, d) {
   if (cr(a, b, c) * cr(a, b, d) < 0 && cr(c, d, a) * cr(c, d, b) < 0) return 0;
   return Math.min(pd(a, c, d), pd(b, c, d), pd(c, a, b), pd(d, a, b));
 }
-function onRoute(flat, x0, x1, z0, z1) {
+// 建物の輪郭(凸包)と走る線(道の中心)の距離。線の点が建物の中なら 0。CLEAR より遠い所は調べない(Infinity)
+function routeDist(flat, x0, x1, z0, z1) {
   const segs = new Set();
   for (let x = Math.floor((x0 - CLEAR) / 50); x <= Math.floor((x1 + CLEAR) / 50); x++)
     for (let z = Math.floor((z0 - CLEAR) / 50); z <= Math.floor((z1 + CLEAR) / 50); z++) for (const i of R.grid.get(x + ":" + z) || []) segs.add(i);
-  if (!segs.size) return false;
+  if (!segs.size) return Infinity;
   const h = hull(flat);
-  if (h.length < 3) return false;
+  if (h.length < 3) return Infinity;
+  let best = Infinity;
   for (const i of segs) {
     const a = R.xy[i], b = R.xy[i + 1];
     // 道の点が建物の中
@@ -1193,11 +1211,11 @@ function onRoute(flat, x0, x1, z0, z1) {
           break;
         }
       }
-      if (inside) return true;
+      if (inside) return 0;
     }
-    for (let j = 0; j < h.length; j++) if (segDist(a, b, h[j], h[(j + 1) % h.length]) < CLEAR) return true;
+    for (let j = 0; j < h.length; j++) best = Math.min(best, segDist(a, b, h[j], h[(j + 1) % h.length]));
   }
-  return false;
+  return best;
 }
 
 // ---------- 道路(PLATEAU 交通モデルの MVT) ----------
