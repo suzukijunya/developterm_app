@@ -18933,7 +18933,7 @@ void main() {
       <p>${first ? "ライバルより先にゴール" : "ライバルが先にゴール"} ・ ${m}分${sec}秒 ・ ${(route.length / 1000).toFixed(1)}km ・ 平均 ${((route.length / Math.max(1, s.t)) * KMH).toFixed(1)}km/h</p>
       ${rc ? "" : `<p>LP ${v.you} − ${v.opp}(${v.wins}勝 ${v.losses}敗 / ${v.turns}ターン)</p>`}
       <p>ライドの得点 ${Traffic.score().toLocaleString()} ・ 抜いた人 ${Traffic.passed()}</p>
-      <button class="btn start" id="ct-again">もう一度</button> ${rc ? '<a class="btn sub" href="race.html">コース・バイクを選び直す</a> <a class="btn sub" href="city.html">シティデュエルへ</a> ' : ""}<a class="btn sub" href="index.html">アプリに戻る</a></div>`;
+      <button class="btn start" id="ct-again">もう一度</button> ${rc ? '<a class="btn sub" href="race.html">コース・バイクを選び直す</a> ' : ""}<a class="btn sub" href="index.html">アプリに戻る</a></div>`;
     // レースは、同じコースでスタートの列からやり直す(ページを読み直さない)。デュエルは、これまでどおり読み直す
     $("ct-again").onclick = () => (rc ? Race.restart() : location.reload());
     Bgm.stop();

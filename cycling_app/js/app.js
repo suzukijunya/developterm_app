@@ -989,10 +989,10 @@
         ${tab("ride", "🚴", ride ? "走行中" : "走る")}
         ${tab("history", "📋", "記録")}
         <a class="tab" href="garage.html"><span>🔧</span>ガレージ</a>
-        <a class="tab" href="city.html"><span>🏙️</span>シティ</a>
         <a class="tab" href="race.html"><span>🏁</span>レース</a>
         ${tab("settings", "⚙️", "設定")}`;
-    const TABI = { ride: 0, history: 1, settings: 5 };
+    // タブの並び(下線の位置)。シティデュエルのタブは 2026-12-07 に外した(レースに一本化)
+    const TABI = { ride: 0, history: 1, settings: 4 };
     document.getElementById("tabink").style.setProperty("--x", TABI[view] || 0);
     renderMarquee();
     bind();
@@ -1227,19 +1227,13 @@
     return list.map((f) => `${f.name} ${(kcal / f.kcal).toFixed(1)}${f.unit}分`).join(" / ");
   }
 
-  // 設定(シティデュエルの声): 音声パックと、声優っぽい声(OpenAI の音声AI)。キーと声の選択はこの端末だけに保存し、同期しない
+  // 設定(声): 声優っぽい声(OpenAI の音声AI)。キーと声の選択はこの端末だけに保存し、同期しない
+  // (シティデュエルのセリフの音声パックは、シティデュエルを外したときに一緒に外した。2026-12-07)
   function aiVoiceHtml() {
     if (typeof AIVoice === "undefined") return "";
     const o = AIVoice.opts();
     const sel = (id, v) => `<select id="${id}">${AIVoice.VOICES.map((x) => `<option value="${x}" ${x === v ? "selected" : ""}>${x}</option>`).join("")}</select>`;
-    const pm = AIVoice.packMeta();
-    const pack = `<div class="field ai-voice"><span>🎤 アニメ声の音声パック(AivisSpeech・無料)<small>Mac で AivisSpeech(無料のアニメ調AI音声)を使って、シティデュエルのセリフを全部まとめて作り、スマホに読み込みます。叫ぶセリフはテンション高めの声、溜めるセリフは落ち着いた声で作ります。読み込んだ声はオフラインでも鳴ります</small></span>
-      <p class="small" id="pack-meta">${pm ? `読み込み済み: ${pm.count}セリフ(自分: ${esc(pm.voices.you || "?")} / ライバル: ${esc(pm.voices.opp || "?")})` : "まだ読み込んでいません"}</p>
-      <ol class="small pack-steps"><li>Mac で AivisSpeech を起動する(声は AivisHub で「男性」「少年」などで探して入れる)</li><li>このアプリを Mac のブラウザで開き、下のボタンで作成スクリプトをダウンロード</li><li>ターミナルで <code>python3 ~/Downloads/make_voicepack.py</code> を実行し、声の番号を選ぶ</li><li>できた <code>ridecalorie_voicepack.zip</code> をスマホに送り、下の「読み込む」で選ぶ</li></ol>
-      <div class="ai-voice-row"><button class="link" type="button" id="pack-script">📥 Mac用の作成スクリプト</button><label class="link">📂 音声パックを読み込む<input type="file" accept=".zip,application/zip" id="pack-file" hidden /></label></div>
-      ${pm ? `<div class="ai-voice-row"><button class="link" type="button" data-pack-test="you">🔊 自分の声</button><button class="link" type="button" data-pack-test="opp">🔊 ライバルの声</button><button class="link" type="button" id="pack-clear">パックを消す</button></div>` : ""}
-      <p class="small" id="pack-status"></p></div>`;
-    return pack + `<div class="field ai-voice"><span>🎙️ 声優っぽい声(OpenAI)<small>OpenAIの音声AIで、セリフごとに「叫ぶ」「溜める」の演技をつけ、自分(熱血の主人公)とライバル(クールな敵)で声を分けます。作った声はこの端末に保存して使い回すので、同じセリフの2回目からは料金も通信もかかりません。間に合わないときや圏外では、いつもの読み上げになります。APIキーはこの端末の中だけに保存し、同期しません</small></span>
+    return `<div class="field ai-voice"><span>🎙️ 声優っぽい声(OpenAI)<small>OpenAIの音声AIで、セリフごとに「叫ぶ」「溜める」の演技をつけ、自分(熱血の主人公)とライバル(クールな敵)で声を分けます。作った声はこの端末に保存して使い回すので、同じセリフの2回目からは料金も通信もかかりません。間に合わないときや圏外では、いつもの読み上げになります。APIキーはこの端末の中だけに保存し、同期しません</small></span>
       <label class="check"><input type="checkbox" id="tts-on" ${o.on ? "checked" : ""} /><span>使う</span></label>
       <input type="password" id="tts-key" placeholder="OpenAIのAPIキー(sk-…)" autocomplete="off" value="${AIVoice.key() ? "••••••••" : ""}" />
       <div class="ai-voice-row"><label>自分 ${sel("tts-you", o.you)}</label><button class="link" type="button" data-tts-test="you">🔊 試す</button></div>
@@ -1247,190 +1241,9 @@
       <div class="ai-voice-row"><small id="tts-count"></small><button class="link" type="button" id="tts-clear">保存した声を消す</button></div>
       <p class="small" id="tts-status"></p></div>`;
   }
-  // 音声パックに入れるセリフは、シティデュエルのカードの名前と口上(battle.js・board.js)から数え上げる。
-  // サイコンではふだん使わないので、作成スクリプトを作るとき・ライバルの声を試すときにだけ読み込む
-  let duelDataLoading = null;
-  function loadDuelData() {
-    const need = [
-      ["cardgen", () => typeof CardGen !== "undefined"],
-      ["battle", () => typeof Battle !== "undefined"],
-      ["board", () => typeof Board !== "undefined"],
-    ];
-    if (need.every(([, have]) => have())) return Promise.resolve();
-    if (!duelDataLoading) {
-      const load = ([name, have]) =>
-        have()
-          ? Promise.resolve()
-          : new Promise((ok, ng) => {
-              const el = document.createElement("script");
-              el.src = `js/${name}.js?v=${APP_VERSION}`;
-              el.onload = ok;
-              el.onerror = () => (el.remove(), ng(new Error("カードのデータを読み込めませんでした。電波のよい場所で、もう一度試してください")));
-              document.head.appendChild(el);
-            });
-      duelDataLoading = need.reduce((p, n) => p.then(() => load(n)), Promise.resolve()).finally(() => (duelDataLoading = null));
-    }
-    return duelDataLoading;
-  }
-
-  // AivisSpeech で音声パックを作る Python スクリプト(セリフの一覧を中に入れて渡す)。先に loadDuelData() を済ませておく
-  function voicepackScript() {
-    const lines = DuelLines.all();
-    const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(lines))));
-    return `#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""ライドカロリー: シティデュエルの音声パックを AivisSpeech で作る(${lines.length}セリフ)
-使い方:
-  1. Mac で AivisSpeech を起動しておく(声のモデルは AivisHub から入れておく)
-  2. ターミナルで: python3 ~/Downloads/make_voicepack.py
-  3. できた ridecalorie_voicepack.zip をスマホに送り、アプリの設定 → 音声パックを読み込む
-"""
-import base64, json, os, re, sys, urllib.parse, urllib.request, zipfile
-
-ENGINE = os.environ.get("AIVIS_URL", "http://127.0.0.1:10101")
-LINES = json.loads(base64.b64decode("${b64}").decode("utf-8"))
-
-def call(path, params=None, body=None, method="POST"):
-    url = ENGINE + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    data = json.dumps(body).encode("utf-8") if body is not None else (b"" if method == "POST" else None)
-    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=180) as r:
-        return r.read()
-
-try:
-    speakers = json.loads(call("/speakers", method="GET"))
-except Exception as e:
-    print("AivisSpeech につながりません。AivisSpeech を起動してから、もう一度実行してください。(%s)" % e)
-    sys.exit(1)
-
-styles = []
-for sp in speakers:
-    for st in sp.get("styles", []):
-        styles.append((sp["name"], st["name"], st["id"], sp))
-if not styles:
-    print("声のモデルが入っていません。AivisHub から声を入れてください。")
-    sys.exit(1)
-print("インストールされている声:")
-for i, (n, s, _id, _sp) in enumerate(styles, 1):
-    print("  %3d. %s / %s" % (i, n, s))
-
-def ask(label):
-    while True:
-        v = input("%sの番号: " % label).strip()
-        if v.isdigit() and 1 <= int(v) <= len(styles):
-            return styles[int(v) - 1]
-        print("一覧の番号で選んでください")
-
-you = ask("自分(熱血の主人公)の声")
-opp = ask("ライバル(クールな敵)の声")
-
-SHOUT = re.compile(r"(怒|熱|叫|元気|テンション|喜|楽|ハイ|強|興奮)")
-LOW = re.compile(r"(悲|ささや|囁|落ち着|クール|静|低|シリアス|真剣|ダウナー)")
-def style_for(choice, tone):
-    sid, sp = choice[2], choice[3]
-    rx = SHOUT if tone == "shout" else LOW if tone == "low" else None
-    if rx:
-        for st in sp.get("styles", []):
-            if rx.search(st["name"]):
-                return st["id"]
-    return sid
-
-PARAMS = {
-    "shout": {"speedScale": 1.08, "intonationScale": 1.6, "tempoDynamicsScale": 1.3, "volumeScale": 1.15, "prePhonemeLength": 0.05},
-    "low": {"speedScale": 0.9, "intonationScale": 1.15, "tempoDynamicsScale": 1.1, "prePhonemeLength": 0.25},
-    "": {"speedScale": 1.0, "intonationScale": 1.3, "tempoDynamicsScale": 1.2},
-}
-
-out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ridecalorie_voicepack.zip")
-manifest = {"version": 1, "engine": "AivisSpeech", "voices": {"you": "%s / %s" % (you[0], you[1]), "opp": "%s / %s" % (opp[0], opp[1])}, "lines": []}
-ok = 0
-with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as z:
-    for i, (text, side, tone) in enumerate(LINES, 1):
-        sid = style_for(you if side == "you" else opp, tone or "")
-        try:
-            q = json.loads(call("/audio_query", {"text": text, "speaker": sid}))
-            for k, v in PARAMS.get(tone or "", PARAMS[""]).items():
-                if k in q:
-                    q[k] = v
-            if "outputSamplingRate" in q:
-                q["outputSamplingRate"] = 24000
-            if "outputStereo" in q:
-                q["outputStereo"] = False
-            wav = call("/synthesis", {"speaker": sid}, q)
-        except Exception as e:
-            print("  x %s (%s)" % (text, e))
-            continue
-        name = "%04d.wav" % i
-        z.writestr(name, wav)
-        manifest["lines"].append({"side": side, "text": text, "file": name})
-        ok += 1
-        print("  [%d/%d] %s" % (i, len(LINES), text))
-    z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
-print("")
-print("できました: %s (%dセリフ)" % (out_path, ok))
-print("このファイルをスマホに送って(AirDrop など)、アプリの 設定 → 音声パックを読み込む で選んでください。")
-`;
-  }
-
   function bindAiVoice() {
     if (typeof AIVoice === "undefined") return;
     const $ = (id) => document.getElementById(id);
-    const pstatus = (t) => $("pack-status") && ($("pack-status").textContent = t);
-    const ps = $("pack-script");
-    if (ps)
-      ps.addEventListener("click", async () => {
-        try {
-          await loadDuelData();
-        } catch (e) {
-          return pstatus(e.message || String(e));
-        }
-        const blob = new Blob([voicepackScript()], { type: "text/x-python" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = "make_voicepack.py";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-        pstatus("ダウンロードしました。Mac のターミナルで python3 ~/Downloads/make_voicepack.py を実行してください");
-      });
-    const pf = $("pack-file");
-    if (pf)
-      pf.addEventListener("change", async () => {
-        const f = pf.files && pf.files[0];
-        pf.value = "";
-        if (!f) return;
-        pstatus("読み込んでいます…");
-        try {
-          const n = await AIVoice.importPack(f, (i, all) => pstatus(`読み込んでいます… ${i}/${all}`));
-          pstatus(`${n}セリフを読み込みました`);
-          render();
-        } catch (e) {
-          pstatus("読み込めませんでした: " + (e.message || e));
-        }
-      });
-    app.querySelectorAll("[data-pack-test]").forEach((b) =>
-      b.addEventListener("click", async () => {
-        AIVoice.unlock(); // 音は、ボタンを押したその場で鳴らせるようにしておく(このあとの読み込みを待つと鳴らせなくなる)
-        try {
-          let l = DuelLines.myDraw();
-          if (b.dataset.packTest === "opp") {
-            await loadDuelData();
-            l = DuelLines.aceCall(Battle.SYNCHROS.opp[0].name, "opp");
-          }
-          await AIVoice.testPack(l[1], l[0]);
-        } catch (e) {
-          pstatus(e.message || String(e));
-        }
-      })
-    );
-    const pc = $("pack-clear");
-    if (pc)
-      pc.addEventListener("click", async () => {
-        if (!confirm("読み込んだ音声パックを消しますか?")) return;
-        await AIVoice.clearPack();
-        render();
-      });
     const status = (t) => $("tts-status") && ($("tts-status").textContent = t);
     const count = () => AIVoice.cacheCount().then((n) => $("tts-count") && ($("tts-count").textContent = `保存した声 ${n}件`));
     count();
@@ -1868,14 +1681,12 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
           </select></label>
 
         <h2>あそび</h2>
-        <a class="btn sub" href="city.html" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">🏙️ シティデュエル(実際の街を3Dで走る・家で遊ぶ)</a>
         <a class="btn sub" href="race.html" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px">🏁 レース(実際の街で8人のロードバイクレース・家で遊ぶ)</a>
-        <p class="hint"><a href="cards.html">🃏 カード図鑑(10,000枚)を見る・デッキを選ぶ</a></p>
 
-        <h2>シティデュエルの設定</h2>
-        <p class="hint">シティデュエルで聞こえる声と、盤面に出るデュエリストの姿です。走行の記録と音声案内には関係しません</p>
+        <h2>声とデュエリスト</h2>
+        <p class="hint">レースで聞こえる声と、ガレージに出るデュエリストの姿です。走行の記録と音声案内には関係しません</p>
         ${aiVoiceHtml()}
-        <div class="field duelist-field"><span>デュエリスト<small>本物の人体モデルから撮った5人と、イラストから選べます。相手は、同じ人の青く透けた姿で出ます</small></span>
+        <div class="field duelist-field"><span>デュエリスト<small>本物の人体モデルから撮った5人と、イラストから選べます</small></span>
           <div class="duelist-choices" id="duelist-choices">${DuelFx.DUELISTS.map((d) => `<button type="button" class="duelist-opt ${DuelFx.duelistId() === d.id ? "on" : ""}" data-duelist="${d.id}"><img src="${DuelFx.duelistSrc(d.id)}" alt="" loading="lazy" /><small>${d.name}</small></button>`).join("")}<button type="button" class="duelist-opt ${DuelFx.duelistId() === 0 ? "on" : ""}" data-duelist="0"><span class="duelist-ill" id="duelist-ill"></span><small>イラスト</small></button></div></div>
         <div class="field duelist-field"><span>自分の画像を使う<small>自分の写真など、使ってよい画像を選ぶと、上のデュエリストの代わりに出ます(この端末の中だけに保存)</small></span>
           <div class="duelist-pick"><span class="duelist-prev" id="duelist-prev"></span>
@@ -2324,7 +2135,7 @@ print("このファイルをスマホに送って(AirDrop など)、アプリの
 
   // ホーム画面に追加したアプリは古いファイルを使い続けることがあるので、
   // 起動時と画面に戻ったときに最新のバージョンを確認し、新しければ読み込み直す(走行中はしない)
-  const APP_VERSION = "2027.1.117";
+  const APP_VERSION = "2027.1.118";
   async function checkUpdate() {
     try {
       const res = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
