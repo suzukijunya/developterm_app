@@ -3811,8 +3811,12 @@ const View3D = (() => {
   }
 
   // ---------- 毎フレーム ----------
+  // ほかの画面(相棒の3D: monview.js)が上をおおっている間は、描くのを休む
+  let held = false;
+  const hold = (on) => void (held = !!on);
   function loop() {
     raf = requestAnimationFrame(loop);
+    if (held) return void (lastT = performance.now());
     const now = performance.now();
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now;
@@ -4373,5 +4377,5 @@ const View3D = (() => {
     if (renderer) renderer.dispose();
   }
 
-  return { setPhotoBike, bikeObj: () => bikeGroup, headless, bakeRider, eyeWorld, hideHead, fitBike, tick, poseAt, hasRig, wheelRadius, partIcons, setScan, updateScan, hasScan, startMovie, stopMovie, partBox, equipFx, setPhotoreal, onClerk, waveClerk, create, setModel, setRider, setFlow, setPedaling, setExploded, highlight, clearHighlight, animateMount, setView, resize, dispose };
+  return { hold, setPhotoBike, bikeObj: () => bikeGroup, headless, bakeRider, eyeWorld, hideHead, fitBike, tick, poseAt, hasRig, wheelRadius, partIcons, setScan, updateScan, hasScan, startMovie, stopMovie, partBox, equipFx, setPhotoreal, onClerk, waveClerk, create, setModel, setRider, setFlow, setPedaling, setExploded, highlight, clearHighlight, animateMount, setView, resize, dispose };
 })();

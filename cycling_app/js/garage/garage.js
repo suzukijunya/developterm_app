@@ -829,7 +829,6 @@
       ["parts", "🧰 パーツ"],
       ["fit", "🧍 フィッティング"],
       ["mon", "🐉 モンスター"],
-      ["yt", "📺 動画"],
     ];
     document.getElementById("tabs").innerHTML = T.map(([id, label]) => `<button class="g-tab ${tab === id ? "on" : ""}" data-tab="${id}">${label}</button>`).join("");
   }
@@ -1701,8 +1700,10 @@
           : { kind: "monster", name: "相手(共通)", icon: sl.icon, attr: "闇", type: "共通" };
       const text = c ? p.text || "" : sl.id === "*you" ? "上で決めていない自分の相棒が、全部この姿になる。" : "相手の相棒が、全部この姿になる。";
       const face = TCard.html(cc, sl.id === "*opp" ? "opp" : "you", { kind: c ? p.kind || "effect" : sl.id === "*opp" ? "opp" : "normal", art, artExtra: busy, text, race: true });
+      // カードを押すと3Dで見る(組み立ての姿がある相棒と、GLB を入れたカード)
+      const view = typeof MonView !== "undefined" && MonView.can(sl.id);
       return `<div class="tc-wrap ${has ? "has" : ""}">
-        ${face}
+        ${view ? `<div class="tc-view" data-mon-view="${esc(sl.id)}" role="button" tabindex="0" title="押すと3Dで見られます" aria-label="${esc(cc.name)}を3Dで見る">${face}</div>` : face}
         <div class="tc-btns"><label class="g-chip2 g-file">📂 GLB<input type="file" accept=".glb,model/gltf-binary" data-mon-file="${esc(sl.id)}" hidden /></label>
           ${has ? `<button class="g-chip2" data-mon="rot" data-mon-id="${esc(sl.id)}">↻</button><button class="g-chip2 ${meta && meta.flip ? "on" : ""}" data-mon="flip" data-mon-id="${esc(sl.id)}">⇅</button><button class="g-chip2" data-mon="del" data-mon-id="${esc(sl.id)}">🗑</button>` : ""}</div>
         ${meta && !has ? `<small class="tc-note">この端末にはファイルがありません</small>` : ""}
@@ -1710,7 +1711,7 @@
       </div>`;
     }).join("");
     return `<section class="card g-mons"><h2>🐉 レースの相棒 <span class="g-total">${nMon}体${n ? `・自分のモデル ${n}` : ""}</span></h2>
-      <p class="muted small">レースデュエルで、自転車の上を飛んでついてくる相棒です(第2弾で登場)。「📂 GLB」で好きな3Dモデルにも替えられます(↻ 90°回す・⇅ 上下を返す。ファイルはこの端末だけ)。</p>
+      <p class="muted small">レースデュエルで、自転車の上を飛んでついてくる相棒です(第2弾で登場)。<b>カードを押すと、3Dで回して見られます。</b>「📂 GLB」で好きな3Dモデルにも替えられます(↻ 90°回す・⇅ 上下を返す。ファイルはこの端末だけ)。</p>
       ${monUi.status ? `<p class="notice warn small">${esc(monUi.status)}</p>` : ""}
       <div class="tc-grid">${cards}</div>
     </section>`;
@@ -1719,76 +1720,6 @@
 
   // ---------- いまの設計思想とトレンド(チャットでまとめた内容。ガレージの上に出す) ----------
   const TREND_KEY = "cycling_trend_open";
-  // ---------- 📺 動画: YouTube で伸びているロードバイクの動画 ----------
-  const YTV = "cycling_yt_view";
-  const ytView = () => {
-    try {
-      return Object.assign({ span: 30, shorts: true, sort: "perDay" }, JSON.parse(localStorage.getItem(YTV) || "{}"));
-    } catch (e) {
-      return { span: 30, shorts: true, sort: "perDay" };
-    }
-  };
-  const nfmt = (n) => (n >= 1e4 ? (n / 1e4).toFixed(n >= 1e5 ? 0 : 1) + "万" : n.toLocaleString());
-  function ytHtml() {
-    if (typeof YT === "undefined") return "";
-    const v = ytView(), c = YT.cached(), k = YT.key();
-    const keyForm = `<details class="card yt-key" ${k ? "" : "open"}><summary>YouTube の APIキー${k ? "(設定済み)" : ""}</summary>
-      <p class="muted small">Google Cloud でプロジェクトを作り、「YouTube Data API v3」を有効にして APIキーを作ります(無料。1日の上限の範囲で使います)。キーは「HTTPリファラー」で suzukijunya.github.io に制限しておくと安全です。キーはこの端末にだけ保存し、同期しません。</p>
-      <div class="g-plan-btns"><input type="password" id="yt-key" placeholder="AIza..." autocomplete="off" style="flex:1;min-width:200px" /><button class="btn sub" id="yt-key-save" type="button">保存して探す</button>${k ? '<button class="link" id="yt-key-del" type="button">キーを消す</button>' : ""}</div>
-    </details>`;
-    if (!k) return `<section class="card"><h2>📺 伸びているロードバイク動画</h2><p class="muted small">アプリを開いたとき(同期でログインしている状態)に、YouTube で最近いちばん再生が伸びているロードバイクの動画を探し直して、ここに並べます。</p></section>` + keyForm;
-    let items = (c && c.items) || [];
-    const now = Date.now();
-    items = items.filter((x) => now - x.pub <= v.span * 864e5 && (v.shorts || x.sec > 60));
-    items.sort((a, b) => (v.sort === "views" ? b.views - a.views : b.perDay - a.perDay));
-    const age = c && c.t ? Math.round((now - c.t) / 60000) : null;
-    const chip = (key, val, label) => `<button class="chip ${v[key] === val ? "on" : ""}" data-ytv="${key}" data-val="${val}" type="button">${label}</button>`;
-    return `<section class="card yt">
-      <h2>📺 伸びているロードバイク動画</h2>
-      <div class="yt-bar">${chip("span", 7, "今週")}${chip("span", 30, "今月")}<span class="yt-sep"></span>${chip("sort", "perDay", "伸び(1日あたり)")}${chip("sort", "views", "再生回数")}<span class="yt-sep"></span>${chip("shorts", true, "ショートも")}${chip("shorts", false, "ショートなし")}
-        <button class="btn sub yt-re" id="yt-re" type="button" ${YT.busy() ? "disabled" : ""}>${YT.busy() ? "探しています…" : "探し直す"}</button></div>
-      <p class="muted small">${age == null ? "まだ探していません" : `${age < 1 ? "さっき" : age < 60 ? age + "分前に" : Math.round(age / 60) + "時間前に"}探した結果`}・${items.length}本${c && c.error ? ` ・<span class="yt-err">前回は失敗: ${esc(c.error)}</span>` : ""}</p>
-      <div class="yt-list">${items
-        .slice(0, 40)
-        .map(
-          (x, i) => `<a class="yt-item" href="https://www.youtube.com/watch?v=${encodeURIComponent(x.id)}" target="_blank" rel="noopener">
-          <span class="yt-th"><img src="${esc(x.img)}" alt="" loading="lazy" /><em>${x.sec <= 60 ? "ショート" : Math.floor(x.sec / 60) + ":" + String(x.sec % 60).padStart(2, "0")}</em><b>${i + 1}</b></span>
-          <span class="yt-tx"><strong>${esc(x.title)}</strong><small>${esc(x.ch)}</small><span class="yt-st"><b>${nfmt(x.perDay)}回/日</b> ・ ${nfmt(x.views)}回 ・ ${Math.max(1, Math.round((now - x.pub) / 864e5))}日前</span></span></a>`
-        )
-        .join("")}</div>
-    </section>` + keyForm;
-  }
-  function bindYt(panel) {
-    const save = (patch) => {
-      try {
-        localStorage.setItem(YTV, JSON.stringify(Object.assign(ytView(), patch)));
-      } catch (e) {}
-      renderPanel();
-    };
-    panel.querySelectorAll("[data-ytv]").forEach((b) =>
-      b.addEventListener("click", () => {
-        const k = b.dataset.ytv, raw = b.dataset.val;
-        save({ [k]: k === "span" ? +raw : k === "shorts" ? raw === "true" : raw });
-      })
-    );
-    const re = panel.querySelector("#yt-re");
-    if (re) re.addEventListener("click", () => (YT.refresh(true), renderPanel()));
-    const ks = panel.querySelector("#yt-key-save");
-    if (ks)
-      ks.addEventListener("click", () => {
-        const v = panel.querySelector("#yt-key").value.trim();
-        if (!v) return;
-        YT.setKey(v);
-        YT.refresh(true);
-        renderPanel();
-      });
-    const kd = panel.querySelector("#yt-key-del");
-    if (kd) kd.addEventListener("click", () => (YT.setKey(""), renderPanel()));
-  }
-  if (typeof YT !== "undefined") {
-    YT.on(() => tab === "yt" && renderPanel());
-    YT.onOpen();
-  }
 
   // リム/ディスクの計算に渡す値。どれも開くたびに取り直す(NEWのパーツ代・乗り換えの中古の値段・走りの点は今の構成から、
   // R3の売値と部品切れの時期は相場のデータ rimdisc.js から)
@@ -3766,8 +3697,7 @@
 
   function renderPanel() {
     const panel = document.getElementById("panel");
-    panel.innerHTML = (tab === "mon" || tab === "yt" ? "" : trendHtml()) + (tab === "fit" ? fitPanel() : tab === "mon" ? monstersHtml() : tab === "yt" ? ytHtml() : partsPanel());
-    if (tab === "yt") bindYt(panel);
+    panel.innerHTML = (tab === "mon" ? "" : trendHtml()) + (tab === "fit" ? fitPanel() : tab === "mon" ? monstersHtml() : partsPanel());
     if (tab === "aero") drawSilhouette();
     if (tab === "parts") loadPhotos();
     renderPartCard();
@@ -3819,7 +3749,20 @@
     if (rebuild3D) refresh3D();
   }
 
+  // 相棒のカードを押すと、3Dで見る(js/garage/monview.js)
+  const monView = (e) => {
+    const v = e.target.closest("[data-mon-view]");
+    if (!v || typeof MonView === "undefined") return false;
+    if (e.type === "keydown") {
+      if (e.key !== "Enter" && e.key !== " ") return false;
+      e.preventDefault();
+    }
+    MonView.open(v.dataset.monView, v);
+    return true;
+  };
+  el.addEventListener("keydown", monView);
   el.addEventListener("click", (e) => {
+    if (monView(e)) return;
     const t = e.target.closest("button");
     if (!t) return;
     if (t.dataset.findOne) {

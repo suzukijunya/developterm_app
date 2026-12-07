@@ -2135,7 +2135,7 @@
 
   // ホーム画面に追加したアプリは古いファイルを使い続けることがあるので、
   // 起動時と画面に戻ったときに最新のバージョンを確認し、新しければ読み込み直す(走行中はしない)
-  const APP_VERSION = "2027.1.118";
+  const APP_VERSION = "2027.1.119";
   async function checkUpdate() {
     try {
       const res = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
@@ -2214,6 +2214,4 @@
   render();
   if (placeLink && placeLink.get("q")) searchPlace().then(() => { const el = document.getElementById("place-form"); if (el) el.scrollIntoView({ block: "center" }); });
   updateWake();
-  // YouTube で伸びているロードバイク動画: 開いたときに裏で探し直す(ガレージの「📺 動画」で見る)
-  if (typeof YT !== "undefined") YT.onOpen();
 })();

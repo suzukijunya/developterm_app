@@ -2,6 +2,10 @@
 // 保存できない環境(プライベートモード等)では、起動中のメモリ上だけで動く。
 
 const Store = (() => {
+  // ガレージの「📺 動画」(YouTube の動画の一覧)は 2026-12-07 に外した。この端末に残っている APIキーと一覧を消す
+  try {
+    for (const k of ["cycling_yt_key", "cycling_yt_cache", "cycling_yt_view"]) localStorage.removeItem(k);
+  } catch (e) {}
   const KEY = "cycling_app_v1";
   const MAX_PLACES = 10;
 
