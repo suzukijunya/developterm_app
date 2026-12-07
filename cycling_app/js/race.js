@@ -211,6 +211,7 @@ const Race = (() => {
   let draftT = 0, draftCD = 0, draftOn = false, padFlash = 0, hitFlash = 0, kickFov = 0, passCD = 0, bumpCD = 0;
   let rank = 8, rankShown = 0, hudT = 0, started = false, lastRank = 8;
   let autoMe = false, driftFx = 0, lastKm = false, GRIP = 14, rumT = 0, sqT = 0, emitAcc = 0;
+  const FREE_GRIP = 1.1; // 自由に走る自分の横のグリップ(GRIP の何倍か)
   // スタート: cdT = GO までの秒(4→0)。GO のあと0.3秒以内に こぐ を押し始めるとスタートダッシュ
   let cdT = 0, goAt = null, pedPrev = false, pedAt = null, grid = [0, 0], shakeT = 0, arch = null;
   let seed = 7, rig = null; // rig: 試験用に、次のルーレットの結果を決めておく
@@ -2833,10 +2834,12 @@ const Race = (() => {
     if (r.revT > 0 && !isMe(r)) a -= 0.45; // あべこべ(ほかの選手): ハンドルに迷って、少し遅くなる
     if (r.dragT > 0) a -= 4.2; // 風船とばし: ふうせんが風をはらんで、後ろへ引っぱられる
     if (r.fogT > 0 && !isMe(r)) a -= 0.8; // 湯けむりの中: 前が見えず、ゆるめる
-    if (r.drift) a -= 0.7;
-    if (r.under > 0) a -= Math.min(2.5, r.under * 0.2); // タイヤがすべる分、速さが落ちる
-    // 車道の外(歩道・敷地・広場): 路面が悪いので少し遅い。ダッシュ中は、ほとんど落ちない(ダッシュで近道を切る)
-    if (r.free && r.onRoad === false) a -= r.boostT > 0 ? 0.1 : 0.25 + 0.006 * r.v * r.v;
+    // ドリフト・グリップいっぱいの曲がり: 速さは少しだけ落ちる(角で大きく遅くならず、流れるように曲がれる。2027.1.120 で 0.7 → 0.4、0.2倍・上限2.5 → 0.1倍・上限1.2)
+    if (r.drift) a -= 0.4;
+    if (r.under > 0) a -= Math.min(1.2, r.under * 0.1); // タイヤがすべる分、速さが落ちる
+    // 車道の外(歩道・敷地・広場): 路面が悪いので少し遅い。ダッシュ中は、ほとんど落ちない(ダッシュで近道を切る)。
+    // 出てすぐ(0.3秒まで)は 35% だけで、そこから1秒かけて元の強さになる(角の内側で歩道を少しかすめただけでは、大きく遅くならない。2027.1.120)
+    if (r.free && r.onRoad === false) a -= r.boostT > 0 ? 0.1 : (0.25 + 0.006 * r.v * r.v) * (0.35 + 0.65 * Math.max(0, Math.min(1, (r.offT || 0) - 0.3)));
     r.v = Math.max(0, r.v + a * dt);
     if (r.v > vmax) r.v = Math.max(vmax, r.v - 4.5 * dt);
     if (!(c.free && isMe(r))) r.along = Math.min(L, r.along + r.v * dt);
@@ -2859,7 +2862,9 @@ const Race = (() => {
       M.fom = 0;
     } else {
       M.uS += (u - M.uS) * Math.min(1, dt * 9);
-      const wmax = Math.min(2.3 * B.steer * POS[M.pos ? 1 : 0].steer, (GRIP * 0.75 * B.grip * (M.drift ? 1.35 : 1) * (M.wobT > 0 ? 0.8 : 1) * (M.slickT > 0 ? 0.6 : 1)) / Math.max(M.v, 0.5));
+      // 横のグリップ(FREE_GRIP): 前は 0.75 倍(「目安」の速さの 87% でしか道なりに曲がれず、ほかの選手は 122% で曲がるので、角で大きく離された)。
+      // 1.1 倍にして、目安の速さなら道なりに曲がれるように。ドリフトすると、ほかの選手と同じくらい(約1.2倍の速さ)で曲がれる
+      const wmax = Math.min(2.5 * B.steer * POS[M.pos ? 1 : 0].steer, (GRIP * FREE_GRIP * B.grip * (M.drift ? 1.35 : 1) * (M.wobT > 0 ? 0.8 : 1) * (M.slickT > 0 ? 0.6 : 1)) / Math.max(M.v, 0.5));
       M.fom = M.uS * wmax;
       M.fyaw += M.fom * dt;
       // グリップいっぱいで曲がっている間は、タイヤが鳴って、砂ぼこりが出る
@@ -2887,14 +2892,14 @@ const Race = (() => {
             M.scrDir = sd;
             if (M.fom * sd < 0) M.fyaw -= M.fom * dt; // 壁の方へ切っていても、壁に押されて向きが変わる(押し付けたまま動けなくならない)
             // こすりながら、空いている側へすべって進む(その場で止まったままにならない)
-            if ((sd > 0 ? fr : fl) >= 1) (M.fx += Math.cos(M.fyaw + sd * 0.6) * step * 0.7), (M.fz += Math.sin(M.fyaw + sd * 0.6) * step * 0.7);
+            if ((sd > 0 ? fr : fl) >= 1) (M.fx += Math.cos(M.fyaw + sd * 0.6) * step * 0.85), (M.fz += Math.sin(M.fyaw + sd * 0.6) * step * 0.85);
             M.fyaw += sd * 2.6 * dt;
             if (M.scrT <= 0) {
-              setV(M, M.v * 0.82);
+              setV(M, M.v * 0.9);
               shakeT = Math.max(shakeT, 0.25);
               snd("bonk", 0.6);
               if (G) burst(M, "spark");
-            } else setV(M, Math.max(1.2, M.v - 5 * dt));
+            } else setV(M, Math.max(2.5, M.v - 2.5 * dt)); // こすっている間(前は 毎秒5m/s ずつ・1.2m/s まで落ちて、角で止まりそうになった)
             M.scrT = 0.3;
             step = 0;
           }
@@ -3877,7 +3882,8 @@ const Race = (() => {
     }
     // 角では、車体の傾きに合わせてカメラも少し傾け、速いほど少し低くする
     const d = C.me.dyn, lean = ((d && d.cl && d.cl.a) || 0) + M.lean;
-    camRoll += (Math.max(-0.16, Math.min(0.16, lean * 0.3)) - camRoll) * Math.min(1, real * 5);
+    // 曲がる向きへ、カメラも傾ける(2027.1.120: 0.3倍・上限0.16 → 0.42倍・上限0.22。曲がっている感じを強く)
+    camRoll += (Math.max(-0.22, Math.min(0.22, lean * 0.42)) - camRoll) * Math.min(1, real * 5);
     if (Math.abs(camRoll) > 0.002 && !reduce()) {
       cam.rotateZ(-camRoll);
       cam.position.y -= Math.min(0.3, Math.abs(camRoll) * 1.6) * Math.min(1, s.v / 9);
@@ -4131,8 +4137,9 @@ const Race = (() => {
         if (me) snd("shield"), pop("ベストが防いだ!", "#7dffb0");
         return;
       }
-      setV(r, Math.max(1.5, r.v * (car ? 0.5 : 0.45)));
-      r.wobT = car ? 1.0 : 1.2;
+      // 軽くぶつかった: 速さは 7割ほど残る(前は半分以下になり、ふらつきも1秒以上。角の先の人や車で、何度も止まりそうになった)
+      setV(r, Math.max(1.5, r.v * (car ? 0.7 : 0.72)));
+      r.wobT = car ? 0.6 : 0.7;
       if (!car) (r.stumT = 1), (e.raceHold = C.sim.t + 1.1), (e.rfx = { t: 0, kind: "ped", dir: -dir });
       if (near(r)) burst(r, "dust"), burst(r, "star");
       if (me) {
@@ -4277,7 +4284,7 @@ const Race = (() => {
   }
   function drawCaps(s, t) {
     let n = 0;
-    const R0 = G.dRoot, Ld = G.dLid, Gr = G.dGear;
+    const R0 = G.dRoot, Ld = G.dLid, Gr = G.dGear, cp = C.camera.position;
     for (const row of rows) {
       const d = row.along - s.along;
       if (d < -25 || d > 420) continue;
@@ -4307,6 +4314,12 @@ const Race = (() => {
           sc = g + Math.sin(g * Math.PI) * 0.18;
         }
         const bob = Math.sin(t * 2.2 + i * 1.3 + row.along) * 0.08, y = c.y + 0.55 + bob;
+        // カメラのすぐ近くの箱は、小さくして消す(箱の中心から 2.5m で縮みはじめ、1.1m で消える)。
+        // 後ろから追うカメラは、取った箱(開いてふくらむ)と、となりの列の箱のすぐ上を通る。そのままだと、
+        // 箱のふた・紫の光の玉・光の柱が画面いっぱいにかぶる。光の玉(開くと半径2mほど)の中にもカメラが入らない
+        const qx = c.x - cp.x, qy = y + 0.45 - cp.y, qz = c.z - cp.z, nk = (Math.sqrt(qx * qx + qy * qy + qz * qz) - 1.1) / 1.4;
+        if (nk <= 0) continue;
+        if (nk < 1) sc *= nk;
         R0.position.set(c.x, y, c.z);
         R0.rotation.set(Math.sin(t * 1.3 + i) * 0.07, c.yaw + Math.sin(t * 0.9 + i * 2) * 0.45, Math.sin(t * 1.7 + i) * 0.06);
         R0.scale.setScalar(1.8 * sc);
@@ -6262,6 +6275,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     side,
     rivalSide,
     frame,
+    camKick: () => (on && R[0] && R[0].boostT > 0 ? Math.min(1, R[0].boostT * 2) : 0), // ダッシュの強さ(0〜1)。後ろから追うカメラを少し引くのに使う
     result,
     on: () => on,
     restart,

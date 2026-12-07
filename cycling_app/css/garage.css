@@ -1805,3 +1805,14 @@ ol.g-svc-l { padding-left: 1.4em; }
   .m3d-prev { left: 6px; }
   .m3d-next { right: 6px; }
 }
+
+/* マスを開いたとき: ほかのおすすめ(その場で入れ替える) */
+.mx-recs { border-bottom: 1px solid var(--line, #dbe2ee); margin-bottom: 8px; }
+.mx-rec-row .g-cat-txt small { font-size: 0.8rem; line-height: 1.45; }
+.mx-rec-row .g-cat-txt small.muted { font-size: 0.76rem; }
+.mx-rec-row small em { font-style: normal; font-weight: 800; margin-left: 2px; }
+.mx-rec-row small em.up { color: #3dcc7a; }
+.mx-rec-row small em.down { color: #ff8a65; }
+.mx-rec-row.on { background: rgba(15, 157, 88, 0.08); }
+.mx-rec-row.ng { opacity: 0.6; }
+.mx-rec-row .btn.start { white-space: nowrap; }

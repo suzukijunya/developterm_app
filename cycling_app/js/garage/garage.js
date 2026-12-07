@@ -1424,6 +1424,59 @@
     </div>`;
   }
 
+  // 図鑑のパーツが、その構成(k)に付くか。付かないときは、その理由(付くなら "")
+  function fitsPlan(it, k) {
+    const P = (G.builds[k] || {}).parts || {}, nm = (sl) => (P[sl] || {}).name || "";
+    const disc = /ディスク|DISC/i.test(nm("groupset") + nm("frame"));
+    if (it.slot === "wheels" && it.kind === "swap" && disc) return "ディスクブレーキのバイクなので、リムブレーキ用のホイールは付きません(軸とブレーキの形がちがう)";
+    if (it.id === "a-ti-qr" && disc) return "ディスク車は太い軸(スルーアクスル)なので、クイックリリースは使えません";
+    if (it.slot === "tires" && /フックレス/.test(nm("wheels"))) return "フックレスのリムなので、メーカーの対応表にあるチューブレスタイヤだけが使えます(ここのクリンチャーは付けられません)";
+    if (it.slot === "tubes" && /チューブレス|TLR/i.test(nm("tires"))) return "チューブレスのタイヤなので、チューブは使いません";
+    if (it.slot === "seatpost" && /シートマスト|TCR|PROPEL|VARIANT/i.test(nm("frame") + nm("seatpost"))) return "このフレームは専用のシートポスト(またはシートマスト)なので、丸いポストは入りません";
+    if (it.slot === "groupset" && k !== "current" && k !== "next") return "いまのバイク(10速・四角軸のクランク)用のパーツです。この構成のコンポには使いません";
+    return "";
+  }
+  // マスを開いたとき: その部位の「ほかのおすすめ」(図鑑のモデル)を並べて、その場で入れ替えられるようにする。
+  // 重さ・値段は、いまそのマスに入っているパーツとの差で出す。付かないものは、ボタンを出さずに理由を書く
+  function altRecHtml(k, slot) {
+    const hid = new Set(G.catalogHidden || []);
+    const all = Catalog.forSlot(slot).filter((it) => !hid.has(it.id));
+    if (!all.length) return "";
+    const b = G.builds[k], p = b.parts[slot] || {};
+    const curG = p.mounted === false ? 0 : +p.g || 0;
+    const curYen = (upCost(k, slot) || {}).yen || 0;
+    const carried = (p.shopDeltas || []).map((d) => Catalog.byId(d)).filter((d) => d && d.carry && d.slot === slot).reduce((a2, d) => a2 + Catalog.cost(d), 0);
+    const bad = all.map((it) => fitsPlan(it, k));
+    if (bad.every(Boolean)) return `<p class="g-sub">ほかのおすすめ</p><p class="muted small">${esc(bad[0])}。</p>`;
+    // 軽い順(まるごと替えるもの → 足す小物)。いま付いているものは先頭に
+    const list = all
+      .map((it, i) => {
+        const t = JSON.parse(JSON.stringify(b));
+        Catalog.apply(t, it);
+        const g = t.parts[slot].mounted === false ? 0 : +t.parts[slot].g || 0;
+        // 乗り換えプランのパーツは名前だけで入っている(「WH-9000-C24-CL + チタンQR」など)ので、名前でも「付いている」と見る
+        const on = Catalog.installed(b, it) || (it.kind === "swap" ? (p.name || "").startsWith(it.name) : !!(it.short && (p.name || "").includes(it.short)));
+        return { it, why: bad[i], on, g, dg: g - curG };
+      })
+      .sort((x, y) => (y.on ? 1 : 0) - (x.on ? 1 : 0) || (x.it.kind === "swap" ? 0 : 1) - (y.it.kind === "swap" ? 0 : 1) || x.g - y.g);
+    const who = k === "current" ? "装着済み" : k === "next" ? "NEW" : (ALT_PLANS.find((x) => x.key === k) || {}).chip || "";
+    return `<p class="g-sub">ほかのおすすめ(この部位に付くモデル)</p>
+      <p class="muted small">押すと、${esc(who)} のこのマスを入れ替えます。重さと値段の差は、いま入っているパーツとの差です。</p>
+      <div class="mx-recs">${list
+        .map(({ it, why, on, dg }) => {
+          // 値段の差: 替えたあと(そのモデル + 付けたままにする小物)と、いまのマスの想定の値段の差
+          const dy = it.kind === "swap" && curYen ? Catalog.cost(it) + carried - curYen : 0;
+          const dgTxt = on ? "" : it.kind === "swap" ? (dg ? `<em class="${dg < 0 ? "up" : "down"}">${dg < 0 ? "−" : "+"}${Math.abs(dg).toLocaleString()}g</em>` : `<em>同じ重さ</em>`) : it.deltaG ? `<em class="up">−${it.deltaG}g</em>` : "";
+          const dyTxt = !on && Math.abs(dy) >= 1000 ? `<em class="${dy < 0 ? "up" : "down"}">${dy < 0 ? "約" + Catalog.yen(-dy) + " 安い" : "約" + Catalog.yen(dy) + " 高い"}</em>` : "";
+          return `<div class="g-cat-row mx-rec-row ${on ? "on" : ""} ${why ? "ng" : ""}"><span data-prod="${it.id}">${prodImg(it)}</span><div class="g-cat-txt"><strong>${esc(it.name)}</strong>
+            <small>${it.kind === "swap" ? it.g.toLocaleString() + "g" : "足す小物"} ${dgTxt} ・ ${esc(Catalog.priceText(it))} ${dyTxt}</small>
+            <small class="muted">${esc(why ? "付きません: " + why : it.note || "")}</small></div>
+            ${on ? `<span class="g-tag">いま付いています</span>` : why ? "" : `<button class="btn start" data-cat-put="${it.id}" type="button">${it.kind === "swap" ? "これに替える" : "足す"}</button>`}</div>`;
+        })
+        .join("")}</div>
+      <p class="muted small">重さは公称値などの目安。中古の値段は落札・出品の例からの目安で、状態で大きく変わります(写真を押すと、メルカリで探せます)。</p>`;
+  }
+
   // マスを開いたときの下からの画面: いま付いているパーツ・付け替えの候補・細かい数値
   function sheetHtml() {
     const { slot, k } = cell;
@@ -1460,6 +1513,7 @@
           </div>
           ${slot === "groupset" && k !== "current" ? groupRecHtml() : ""}
           ${inBar || off ? "" : partInfoHtml(k, slot)}
+          ${inBar ? "" : altRecHtml(k, slot)}
           ${slot === "bartape" ? `<p class="muted small">小物の一部: ボトルケージ「${esc((G.builds[k].parts.cages || {}).name || "")}」<button class="link" type="button" data-cell="cages" data-k="${k}">ケージを替える</button></p>` : slot === "cages" ? `<p class="muted small">小物の一部です。<button class="link" type="button" data-cell="bartape" data-k="${k}">バーテープに戻る</button></p>` : ""}
           ${slot === "frame" ? forkInSet(k) : slot === "fork" ? `<p class="muted small">フレームセットの一部です。<button class="link" type="button" data-cell="frame" data-k="${k}">フレームセットに戻る</button></p>` : ""}
           ${wrong
@@ -1485,7 +1539,7 @@
               : `<p class="muted small">この部位のマイパーツはほかにありません。</p>`
           }
           <div class="g-plan-btns"><label class="btn sub g-file">📷 写真で登録<input type="file" accept="image/*" multiple id="quick-files-slot" data-hint="${slot}" hidden /></label><button class="btn sub" data-lib-new="${slot}">＋ 手で登録</button></div>
-          <details class="g-cat" ${sheetEdit ? "open" : ""} id="mx-edit"><summary>✏️ おすすめのモデル・目安・数値を細かく</summary>${inBar ? "" : editor(slot)}</details>
+          <details class="g-cat" ${sheetEdit ? "open" : ""} id="mx-edit"><summary>✏️ 目安・数値を細かく</summary>${inBar ? "" : editor(slot, true)}</details>
         </div>
       </div>`;
   }
@@ -2576,7 +2630,7 @@
       .join("")}</select></label>`;
   }
 
-  function editor(id) {
+  function editor(id, noCat) {
     const b = B();
     const p = b.parts[id] || { name: "", g: 0, attrs: {} };
     const a = p.attrs || {};
@@ -2604,7 +2658,7 @@
           : ""
       }
       ${p.shop ? `<p class="small g-shopinfo">🏷️ ${esc(Catalog.priceText(Catalog.byId(p.shop.id) || { price: p.shop.price, used: p.shop.used }))}(目安)</p>` : ""}
-      ${catalogHtml(id)}
+      ${noCat ? "" : catalogHtml(id)}
       <button class="btn sub" data-lib-new="${id}">📘 公式データを入力してマイパーツに登録</button>
       <label class="g-field"><span>目安から選ぶ</span><select data-preset="${id}">
         <option value="">— 選ぶ —</option>

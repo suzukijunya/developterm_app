@@ -15799,7 +15799,10 @@ void main() {
     // (一人称・ハンドルの視点では、後ろの視点も「すぐ後ろ」で動かし続ける。落車やゴールのあとは、こちらへ切りかわる)
     const vm = viewMode === "auto" || isFP(viewMode) ? "close" : viewMode;
     if (G3.on() && popU.uG3.value) popU.uG3.value.set(p.x, p.z, 585, 670);
-    const VW = { close: [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
+    // レースの「すぐ後ろ」は、前より近く・低く・広い視野で(速さを感じる画角。近い分、広角でも自分は同じ大きさに映る)。
+    // ダッシュ中は、少し引く(Race.camKick: 0〜1。自分が前へ飛び出して見える)
+    const rcClose = raceOn() && vm === "close", rk = rcClose && Race.camKick ? Race.camKick() : 0;
+    const VW = { close: rcClose ? [3.3 + s.v * 0.07 + rk * 0.9, 1.6 + s.v * 0.015, 8, 0.45, 54] : [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
     s.vw = s.vw && s.vw.length === 5 ? s.vw : VW.slice();
     for (let i = 0; i < 5; i++) s.vw[i] += (VW[i] - s.vw[i]) * Math.min(1, real * 2.2); // 切り替えはなめらかに
     // 画面を引くと、乗り手のまわりを回って見られる。手を離して少したつと、後ろに戻る
@@ -15887,7 +15890,7 @@ void main() {
     // 上から見下ろしている間(s.camHi)は、自分のすぐ前の足もとを見る
     const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5) * (1 - s.camHi) + 2.2 * s.camHi;
     const look = (camLook || (camLook = new THREE.Vector3())).set(p.x + cyx * la, p.y + 1.2 - 0.8 * s.camHi, p.z + cyz * la);
-    camera.fov = s.vw[4] + Math.min(16, s.v * 1.1);
+    camera.fov = s.vw[4] + (rcClose ? Math.min(18, s.v * 1.2) : Math.min(16, s.v * 1.1));
     if (raceOn()) {
       // レース: 自分の自転車が、いつも画面に入るように。見る向きと「自分(腰の高さ)への向き」の角度が、縦の視野の半分の6割をこえたら、
       // こえた分だけ自分の方へ向ける(ふつうに走っているときは、こえないので変わらない)

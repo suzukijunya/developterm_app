@@ -4202,6 +4202,26 @@ const View3D = (() => {
       }
     });
   }
+  // 下ハンで足す肘の曲げ(度)。手を下へ移すだけだと、腕がのびたまま肩が残り、上体はブラケットより 9° ほどしか倒れない
+  // (後ろから見ると、上体を起こしたまま走っているように見える)。本物の下ハンは、肘を曲げて上体を低く倒す。
+  // 上体の角度(水平から)が「ブラケットより 20° 低い(24〜30° の間)」になる肘の曲げを、その人とバイクの寸法で求める。
+  // 肘の曲げは全部で 95° まで。バイクごとに1回だけ計算する
+  function dropBend(bk) {
+    if (bk._elD != null) return bk._elD;
+    const p = bk.p, keep = { hands: p.hands, elbow: p.elbow, stand: p.stand }, e0 = bk._el0 || 0;
+    const ang = (hands, el) => ((p.hands = hands), (p.elbow = el), (p.stand = 0), Fit.rider(bk, state.fit.seg, 90).torsoAngle);
+    const target = Math.max(24, Math.min(30, ang("hoods", e0) - 20));
+    let lo = 0, hi = Math.max(0, 95 - e0);
+    if (ang("drops", e0) <= target) hi = 0;
+    else if (ang("drops", e0 + hi) >= target) lo = hi;
+    else
+      for (let i = 0; i < 12; i++) {
+        const m = (lo + hi) / 2;
+        ang("drops", e0 + m) > target ? (lo = m) : (hi = m);
+      }
+    Object.assign(p, keep);
+    return (bk._elD = (lo + hi) / 2);
+  }
   // クランクの角度(度)と車輪の回転角(ラジアン)を指定して、その瞬間の姿勢にする(ライバルなど、同じモデルを別の姿勢で使うとき)
   // drops: 0=ブラケット(ふだん) 〜 1=ドロップの下(スプリント)。間は手の位置をなめらかにつなぎ、スプリント中は車体を左右に振る
   // stand: 腰を浮かせて車体を振る度合い(0〜1)。言わなければ drops と同じ(シティデュエルのスプリント)。レースの下ハンは、手だけ下へ(stand = 0)
@@ -4221,6 +4241,10 @@ const View3D = (() => {
     // 右足が踏み下ろす間(0〜180°)は左(-z)へ。傾ける軸はタイヤの接地点を通る線(BBのまわりで回すと、タイヤが横へすべって見える)
     const kd = Math.max(0, Math.min(1, stand));
     bk.p.stand = kd;
+    // 下ハン(座ったまま): 肘を深く曲げて、上体を低く倒す(dropBend)。立ちこぎは、もともと肘を深く曲げるので足さない
+    if (bk._el0 == null) bk._el0 = bk.p.elbow || 0;
+    const kh = g && g.hoods && g.drops ? Math.max(0, Math.min(1, drops)) : 0;
+    bk.p.elbow = bk._el0 + (kh > 0 ? dropBend(bk) * kh * (1 - kd) : 0);
     const phi = -Math.sin((crankDeg * Math.PI) / 180) * 0.175 * kd, hBB = bk.R - bk.g.bbDrop;
     root.rotation.x = phi;
     root.position.y = hBB * Math.cos(phi);
