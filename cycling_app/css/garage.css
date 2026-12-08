@@ -1816,3 +1816,37 @@ ol.g-svc-l { padding-left: 1.4em; }
 .mx-rec-row.on { background: rgba(15, 157, 88, 0.08); }
 .mx-rec-row.ng { opacity: 0.6; }
 .mx-rec-row .btn.start { white-space: nowrap; }
+
+/* アセンブル表: 「装着済み」の列をたたむ(細い帯にして、押すと開く) */
+.mx-grid.cur-fold { grid-template-columns: 58px 34px 1fr; }
+@media (min-width: 1500px) {
+  .mx-grid.has-alt.cur-fold { grid-template-columns: 58px 34px repeat(calc(1 + var(--alt)), minmax(0, 1fr)); }
+}
+@media (max-width: 1499px) {
+  .mx-grid.has-alt.cur-fold { grid-template-columns: 58px 34px repeat(calc(1 + var(--alt)), 148px); }
+}
+.mx-fold {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  min-width: 0;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+/* たてに読む文字は、1文字ずつ積む(たて書きの指定だと、文字が重なる端末がある)。重さの数字だけ、横倒しのたて書き */
+.mx-fold b span, .mx-fold i span { display: block; line-height: 1.2; }
+.mx-fold b { color: var(--text, #e8ecf2); font-size: 0.84rem; }
+.mx-fold small { font-size: 0.68rem; writing-mode: vertical-rl; white-space: nowrap; }
+.mx-fold i { font-style: normal; font-weight: 700; color: var(--brand-2); }
+.mx-fold.on { border-color: var(--brand); }
+.mx-fold:hover, .mx-fold:focus-visible { background: rgba(255, 154, 46, 0.1); border-color: var(--brand); color: var(--text, #e8ecf2); }
+.mx-fold-x { display: block; margin: 2px auto 0; padding: 1px 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 0.62rem; font-weight: 700; cursor: pointer; }
+.mx-fold-x:hover, .mx-fold-x:focus-visible { color: var(--brand-2); background: rgba(255, 154, 46, 0.12); }

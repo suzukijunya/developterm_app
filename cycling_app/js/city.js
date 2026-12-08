@@ -30,6 +30,7 @@ const City = (() => {
   let sim = null;
   let running = false;
   let raf = 0;
+  let WD = false; // 異世界のコース(js/world.js)を走っているか。走っている間は、地図・建物・写真・車と人・信号は読まない
 
   // ---------- 座標 ----------
   function project(lat, lon) {
@@ -2932,6 +2933,7 @@ const City = (() => {
   }
   // いまいる場所: 区・町名・道の名前・近くの目印
   function whereAmI() {
+    if (WD) return nextMark(), void ($("ct-where").textContent = World.where(sim.along)); // 異世界のコース: 地名のかわりに、ワールドと区間の名前
     const p = at(sim.along);
     let city = null, cd = 1e9, town = null, td = 1e9, road = null, rd = 22;
     for (const t of tiles.values()) {
@@ -14391,10 +14393,10 @@ void main() {
     // 街の側の合わせ: 明かり(街灯の灯具)は、にじみが出るように「まぶしい明るさ」にする
     function apply() {
       if (!has()) return;
-      Post.setTime(timeMode, lights.sun && lights.sun.userData.dir);
+      Post.setTime(WD ? World.postLook() : timeMode, lights.sun && lights.sun.userData.dir);
       if (LAMP) lampTime(timeMode);
-      // 日なたと日かげの差をはっきりさせる(太陽を強く、空からの回りこみを弱く)。切のときは元の明るさ
-      const c = TIMES[timeMode] || TIMES.day, k = Pretty.on() ? LIGHT[timeMode] || [1, 1] : [1, 1];
+      // 日なたと日かげの差をはっきりさせる(太陽を強く、空からの回りこみを弱く)。切のときは元の明るさ。異世界のコースは、ワールドの光のまま
+      const c = WD ? World.look() : TIMES[timeMode] || TIMES.day, k = !WD && Pretty.on() ? LIGHT[timeMode] || [1, 1] : [1, 1];
       if (lights.sun) lights.sun.intensity = c.sun[1] * k[0];
       if (lights.hemi) lights.hemi.intensity = c.hemi[2] * k[1];
     }
@@ -14454,13 +14456,17 @@ void main() {
     L.pool.visible = L.halo.visible = on > 0;
   }
   function setTime(m) {
+    // 異世界のコース: 光と空は、そのワールドのもの(暗い世界なので、明かりなどは「夜」の扱い)。選んだ時間帯の保存は変えない
+    const wl = WD ? World.look() : null;
+    if (wl) m = "night";
     lampTime(TIMES[m] ? m : "day");
     const THREE = T();
-    const c = TIMES[m] || TIMES.day;
+    const c = wl || TIMES[m] || TIMES.day;
     timeMode = TIMES[m] ? m : "day";
-    try {
-      localStorage.setItem("city_time", timeMode);
-    } catch (e) {}
+    if (!wl)
+      try {
+        localStorage.setItem("city_time", timeMode);
+      } catch (e) {}
     // 空: ぐるり360度の絵にして、雲・太陽(夜は月と星)・地平線のかすみを描く。窓や車にも、この空が映る
     const cv = document.createElement("canvas"), SW = 2048, SH = 1024;
     cv.width = SW;
@@ -14475,6 +14481,8 @@ void main() {
     const sdir = new THREE.Vector3(...c.sun[2]).normalize();
     const sunX = (Math.atan2(sdir.z, sdir.x) / (2 * Math.PI) + 0.5) * SW, sunY = (0.5 - Math.asin(sdir.y) / Math.PI) * SH;
     const night = m === "night", dusk = m === "dusk";
+    if (wl) World.sky(x, SW, SH); // 噴煙の雲・遠くの山なみ(星・月・白い雲は描かない)
+    else {
     // 星(夜)
     if (night) for (let i = 0; i < 700; i++) ((x.fillStyle = `rgba(255,255,${220 + Math.floor(hash(i * 3) * 35)},${0.3 + hash(i * 5) * 0.7})`), x.fillRect(hash(i * 7) * SW, hash(i * 11) * SH * 0.46, hash(i * 13) < 0.1 ? 2 : 1, hash(i * 13) < 0.1 ? 2 : 1));
     // 太陽(月)と、そのまわりの光
@@ -14507,6 +14515,7 @@ void main() {
             x.restore();
           }
         }
+    }
     }
     // 地平線のかすみ
     const hz = x.createLinearGradient(0, SH * 0.445, 0, SH * 0.51);
@@ -14745,24 +14754,33 @@ void main() {
     if (typeof Race !== "undefined") Race.start(raceCtx, !!opts.race);
     if (typeof MonsterArt !== "undefined") MonsterArt.load();
     Battle.deal(sim.ride);
-    buildRouteStrip();
-    wantTiles(0);
-    Xing.sync(0);
-    photoStyle();
-    wantPhotos(0);
-    Plateau.want(0);
-    Roads.want(0);
+    if (WD) {
+      // 異世界のコース: 地図・建物・写真は読まない。溶岩の海・道・岩を、ここで一度に作る
+      ground.visible = false;
+      World.build({ scene });
+      // 遠くの火山まで描く(街は 1.4km まで。ここは物が少ないので、遠くまで描いても軽い)
+      camera.far = 6000;
+      camera.updateProjectionMatrix();
+    } else {
+      buildRouteStrip();
+      wantTiles(0);
+      Xing.sync(0);
+      photoStyle();
+      wantPhotos(0);
+      Plateau.want(0);
+      Roads.want(0);
+    }
     buildGoal();
-    Traffic._tpl(); // 車と人の形は、待っている間に作っておく(走り出してから作ると、その瞬間に引っかかる)
+    if (!WD) Traffic._tpl(); // 車と人の形は、待っている間に作っておく(走り出してから作ると、その瞬間に引っかかる)
     hudDuel();
-    // 最初の街が出るまで待つ(長くても40秒。出なければ道の線だけで走り出す)
+    // 最初の街が出るまで待つ(長くても40秒。出なければ道の線だけで走り出す)。異世界のコースは、もうできているので待たない
     sim.paused = true;
     const wait = $("ct-wait");
-    wait.hidden = false;
+    wait.hidden = WD;
     const t0 = Date.now();
     const iv = setInterval(() => {
       const g3 = $("ct-google") && $("ct-google").checked && !SV.on();
-      const ok = [...tiles.values()].some((t) => t.state === "ok") && Plateau.ready() && (!g3 || G3.ready());
+      const ok = WD || ([...tiles.values()].some((t) => t.state === "ok") && Plateau.ready() && (!g3 || G3.ready()));
       const sec = Math.round((Date.now() - t0) / 1000);
       wait.querySelector("small").textContent = `${sec}秒${g3 && !G3.ready() ? ` ・Googleの3Dを読み込み中(${G3.models()}個)` : ""}${lastErr ? " ・地図サーバー: " + lastErr + "(やり直し中)" : ""}`;
       if (ok || sec >= (g3 ? 75 : 40)) {
@@ -15140,13 +15158,16 @@ void main() {
     miniLastZ = z;
     const Z = Math.max(5, Math.min(18, Math.ceil(z - 0.15))), n = 2 ** Z * 256, k = 2 ** (z - Z) * dpr;
     const x0 = cx * n - W / 2 / k, y0 = cy * n - H / 2 / k;
-    c.fillStyle = "#f2efe9";
+    // 異世界のコース: 地図の絵は読まない(実際の場所ではない)。暗い地に、道の線だけを描く
+    const wm = WD ? World.def().mini : null;
+    c.fillStyle = wm ? wm.bg : "#f2efe9";
     c.fillRect(0, 0, W, H);
-    for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + W / k) / 256); tx++)
-      for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + H / k) / 256); ty++) {
-        const im = mapTile(Z, tx, ty);
-        if (im) c.drawImage(im, (tx * 256 - x0) * k, (ty * 256 - y0) * k, 256 * k + 0.5, 256 * k + 0.5);
-      }
+    if (!wm)
+      for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + W / k) / 256); tx++)
+        for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + H / k) / 256); ty++) {
+          const im = mapTile(Z, tx, ty);
+          if (im) c.drawImage(im, (tx * 256 - x0) * k, (ty * 256 - y0) * k, 256 * k + 0.5, 256 * k + 0.5);
+        }
     const M = ([mx, my]) => [(mx * n - x0) * k, (my * n - y0) * k];
     const toPx = (x, zz) => M(ll(x, zz));
     // ルート: 白いふち+青。走り終えたところは灰色
@@ -15166,9 +15187,9 @@ void main() {
     };
     c.lineCap = c.lineJoin = "round";
     const me = toPx(pm.x, pm.z), last = route.mxy.length - 1;
-    line(0, last, 7.5, "#ffffff");
-    line(0, last, 5, "#4285f4");
-    line(0, done, 5, "#9aa7b8", me);
+    line(0, last, 7.5, wm ? wm.edge : "#ffffff");
+    line(0, last, 5, wm ? wm.road : "#4285f4");
+    line(0, done, 5, wm ? wm.done : "#9aa7b8", me);
     // ゴールの赤いピン
     const [gx, gy] = M(route.mxy[last]);
     c.fillStyle = "#ea4335";
@@ -15232,6 +15253,7 @@ void main() {
     c.fillRect(40 * dpr, H - 8 * dpr, bw, 1.5 * dpr);
     c.font = `${9 * dpr}px sans-serif`;
     c.fillText(bar >= 1000 ? bar / 1000 + "km" : bar + "m", 40 * dpr, H - 10 * dpr);
+    if (wm) return;
     c.fillStyle = "rgba(255,255,255,0.85)";
     c.fillRect(W - 50 * dpr, H - 13 * dpr, 50 * dpr, 13 * dpr);
     c.fillStyle = "#555";
@@ -15728,9 +15750,12 @@ void main() {
     grip: () => A_LAT,
     // 建物・塀: (x0,z0) から (x1,z1) へ進めるか(腰の高さの線を、左右に0.3mずらした線も調べる)。当たる所までの割合(0〜1)。当たらなければ 1
     wall: (x0, z0, x1, z1, sx, sz) => {
+      if (WD) return World.wall(x0, z0, x1, z1); // 異世界のコース: 道の両側のガードレール
       const y = H(x0, z0) + 0.8;
       return CamHit.clip(x0, y, z0, x1, y, z1, sx, sz, 0.3, 0);
     },
+    // 異世界のコース(js/world.js)を走っているときだけ: 区間(テーマ)と、置く仕掛け。実際の街なら null
+    world: () => (WD ? World.race() : null),
     turnV: (a, sd) => cornerVAt(Math.round(a / 2) * 2, sd), // その場所の角を曲がれる速さ(手前のブレーキの分は入れない)
     // レースのやり直し: 時間・位置・ゴールの画面・音を、はじめの状態へ戻す(街やルートは、そのまま使う)
     restart: () => {
@@ -15762,11 +15787,11 @@ void main() {
       }
       if (s.along >= route.length - 0.5) finish();
       Perf.lap("対戦");
-      if ((s.tileT = (s.tileT || 0) + real) > 1.5) (s.tileT = 0), wantTiles(s.along), Xing.sync(s.along), Roads.want(s.along), Plateau.want(s.along), G3.on() || wantPhotos(s.along);
+      if (!WD && (s.tileT = (s.tileT || 0) + real) > 1.5) (s.tileT = 0), wantTiles(s.along), Xing.sync(s.along), Roads.want(s.along), Plateau.want(s.along), G3.on() || wantPhotos(s.along);
     }
     // 走るラインの帯は、地面の高さが届くたびに敷き直す(古い高さのままだと浮いて、タイヤが沈んで見える)
-    if ((s.stripT = (s.stripT == null ? 9 : s.stripT) + real) > 2.5) (s.stripT = 0), rebuildStrip();
-    if (photoMore && !G3.on() && (s.phT = (s.phT || 0) + real) > 0.15) (s.phT = 0), wantPhotos(s.along);
+    if (!WD && (s.stripT = (s.stripT == null ? 9 : s.stripT) + real) > 2.5) (s.stripT = 0), rebuildStrip();
+    if (!WD && photoMore && !G3.on() && (s.phT = (s.phT || 0) + real) > 0.15) (s.phT = 0), wantPhotos(s.along);
     Perf.lap("街の予約");
     // 道の端の人をよける(なめらかに右へ寄って、また左へ戻る)
     // レース・モードでは、横の位置は自分のハンドル操作(js/race.js)
@@ -15784,10 +15809,10 @@ void main() {
     if (GB) GB.update(real * s.speedX, myPed, s.paused ? 0 : s.v, !s.paused && !s.done, s.paused ? 0 : s.rV, mySp, rvSp);
     Mons.update(real * Math.min(4, s.speedX));
     Perf.lap("乗り手");
-    Traffic.update(real * s.speedX);
-    Trains.update(s.paused ? 0 : real * s.speedX);
+    // 異世界のコースには、車・人・電車・信号はない
+    if (!WD) Traffic.update(real * s.speedX), Trains.update(s.paused ? 0 : real * s.speedX);
     Perf.lap("人と車");
-    const sg = Signals.update(s.along, s.t);
+    const sg = WD ? null : Signals.update(s.along, s.t);
     Perf.lap("信号");
     if (sg && sg.name && sg.along - s.along < 70 && sg.along - s.along > 40 && sg.bannered !== true) (sg.bannered = true), banner(sg.name.replace(/交差点$/, "") + " 交差点", 2.2);
     if (s.waiting && !s.wasWaiting) banner("信号待ち", 1.6);
@@ -15802,7 +15827,7 @@ void main() {
     // レースの「すぐ後ろ」は、前より近く・低く・広い視野で(速さを感じる画角。近い分、広角でも自分は同じ大きさに映る)。
     // ダッシュ中は、少し引く(Race.camKick: 0〜1。自分が前へ飛び出して見える)
     const rcClose = raceOn() && vm === "close", rk = rcClose && Race.camKick ? Race.camKick() : 0;
-    const VW = { close: rcClose ? [3.3 + s.v * 0.07 + rk * 0.9, 1.6 + s.v * 0.015, 8, 0.45, 54] : [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
+    const VW = { close: rcClose ? [3.5 + s.v * 0.05 + rk * 0.9, 1.6 + s.v * 0.015, 8, 0.45, 54] : [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
     s.vw = s.vw && s.vw.length === 5 ? s.vw : VW.slice();
     for (let i = 0; i < 5; i++) s.vw[i] += (VW[i] - s.vw[i]) * Math.min(1, real * 2.2); // 切り替えはなめらかに
     // 画面を引くと、乗り手のまわりを回って見られる。手を離して少したつと、後ろに戻る
@@ -15889,7 +15914,8 @@ void main() {
     // 回して見ているときは乗り手を、ふだんは少し先を見る
     // 上から見下ろしている間(s.camHi)は、自分のすぐ前の足もとを見る
     const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5) * (1 - s.camHi) + 2.2 * s.camHi;
-    const look = (camLook || (camLook = new THREE.Vector3())).set(p.x + cyx * la, p.y + 1.2 - 0.8 * s.camHi, p.z + cyz * la);
+    // レースの「すぐ後ろ」: 止まっている・ゆっくりの間(〜5m/s)は、見る先を少し下げる(近いカメラでも、後輪の下まで画面に入る)
+    const look = (camLook || (camLook = new THREE.Vector3())).set(p.x + cyx * la, p.y + 1.2 - (rcClose ? 0.55 * Math.max(0, 1 - s.v / 5) : 0) - 0.8 * s.camHi, p.z + cyz * la);
     camera.fov = s.vw[4] + (rcClose ? Math.min(18, s.v * 1.2) : Math.min(16, s.v * 1.1));
     if (raceOn()) {
       // レース: 自分の自転車が、いつも画面に入るように。見る向きと「自分(腰の高さ)への向き」の角度が、縦の視野の半分の6割をこえたら、
@@ -15912,10 +15938,10 @@ void main() {
     // ライバルを抜き去ったときの演出(js/overtake.js)。カメラを決めたあと・描く前に
     if (typeof Overtake !== "undefined") Overtake.frame(real, p, otCtx);
     rideAudio(real, p, myPed, mySp);
-    updateGround(p);
-    Land.update(p);
+    if (WD) World.update(real, p, camera); // 溶岩の流れ・火の玉(カメラの場所が決まったあとに)
+    else updateGround(p), Land.update(p);
     popU.uPopT.value = performance.now() / 1000;
-    if (s.frameN % 30 === 0 || !popU.uShops.value) Shops.update(p.x, p.z);
+    if (!WD && (s.frameN % 30 === 0 || !popU.uShops.value)) Shops.update(p.x, p.z);
     // 影の地図は1秒に約30回だけ作り直す(60Hzなら2コマに1回)。光の位置も同じコマでだけ動かす(ずれると影がガタガタ揺れる)
     s.frameN = (s.frameN || 0) + 1;
     const shadowNow = s.frameN % Rate.every() === 0;
@@ -15942,12 +15968,11 @@ void main() {
       lights.sun.target.updateMatrixWorld();
     }
     Perf.lap("カメラ・地面");
-    Roads.update(s.along, real);
-    Yard.update();
+    if (!WD) Roads.update(s.along, real), Yard.update();
     Perf.lap("道");
-    SV.update(real, p, s);
+    if (!WD) SV.update(real, p, s);
     // ストリートビューのときは、3Dの街は描かない(下に隠れて見えないので、その分軽くする)
-    if (SV.showing()) {
+    if (!WD && SV.showing()) {
       svRender(p);
       if ((s.hudT = (s.hudT || 0) + real) > 0.12) (s.hudT = 0), hud();
       if ((s.perfT = (s.perfT || 0) + real) > 1) (s.perfT = 0), perfHud();
@@ -15967,7 +15992,7 @@ void main() {
     // きれいな絵づくり(js/post.js)が入っているときは、街をいったん別の絵に描いて、陰・にじみ・色の仕上げをかけてから画面に出す
     const post = !cineOn && typeof Post !== "undefined" && Post.begin();
     try {
-      if (!cineOn && !PV.render(p, s, real)) renderer.render(scene, camera);
+      if (!cineOn && !(!WD && PV.render(p, s, real))) renderer.render(scene, camera);
     } finally {
       if (post) Post.end(camera);
     }
@@ -16083,10 +16108,21 @@ void main() {
     const list = placeOptions();
     const from = list[+$("ct-from").value], to = list[+$("ct-to").value];
     const msg = $("ct-msg");
-    if (!from || !to || (from.lat === to.lat && from.lon === to.lon)) return (msg.textContent = "出発と目的地を別の場所にしてください");
+    // 異世界のコース(js/world.js): 地図のルートのかわりに、作り物のコースを走る(場所は選ばない。通信もしない)
+    const wd = typeof World !== "undefined" ? World.begin() : null;
+    WD = !!wd;
+    if (!wd && (!from || !to || (from.lat === to.lat && from.lon === to.lon))) return (msg.textContent = "出発と目的地を別の場所にしてください");
     $("ct-go").disabled = true;
-    msg.textContent = "ルートを調べています…";
+    msg.textContent = wd ? "コースを作っています…" : "ルートを調べています…";
     try {
+      if (wd) {
+        makeRoute(wd.points);
+        // 走る線は、ワールドが設計したなめらかな線をそのまま使う(地図の折れ線の角を丸める処理は、作り物の弧には合わない)
+        const sm = World.smooth(route);
+        if (sm) route.sm = SM_R.map(() => sm);
+        // 道の高さ・道幅・ガードレールは、ワールドが答える(Terrain と Roads の関数を差し替える)
+        World.install({ THREE: T(), route, lane, Terrain, Roads, viewH: () => (renderer ? renderer.domElement.height : 720) });
+      } else {
       // 行きは目的地の経由地を順に、帰り(登録した場所から出る)は逆の順に通る
       const via = (to.via && to.via.length ? to.via : (from.via || []).slice().reverse()) || [];
       const key = `city_route:${from.lat},${from.lon}:${to.lat},${to.lon}:${via.map((v) => v.lat.toFixed(4) + "," + v.lon.toFixed(4)).join("|")}`;
@@ -16110,9 +16146,11 @@ void main() {
         msg.textContent = "信号を調べています…";
         await Signals.prepare();
       } catch (e) {}
+      }
     } catch (e) {
       $("ct-go").disabled = false;
-      return (msg.textContent = "ルートを取れませんでした。通信を確かめて、もう一度お試しください");
+      if (wd) console.error(e);
+      return (msg.textContent = wd ? "コースを作れませんでした。もう一度お試しください" : "ルートを取れませんでした。通信を確かめて、もう一度お試しください");
     }
     // 音は、押したとき(ここ)に準備しないと鳴らせない
     try {
@@ -16123,14 +16161,29 @@ void main() {
     $("ct-setup").hidden = true;
     $("ct-hud").hidden = false;
     init3D();
-    G3.setKey($("ct-gkey").value);
+    if (!wd) G3.setKey($("ct-gkey").value);
     start({ rivalKmh: +$("ct-rival").value, auto: $("ct-auto0").checked, race: !!($("ct-race0") && $("ct-race0").checked) });
-    $("ct-google").checked = $("ct-google0").checked;
-    // ストリートビューで走るときは、Googleの3Dは読まない(画面に出ないのに、回数だけ使ってしまう)
-    const sv0 = $("ct-sv0") && $("ct-sv0").checked && !!G3.getKey();
-    if ($("ct-google0").checked && !sv0) G3.set(true).then(syncGoogle);
-    if (sv0 && setSVfn) (starting = true), setSVfn(true);
+    if (wd) worldHud();
+    else {
+      $("ct-google").checked = $("ct-google0").checked;
+      // ストリートビューで走るときは、Googleの3Dは読まない(画面に出ないのに、回数だけ使ってしまう)
+      const sv0 = $("ct-sv0") && $("ct-sv0").checked && !!G3.getKey();
+      if ($("ct-google0").checked && !sv0) G3.set(true).then(syncGoogle);
+      if (sv0 && setSVfn) (starting = true), setSVfn(true);
+    }
     $("ct-auto").checked = sim.auto;
+  }
+  // 異世界のコース: 実際の街だけに関わる切りかえ(航空写真・実物の建物・Googleの3D・写真の街・ストリートビュー・時間帯)と、地図の出どころの表示を隠す。
+  // 設定そのもの(チェックの入り切り・保存した値)は変えない。実際の街を走るときは、今までどおり
+  function worldHud() {
+    for (const id of ["ct-photo", "ct-plateau", "ct-google", "ct-pv", "ct-sv", "ct-tod"]) {
+      const lb = $(id) && $(id).closest("label");
+      if (lb) lb.hidden = true;
+    }
+    if (PV.on()) PV.set(false);
+    const osm = document.querySelector("#ct-hud .ct-osm");
+    if (osm) osm.hidden = true;
+    $("ct-hud").classList.add("world");
   }
   function bind() {
     // 出発・目的地の選択肢。前回選んだもの(なければ 出発=自宅か荻窪駅、目的地=池袋駅)

@@ -236,6 +236,9 @@ const Race = (() => {
     if (!on) return;
     seed = 7 + Math.floor(Math.random() * 1e5);
     GRIP = (C.grip && C.grip()) || 14;
+    // 異世界のコース(js/world.js): 区間(テーマ)と、置く仕掛けは、ワールドが決める。実際の街なら null
+    WR = C.world ? C.world() : null;
+    if (WR) Object.assign(THEMES, WR.themes);
     const s = C.sim;
     R = [mkRacer("me", "YOU", "#ff8a1f"), mkRacer("rival", (C.foeName && C.foeName()) || "ライバル", "#ff4455")];
     try {
@@ -588,7 +591,7 @@ const Race = (() => {
     const sGeo = new THREE.BufferGeometry();
     sGeo.setAttribute("position", new THREE.BufferAttribute(sPos, 3).setUsage(THREE.DynamicDrawUsage));
     sGeo.setAttribute("color", new THREE.BufferAttribute(sCol, 3).setUsage(THREE.DynamicDrawUsage));
-    const stars = new THREE.Points(sGeo, new THREE.PointsMaterial({ size: 0.7, map: new THREE.CanvasTexture(scv), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    const stars = new THREE.Points(sGeo, nearCap(new THREE.PointsMaterial({ size: 0.7, map: new THREE.CanvasTexture(scv), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), 3, 0.8, 2));
     stars.frustumCulled = false;
     root.add(stars);
     const wRingG = new THREE.RingGeometry(0.82, 1, 36);
@@ -604,12 +607,12 @@ const Race = (() => {
       root.add(g);
       waves.push({ g, m: wm, t: 9, col: new THREE.Color() });
     }
-    // ダッシュ中の光の帯(自分の後ろ。足もとと肩の高さの2本)
+    // ダッシュ中の光の帯(自分の後ろ。足もとと肩の高さの2本)。横に3点(左のふち・まん中・右のふち)で、ふちへ向かって消える
     const TN = 28, trG = new THREE.BufferGeometry();
-    trG.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TN * 4 * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    trG.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TN * 4 * 4), 4).setUsage(THREE.DynamicDrawUsage));
+    trG.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TN * 6 * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    trG.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TN * 6 * 4), 4).setUsage(THREE.DynamicDrawUsage));
     const tIdx = [];
-    for (const o of [0, TN * 2]) for (let i = 0; i < TN - 1; i++) tIdx.push(o + i * 2, o + i * 2 + 1, o + i * 2 + 2, o + i * 2 + 1, o + i * 2 + 3, o + i * 2 + 2);
+    for (const o of [0, TN * 3]) for (let i = 0; i < TN - 1; i++) for (let c = 0; c < 2; c++) tIdx.push(o + i * 3 + c, o + i * 3 + c + 1, o + i * 3 + c + 3, o + i * 3 + c + 1, o + i * 3 + c + 4, o + i * 3 + c + 3);
     trG.setIndex(tIdx);
     const trM = new THREE.Mesh(trG, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false }));
     trM.frustumCulled = false;
@@ -820,7 +823,7 @@ const Race = (() => {
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage));
     pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3).setUsage(THREE.DynamicDrawUsage));
-    const pts = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }));
+    const pts = new THREE.Points(pGeo, nearCap(new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }), 2.5, 0.5, 1.5));
     pts.frustumCulled = false;
     root.add(pts);
     // ---- レースデュエル ----
@@ -896,14 +899,17 @@ const Race = (() => {
   // ほかに: ミッション(この先で、すぐ前の選手を抜く)・落とし物(落車・被弾・競り負けで、持っていたアイテムがボトルになって道に落ちる。後ろの人が拾える)・
   //  トレイン(3人以上の列の後ろは、空気の抵抗がさらに減り、スリップストリームも早くたまる)
   let gims = [], loose = [], zoneHud = null, mission = null, missT = 35;
+  let WR = null; // 異世界のコースを走っているとき: { key, name, secs, themes, gims }
   const GLEN = { sprint: 150, tail: 70, cross: 45, works: 36, feed: 30, puddle: 0 };
   const GDECK = ["tail", "puddle", "works", "cross", "feed", "puddle", "tail", "sprint", "works", "cross", "puddle", "tail", "feed", "works"];
   const WK_IN = 12, WK_OUT = 5; // 工事: 入口で寄せる長さ・出口で戻す長さ(m)
   function layoutGims() {
     const L = C.routeLen(), bendIn = (a0, a1, ang) => bends.some((b) => b.along > a0 && b.along < a1 && Math.abs(b.ang) > ang);
-    let a = 140, k = Math.floor(rnd() * GDECK.length), lastFeed = -1e9, lastSprint = -1e9;
+    // 異世界のコースは、そのワールドの仕掛けだけ(工事・補給所・水たまりは、街のもの)
+    const DECK = WR && WR.gims && WR.gims.length ? WR.gims : GDECK;
+    let a = 140, k = Math.floor(rnd() * DECK.length), lastFeed = -1e9, lastSprint = -1e9;
     while (a < L - 180) {
-      let type = GDECK[k++ % GDECK.length];
+      let type = DECK[k++ % DECK.length];
       // 宝箱の列・ブーストレーンと重ならないように、ずらす
       for (const row of rows) if (row.along > a - 22 && row.along < a + GLEN[type] + 12) a = row.along + 24;
       for (const p of pads) if (a > p.along - 16 && a < p.along + 26) a = p.along + 28;
@@ -912,6 +918,11 @@ const Race = (() => {
       if (type === "feed" && (a - lastFeed < 1100 || bendIn(a - 20, a + 40, 0.45))) type = bendIn(a - 5, a + GLEN.tail, 1.0) ? "puddle" : "tail";
       if (type === "works" && bendIn(a - WK_IN - 25, a + GLEN.works + 15, 0.45)) type = "puddle";
       if ((type === "tail" || type === "cross") && bendIn(a - 5, a + GLEN[type], 1.0)) type = "puddle";
+      if (WR && type === "puddle") {
+        // 異世界のコースには水たまりを置かない(きつい角の所は、何も置かずに先へ)
+        a += 60;
+        continue;
+      }
       if (a + GLEN[type] > L - 140) break;
       gims.push({ type, along: a, len: GLEN[type], u: rnd(), dir: rnd() < 0.5 ? -1 : 1, ph: rnd() * 6.28, side: 0, W: 0, lo: -0.3, hi: 2, cut: 0.85, posT: -99, ok: false, pts: [], st: { got: new Set(), fl: [] }, seen: new Map(), obj: null });
       if (type === "sprint") lastSprint = a;
@@ -1446,7 +1457,8 @@ const Race = (() => {
   let secs = [], deco = [], dI = 0, secIx = -1, xsC = [], xsT = -99, secQ = null, shoutT = 0;
   const bendNear = (a0, a1, ang) => bends.some((b) => b.along > a0 && b.along < a1 && Math.abs(b.ang) > ang);
   function layoutTheme() {
-    const L = C.routeLen(), n = Math.max(3, Math.min(5, Math.round(L / 2300))), keys = Object.keys(THEMES), k0 = Math.floor(rnd() * keys.length);
+    // テーマは、実際の街のもの(world の印がないもの)から選ぶ。異世界のコースは、ワールドが決めた区間をそのまま使う
+    const L = C.routeLen(), n = WR ? WR.secs.length : Math.max(3, Math.min(5, Math.round(L / 2300))), keys = Object.keys(THEMES).filter((k) => !THEMES[k].world), k0 = Math.floor(rnd() * keys.length);
     secs = [];
     // 区間の境め(門の場所)は、角のない所へずらす。仕掛け(スプリントの門・補給所・工事など)と重ならない所を先にさがす
     const gimNear = (a) => gims.some((g) => a > g.along - 40 && a < g.along + g.len + 35);
@@ -1465,7 +1477,8 @@ const Race = (() => {
       cut.push(best);
     }
     cut.push(L);
-    for (let i = 0; i < n; i++) secs.push({ key: keys[(k0 + i) % keys.length], a0: cut[i], a1: cut[i + 1], gate: null });
+    if (WR) for (const w of WR.secs) secs.push({ key: w.key, a0: w.a0, a1: w.a1, gate: null });
+    else for (let i = 0; i < n; i++) secs.push({ key: keys[(k0 + i) % keys.length], a0: cut[i], a1: cut[i + 1], gate: null });
     deco = [];
     const add = (k, a, o) => deco.push(Object.assign({ k, a, st: 0, ph: rnd() * 6.28 }, o));
     secs.forEach((sc, i) => {
@@ -3643,11 +3656,18 @@ const Race = (() => {
     const M = R[0];
     // ほかの選手を置く(近くの人だけ。影は40m以内だけ)
     const blink = (r) => r.invT > 0 && !r.crash && Math.floor(t * 15) % 3 === 0; // 復帰の直後は点滅(その間は当たらない)。消えるのは3回に1回(見失わない)
+    // カメラのすぐそば(自分のすぐ後ろ)に来た選手は、いったん消す(近いカメラだと、ヘルメットや背中が画面をふさぐ)。1.7m で消えて、2.1m で戻る
+    const cp = C.camera.position;
+    const camHide = (r, g) => {
+      if (fpOn) return (r.camHide = false);
+      const dx = g.position.x - cp.x, dz = g.position.z - cp.z, dy = g.position.y + 1.1 - cp.y;
+      return (r.camHide = dx * dx + dz * dz + dy * dy * 0.5 < (r.camHide ? 4.4 : 2.9));
+    };
     C.me.g.visible = fpOn || !blink(M);
-    C.rival.g.visible = !blink(R[1]);
+    C.rival.g.visible = !blink(R[1]) && !camHide(R[1], C.rival.g);
     for (let i = 2; i < R.length; i++) {
       const r = R[i], d = r.along - s.along;
-      const near2 = d > -70 && d < 180, vis = near2 && !blink(r);
+      const near2 = d > -70 && d < 180, vis = near2 && !blink(r) && !(d > -12 && d < 6 && camHide(r, r.b.g));
       if (r.b.g.visible !== vis) r.b.g.visible = vis;
       if (!near2) continue;
       // 名札は、カメラのすぐ前(自分の横や少し後ろ)では大きくかぶるので隠す
@@ -4199,6 +4219,19 @@ const Race = (() => {
     }
   }
 
+  // 粒(きらめき・土けむり)が、カメラのそばで大きくなりすぎないようにする(近いカメラだと、すぐ横を通る粒が、画面をふさぐ大きな板に見える)。
+  // zc m より近い粒は、zc m のときの大きさで止める。z0〜z1 m の間は、近いほどうすくして消す
+  function nearCap(mat, zc, z0, z1) {
+    const f = (v) => v.toFixed(2);
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace("void main() {", "varying float vNearK;\nvoid main() {\n\tvNearK = 1.0;")
+        .replace("gl_PointSize *= ( scale / - mvPosition.z );", `gl_PointSize *= ( scale / max( - mvPosition.z, ${f(zc)} ) );\n\t\tvNearK = smoothstep( ${f(z0)}, ${f(z1)}, - mvPosition.z );`);
+      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "varying float vNearK;\nvoid main() {").replace("#include <color_fragment>", "#include <color_fragment>\n\tdiffuseColor.a *= vNearK;");
+    };
+    mat.customProgramCacheKey = () => "nearCap" + [zc, z0, z1].map(f).join(",");
+    return mat;
+  }
   // ダッシュの光の帯: 通った所(0.3mごと)を覚えて、後ろへ細くなる帯にする
   function trail(p, bk, t) {
     const H = G.th, N = G.TN;
@@ -4211,22 +4244,22 @@ const Race = (() => {
     G.trM.visible = on;
     if (!on) return;
     const pos = G.trM.geometry.attributes.position.array, col = G.trM.geometry.attributes.color.array;
+    const cp = C.camera.position;
     for (let s2 = 0; s2 < 2; s2++)
       for (let i = 0; i < N; i++) {
         const j = Math.min(i, G.thN - 1) * 5, u = i / (N - 1);
         const nx = -H[j + 4], nz = H[j + 3];
-        const w = (s2 ? 0.36 : 0.66) * (1 - u * 0.7), y = H[j + 1] + (s2 ? 1.15 + Math.sin(u * 8 - t * 12) * 0.04 : 0.12);
-        const o = (s2 * N + i) * 6;
-        pos[o] = H[j] - nx * w;
-        pos[o + 1] = y;
-        pos[o + 2] = H[j + 2] - nz * w;
-        pos[o + 3] = H[j] + nx * w;
-        pos[o + 4] = y;
-        pos[o + 5] = H[j + 2] + nz * w;
-        const a = (i >= G.thN ? 0 : (1 - u) * Math.min(1, u * 12)) * bk * (s2 ? 0.8 : 0.65), oc = (s2 * N + i) * 8;
+        const w = (s2 ? 0.46 : 0.8) * (1 - u * 0.7), y = H[j + 1] + (s2 ? 1.15 + Math.sin(u * 8 - t * 12) * 0.04 : 0.12);
+        // カメラのそば(2m より近く)では消す。4.5m より先で、もとの濃さ(近いカメラの真下を帯が通ると、画面の下半分をふさぐため)
+        const near = Math.min(1, Math.max(0, (Math.hypot(H[j] - cp.x, H[j + 2] - cp.z) - 2) / 2.5));
+        const a = (i >= G.thN ? 0 : (1 - u) * Math.min(1, u * 12)) * bk * (s2 ? 0.7 : 0.6) * near;
         // 暖かい色(金 → 桃色)
         const dk = driftFx > 0 ? 1 : 0, r = dk ? 0.3 : 1, g = dk ? 1 : 0.75 - u * 0.45, b = dk ? 0.75 + u * 0.2 : 0.25 + u * 0.4;
-        for (let q = 0; q < 2; q++) (col[oc + q * 4] = r), (col[oc + q * 4 + 1] = g), (col[oc + q * 4 + 2] = b), (col[oc + q * 4 + 3] = a);
+        for (let c = 0; c < 3; c++) {
+          const o = ((s2 * N + i) * 3 + c) * 3, oc = ((s2 * N + i) * 3 + c) * 4, k = (c - 1) * w;
+          (pos[o] = H[j] + nx * k), (pos[o + 1] = y), (pos[o + 2] = H[j + 2] + nz * k);
+          (col[oc] = r), (col[oc + 1] = g), (col[oc + 2] = b), (col[oc + 3] = c === 1 ? a : 0);
+        }
       }
     G.trM.geometry.attributes.position.needsUpdate = true;
     G.trM.geometry.attributes.color.needsUpdate = true;
@@ -5234,6 +5267,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
 .rm-swap:hover{background:rgba(255,154,46,.25)}
 .rm-dist{margin:8px 0 4px;font-size:.8rem;color:#cfd5df;line-height:1.5}
 .rm-dist b{color:#fff}
+.rm-world{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px}
+.rm-route[hidden]{display:none}
 .rm-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .rm-seg button{padding:9px 4px;border-radius:10px;border:2px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:#eef1f6;font:inherit;cursor:pointer;display:grid;gap:1px;justify-items:center}
 .rm-seg button b{font-size:.98rem}
@@ -5789,6 +5824,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     // 1 コース: 出発と目的地を入れかえる・まっすぐ測った距離
     const fr = document.getElementById("ct-from"), to = document.getElementById("ct-to"), dist = document.getElementById("rm-dist");
     const showDist = () => {
+      if (typeof World !== "undefined" && World.picked()) return; // 異世界のコースを選んでいる間は、その説明を出す(showWorld)
       if (!dist || !fr || !to || typeof City === "undefined" || !City.places) return;
       const L = City.places(), A = L[+fr.value], B = L[+to.value];
       if (!A || !B) return void (dist.textContent = "");
@@ -5809,6 +5845,27 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
         if (fr.onchange) fr.onchange({ target: fr });
         showDist();
       });
+    // 走る世界: 実際の街(地図の道)か、異世界のコース(js/world.js。地図は読まない)。選んだものは、この端末に覚える
+    const wb = document.getElementById("rm-world"), rt = document.getElementById("rm-route"), via = document.getElementById("ct-via");
+    const showWorld = () => {
+      if (!wb || typeof World === "undefined") return;
+      const k = World.picked(), w = World.list().find((x) => x.key === k);
+      wb.querySelectorAll("[data-w]").forEach((b) => (b.classList.toggle("on", b.dataset.w === k), b.setAttribute("aria-checked", b.dataset.w === k ? "true" : "false")));
+      if (rt) rt.hidden = !!w;
+      if (via) via.hidden = !!w;
+      if (w && dist) dist.innerHTML = `<b>${esc(w.name)}</b> ・ ${esc(w.lead)}`;
+      else showDist();
+    };
+    if (wb && typeof World !== "undefined") {
+      wb.innerHTML =
+        `<button type="button" role="radio" data-w=""><b>🗾 実際の街</b><span>地図の道</span></button>` +
+        World.list().map((w) => `<button type="button" role="radio" data-w="${esc(w.key)}"><b>${esc(w.name)}</b><span>異世界</span></button>`).join("");
+      wb.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-w]");
+        if (b) World.pick(b.dataset.w), showWorld();
+      });
+      setTimeout(showWorld, 0);
+    }
     // 操作の案内(マウスのある端末だけ)
     const keys = document.getElementById("rm-keys");
     if (keys && window.matchMedia && window.matchMedia("(pointer: fine)").matches)

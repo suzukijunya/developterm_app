@@ -200,12 +200,40 @@
         // メルカリの出品(2026-11)で、フレーム+フォーク+シートマストのセットが 11万円前後
         frame: ["GIANT TCR ADVANCED SL フレーム(リムブレーキ・カーボン・シートマスト一体)", 850, { aero: "round" }, 95000],
         fork: ["TCR ADVANCED SL フォーク(リムブレーキ・カーボン)", 330, null, 15000],
-        wheels: ["SHIMANO DURA-ACE WH-9000-C24-CL + チタンQR", 1316, { rimFront: 24, rimRear: 24, discRear: false }, 60000],
+        // ホイールの重さ: 公表 1,386g(クイックなし)+チタンQR 約60g(付属の鉄 約130g から −70g)
+        wheels: ["SHIMANO DURA-ACE WH-9000-C24-CL + チタンQR", 1446, { rimFront: 24, rimRear: 24, discRear: false }, 60000],
         // タイヤは今の AGILEST 25C のまま(前は AGILEST LIGHT にしていたが、パンクに弱いので外した。下の fixRimSLTires で直す)
         groupset: ["DURA-ACE 7900(右STI・RD・クランク)+キャリパー BR-7900+左ブレーキ専用レバー+フロントシングル", 2090, null, 45000],
         seatpost: ["シートマストのトップ(フレームセットに付属)", 60, null, 0],
         handlebar: ["ドロップハンドル(OverDrive2 のステムで付ける)", 230, null, 8000],
         stem: ["GIANT CONTACT SLR ステム(OverDrive2)", 120, null, 8000],
+        cages: ["カーボンケージ1個+ボトル1本", 25, { bottles: 1 }, 3000, true],
+      },
+    },
+    // リムブレーキのまま、さらに軽く: TREK ÉMONDA SLR(リムブレーキ版・中古)+ SRAM RED 22。ホイールは同じ C24(ブレーキ面がアルミ)。
+    // 出典(2026-12 に検索で確認。ページそのものは開けず、検索に出た要約で読んだ):
+    //   フレーム 640g(56cm・H1・薄い塗装)・フォーク 313g・BB90・ダイレクトマウント = Cyclingnews / road.cc / Bikerumor の発表記事(2017-06)。持ち主の実測の例は 680〜708g(Weight Weenies)
+    //   シートマストキャップ 130g(135mm)= トレックの仕様表。お店の表記には 150g・163g もある
+    //   RED 22: レバー左右 280g・リアディレイラー 145g・クランク GXP 609g(歯2枚つき)= BikeRadar / Cyclingnews の重さの表
+    //   ダイレクトマウントのキャリパー: BR-R9110 前 150g(シマノ)。後ろ(シートステー用)は約150gと見て、前後で約300g
+    //   中古の値段: ヤフオクの落札の検索結果(フレームセット 6.2万〜13.8万円・6件、RED 22 のセット 5.3万〜10.6万円)。件数が少なく、年式・状態がまじる目安
+    // コンポの重さ(目安・合計 1,930g): 右シフター140+左レバー140+RD 145+クランク(歯1枚)575+BB 60+キャリパー300+11速カセット200+チェーン250+ワイヤー120
+    // ハンドルとステムは今のまま(コラムの上が 1-1/8 なので、OverDrive2 の TCR とちがって、そのまま付く)
+    {
+      key: "rimEm",
+      id: "rimEm-2026-12-08",
+      chip: "リムÉMONDA",
+      short: "リムÉMONDA SLR",
+      fixed: true,
+      title: "リムのまま、さらに軽く: ÉMONDA SLR+SRAM RED 22(リムブレーキ・中古)",
+      frameYear: "2018〜2020年モデル(リムブレーキ版)",
+      price: [230000, 340000],
+      parts: {
+        frame: ["TREK ÉMONDA SLR フレーム(リムブレーキ・カーボン)", 640, { aero: "round" }, 85000],
+        fork: ["ÉMONDA SLR フォーク(リムブレーキ・カーボン)", 313, null, 15000],
+        wheels: ["SHIMANO DURA-ACE WH-9000-C24-CL + チタンQR", 1446, { rimFront: 24, rimRear: 24, discRear: false }, 60000],
+        groupset: ["SRAM RED 22(右シフター・RD・クランク)+11速カセット+ダイレクトマウントのキャリパー+左ブレーキレバー+フロントシングル", 1930, null, 110000],
+        seatpost: ["シートマストキャップ(Bontrager カーボン 135mm・フレームセットに付属)", 130, null, 0],
         cages: ["カーボンケージ1個+ボトル1本", 25, { bottles: 1 }, 3000, true],
       },
     },
@@ -350,6 +378,7 @@
     current: ["毎日の通勤で使える丈夫さを優先", ["エスケープR3をドロップハンドルにして、消耗品とポジションを整えた状態", "お金をかける前に、腰の張りはまずポジションで減らす", "ここが比べるときの基準(差はすべてこの構成との差)"]],
     next: ["R3を延命する。回る部分だけ軽くする", ["リムブレーキのまま、中古で安くなった上級パーツを使う", "主役はホイール。外周が軽くなると、信号からの加速がいちばん変わる", "弱点: リムブレーキ用のパーツは、次のバイクに持っていけない"]],
     rimSL: ["リムブレーキのまま、フレームを最上位のカーボンに", ["TCR ADVANCED SL のリムブレーキ版(中古・11万円前後)。フレームとフォークで約1.2kg軽くなる", "ホイール(C24)と10速のコンポはリム最上級と同じ。ブレーキはロード用のキャリパーに", "ディスクに乗り換えるより安い", "弱点: リムブレーキの最終世代なので、新しい部品(ホイールなど)は今後減っていく"]],
+    rimEm: ["リムブレーキのまま、いちばん軽い部類のフレームとコンポに", ["TREK ÉMONDA SLR のリムブレーキ版(2018〜2020年)。フレームは公称640gで、リムブレーキの量産フレームでは最軽量級", "コンポは、機械式でいちばん軽い部類の SRAM RED 22(11速)。ホイールは同じ C24(ブレーキ面がアルミで、雨でも効く)", "シートマストはキャップ式で、切らずに高さを合わせられる。コラムの上が 1-1/8 なので、今のハンドルとステムをそのまま使える", "弱点: ブレーキはダイレクトマウント専用で、別に買う。BB90 はベアリングの入る穴がすり減ることがあるので、買う前に確認。RED 22 のクランクを歯1枚にするには、取り付け穴の合う歯が要る(お店に相談)", "重さはメーカーの公称(塗装・サイズで増える)。値段は、少ない落札の例からの目安", "もっと軽くするなら、カーボンのチューブラーホイール(WH-9000-C24-TU 公称1,168g)。ただ、丈夫なタイヤだと差は約60gで、雨のブレーキが弱くなるので、ここには入れていない"]],
     alt: ["乗り換えの入り口。フレームとブレーキを新しい世代に", ["カーボンフレーム+油圧ディスクで、重さと雨の日のブレーキが大きく変わる", "変速は機械式の105。こわれにくく、直すのも安い", "R3に同じ金額をかけるより、伸びが大きい"]],
     propel: ["平地の速さを優先したエアロロード", ["第3世代(2023〜2025年)。新型が出て中古が増えた", "TCR より空気抵抗が小さい。そのぶん重く、乗り心地は硬め", "ハンドル・ステム・ポストは専用品。ホイールはフックレス(対応タイヤが必要)", "フレーム・フォーク・ポストの重さは目安(公表なし)"]],
     alt2: ["軽さを最優先にした乗り換え", ["最上位のカーボンフレーム+カーボンスポークのホイール+電動変速", "登りと加速がいちばん伸びる", "弱点: タイヤが25Cのままなので、乗り心地と丈夫さの点は伸びない"]],
@@ -469,6 +498,21 @@
     if (moved) save();
   })();
   ensureAlt();
+  // ホイールの重さに、付属のクイック(約130g)を足す(2026-12-08。前は、公表の重さ=クイックなしを、そのまま入れていた)
+  (function fixWheelQr() {
+    let fixed = false;
+    for (const b of Object.values(G.builds || {})) {
+      const p = b && b.parts && b.parts.wheels;
+      if (!p) continue;
+      const it = p.shop && p.shop.id ? Catalog.byId(p.shop.id) : null;
+      if (it && it.qr) {
+        // 前の重さ(公表の重さ − 足した小物の分)のままなら、クイックの分を足す
+        const dl = (p.shopDeltas || []).map((id) => Catalog.byId(id)).filter((d) => d && d.kind === "delta").reduce((a, d) => a + (d.deltaG || 0), 0);
+        if (+p.g === it.gBare - dl) (p.g = it.g - dl), (fixed = true);
+      } else if (!it && p.name === "SHIMANO DURA-ACE WH-9000-C24-CL + チタンQR" && +p.g === 1316) (p.g = 1446), (fixed = true); // リムTCR SL(名前だけで入っている)
+    }
+    if (fixed) save();
+  })();
   // リムTCR SL のタイヤが AGILEST LIGHT のままなら、装着済みのタイヤ(AGILEST 25C)にする。ほかの部位は触らない
   (function fixRimSLTires() {
     const rs = G.builds && G.builds.rimSL, cur = G.builds && G.builds.current;
@@ -908,6 +952,11 @@
 
   // ---------- 組み合わせ表(縦: 部位、横: 装着済み / NEW) ----------
   let cell = null; // 開いているマス { slot, k }
+  // アセンブル表の「装着済み」の列: はじめは、たたんでおく(細い帯だけ。押すと開く)。開け閉めは、この端末に覚える
+  let mxCurOpen = false;
+  try {
+    mxCurOpen = localStorage.getItem("garage_mx_cur") === "1";
+  } catch (e) {}
   let dataOpen = false; // 読み込み・バックアップの欄を開いているか
   let sheetEdit = false;
 
@@ -1162,6 +1211,7 @@
       if (/油圧ディスク|ディスク/.test(name)) return ["ok", "ディスク用のコンポ"];
       const ag = ((G.builds.alt && G.builds.alt.parts.groupset) || {}).name || "105 R7020 油圧ディスク 2×11";
       const sp = (/×(\d+)/.exec(ag) || [])[1] || "11";
+      if (/11速/.test(name)) return ["no", `${T}には「${ag}」が付いてくる。リム用のレバーはワイヤーでブレーキを引く物で、油圧のディスクブレーキは引けない。キャリパーも付かない。SRAM の変速機は、シマノのレバーと合わない。${sp === "11" ? "使い回せるとしたら、11速のスプロケットとチェーン" : `スプロケットとチェーンも、${sp}速とは合わない`}`];
       return ["no", `${T}には「${ag}」が付いてくる。リム用のレバーはワイヤーでブレーキを引く物で、油圧のディスクブレーキは引けない。ミニVやキャリパーも付かない。10速の変速機・スプロケット・チェーンは${sp}速のレバーと合わない。使い回せるとしたら24mm軸のクランクくらい(TCRにも付いている)`];
     }
     if (slot === "handlebar" || (slot === "stem" && integ)) {
@@ -1224,6 +1274,9 @@
     const kg = (k) => kgTxt(bikeGrams(G.builds[k]) / 1000);
     const alts = altKeys();
     const ranks = pickRank();
+    // 「装着済み」の列をたたんでいる間は、その列のマスを出さず、細い帯(押すと開く)を1本だけ置く
+    const fold = !mxCurOpen, cur = (html) => (fold ? "" : html);
+    const rowsN = Parts.SLOTS.filter((sl) => sl.id !== "fork" && sl.id !== "cages").length + 2; // 見出しの行 + 部位の行 + 追加費用の行
     // S狙いの列で、順番に入ったマス
     const sMark = (slotId, html) => {
       const i = ranks.findIndex((x) => x.plan === "rankS" && (x.slot === slotId || (slotId === "frame" && x.slot === "fork")));
@@ -1243,7 +1296,7 @@
       <section class="card g-mx">
         <h2>アセンブル表</h2>
         <p class="muted small">マスをタップすると、その部位を付け替えられます(付けていないマイパーツやおすすめから選べます)。</p>
-        <div class="mx-scroll"><div class="mx-grid ${alts.length ? "has-alt" : ""}" style="--alt:${alts.length}">
+        <div class="mx-scroll"><div class="mx-grid ${alts.length ? "has-alt" : ""} ${fold ? "cur-fold" : ""}" style="--alt:${alts.length}">
           ${(() => {
             // 列の上に、リムブレーキ / ディスクブレーキの区分(続いている列をまとめる)
             const cols = ["current", "next", ...alts];
@@ -1257,7 +1310,11 @@
             return `<span class="mx-corner"></span>` + groups.map((g) => `<span class="mx-brake ${g.t}" style="grid-column: span ${g.n}">${g.t === "disc" ? "ディスクブレーキ" : "リムブレーキ"}</span>`).join("");
           })()}
           <span class="mx-corner"></span>
-          <span class="mx-col ${G.active === "current" ? "on" : ""}">装着済み<small>${kg("current")}</small></span>
+          ${
+            fold
+              ? `<button type="button" class="mx-fold ${G.active === "current" ? "on" : ""}" data-mx-fold="1" aria-expanded="false" title="「装着済み」の列を開く" style="grid-column: 2; grid-row: 2 / span ${rowsN}"><b>${[..."装着済み"].map((c) => `<span>${c}</span>`).join("")}</b><small>${kg("current")}</small><i><span>▸</span><span>開</span><span>く</span></i></button>`
+              : `<span class="mx-col ${G.active === "current" ? "on" : ""}">装着済み<small>${kg("current")}</small><button type="button" class="mx-fold-x" data-mx-fold="0" aria-expanded="true" title="「装着済み」の列をたたむ">◂ たたむ</button></span>`
+          }
           <span class="mx-col ${G.active === "next" ? "on" : ""}">NEW<small>${kg("next")}</small></span>
           ${alts.map((k) => {
             const pl = ALT_PLANS.find((x) => x.key === k);
@@ -1271,7 +1328,7 @@
                 let nc = smallCell("next");
                 if (ri2 >= 0) nc = nc.replace('class="mx-cell', `class="mx-cell mx-pick ${RK[ri2][0]}`).replace("</button>", `<i class="mx-pick-tag">${RK[ri2][1]}</i></button>`);
                 const si = ranks.findIndex((x) => x.plan === "rankS" && (x.slot === "bartape" || x.slot === "cages"));
-                return `<span class="mx-slot">${sl.icon}<small>小物</small></span>${smallCell("current")}${nc}${alts
+                return `<span class="mx-slot">${sl.icon}<small>小物</small></span>${cur(smallCell("current"))}${nc}${alts
                   .map((k) => {
                     const c = smallCell(k, true);
                     return k === "rankS" && si >= 0 ? c.replace('class="mx-cell', `class="mx-cell mx-pick ${RK[si][0]}`).replace("</button>", `<i class="mx-pick-tag">${RK[si][1]}</i></button>`) : c;
@@ -1290,12 +1347,12 @@
                     .replace("</button>", `<i class="mx-pick-tag" title="カスタムする順番(1つ付けたら、その状態から次を選ぶ)">${RK[ri][1]}${pk.item ? "(図鑑の候補)" : ""}</i></button>`)
                 : nextCell;
               return sl.id === "frame"
-                ? `<span class="mx-slot">${sl.icon}<small>フレームセット</small></span>${frameSetCell("current")}${mark}${alts.map((k) => (k === "rankS" ? sMark("frame", frameSetCell(k, true)) : frameSetCell(k, true))).join("")}`
-                : `<span class="mx-slot">${sl.icon}<small>${sl.name}</small></span>${cellHtml(sl.id, "current")}${mark}${alts.map((k) => (k === "rankS" ? sMark(sl.id, altCell(sl.id, k)) : altCell(sl.id, k))).join("")}`;
+                ? `<span class="mx-slot">${sl.icon}<small>フレームセット</small></span>${cur(frameSetCell("current"))}${mark}${alts.map((k) => (k === "rankS" ? sMark("frame", frameSetCell(k, true)) : frameSetCell(k, true))).join("")}`
+                : `<span class="mx-slot">${sl.icon}<small>${sl.name}</small></span>${cur(cellHtml(sl.id, "current"))}${mark}${alts.map((k) => (k === "rankS" ? sMark(sl.id, altCell(sl.id, k)) : altCell(sl.id, k))).join("")}`;
             })
             .join("")}
           <span class="mx-slot mx-sum-l">💴<small>追加費用</small></span>
-          <div class="mx-cell nothumb mx-sum"><span class="mx-name">—</span></div>
+          ${cur('<div class="mx-cell nothumb mx-sum"><span class="mx-name">—</span></div>')}
           ${["next", ...alts].map((k) => `<div class="mx-cell nothumb mx-sum ${k === "next" ? "" : "mx-alt"} ${G.active === k ? "on" : ""}"><span class="mx-name">${Catalog.yen(upTotal(k))}</span><span class="mx-g">装着済みから替える分</span></div>`).join("")}
         </div></div>
         <p class="muted small">値段は中古の想定(タイヤなどの消耗品は新品)。工賃は入っていません。</p>
@@ -1305,6 +1362,10 @@
 
   // 乗り換え・ランク構成のパーツのスペック(パーツ名 → [項目, 中身])。年式で変わるものは目安
   const PLAN_SPEC = {
+    "TREK ÉMONDA SLR フレーム(リムブレーキ・カーボン)": [["素材", "カーボン(OCLV 700・最上位)"], ["重さ", "公称 640g(56cm・H1・薄い塗装)。持ち主の実測の例は 680〜708g"], ["ブレーキ", "リムブレーキ(ダイレクトマウント)"], ["BB", "BB90(ベアリングを直接圧入)"], ["タイヤ", "28mm まで"]],
+    "ÉMONDA SLR フォーク(リムブレーキ・カーボン)": [["素材", "フルカーボン"], ["重さ", "公称 313g"], ["コラム", "上 1-1/8・下 1.5(ふつうのステムが付く)"]],
+    "シートマストキャップ(Bontrager カーボン 135mm・フレームセットに付属)": [["種類", "フレームのマストにかぶせるキャップ式(切らずに高さを変えられる)"], ["重さ", "公称 130g(135mm)"]],
+    "SRAM RED 22(右シフター・RD・クランク)+11速カセット+ダイレクトマウントのキャリパー+左ブレーキレバー+フロントシングル": [["変速", "機械式 1×11速(フロントシングル)"], ["重さの内訳(目安)", "右シフター140g・左レバー140g・RD 145g・クランク(歯1枚)575g・BB 60g・キャリパー前後 300g・カセット200g・チェーン250g・ワイヤー120g"], ["ブレーキ", "ダイレクトマウントのキャリパー(BR-R9110 など)"]],
     "GIANT TCR ADVANCED PRO DISC フレーム(カーボン)": [["素材", "カーボン(Advanced グレード)"], ["ブレーキ", "油圧ディスク(フラットマウント)"], ["車軸", "12mmスルーアクスル"]],
     "TCR ADVANCED PRO DISC フォーク(カーボン)": [["素材", "フルカーボン"], ["車軸", "12mmスルーアクスル"]],
     "GIANT SLR 1 42 DISC(カーボン)": [["リムの高さ", "42mm カーボン"], ["タイヤ", "チューブレス対応(フックレス)"], ["ブレーキ", "ディスク"]],
@@ -1335,6 +1396,9 @@
     [/Di2/, "軽い力で確実に変速。調整がほぼいらない", "充電が必要。高い。乗り換え先のフレーム前提"],
     [/油圧ディスク/, "雨でもよく効き、軽い力で止まれる", "このフレーム(リムブレーキ)には付かない。乗り換え前提。整備代が少し高い"],
     [/Aethos/, "超軽量で、乗り心地もしなやか。登りに強い", "とても高い。空気抵抗は普通の丸パイプ"],
+    [/ÉMONDA SLR フレーム/, "リムブレーキの量産フレームでは最軽量級(公称640g)。シートマストはキャップ式で、切らずにサドルの高さを合わせられる。コラムは上が 1-1/8 で、ふつうのステムや今のハンドルが付く", "ブレーキはダイレクトマウント専用で、ふつうのキャリパー(BR-7900 など)は付かない。BB90 は、ベアリングの入る穴がすり減ることがある(買う前に、ガタと異音がないか確認)。中古の数は TCR より少ない"],
+    [/シートマストキャップ/, "キャップをずらして高さを変えられる(長さは 135mm と 175mm)", "専用品。フレームセットに付いていない出品もあるので確認"],
+    [/SRAM RED 22/, "機械式でいちばん軽い部類のコンポ。11速になり、ギアの間が細かくなる", "シマノとワイヤーを引く量がちがうので、シフターとリアディレイラーは SRAM でそろえる。今の10速のスプロケット・チェーンは使えない(11速に替える)。クランクを歯1枚にするには、取り付け穴の合う歯が要る"],
     [/リムブレーキ・カーボン・シートマスト/, "最上位のカーボンで軽く、踏んだ力が逃げない。リム用のホイール(C24)がそのまま使える", "シートマスト一体(ISP)で、前の持ち主の長さに切ってある。自分のサドル高に届くか必ず確認。コラムは OverDrive2(上が1-1/4)で、今の一体型ハンドルは付かない。BBは圧入(BB86)なので、クランクは24mm軸(ホローテックII)が必要"],
     [/リムブレーキ・カーボン/, "最上位のカーボンで軽く、踏んだ力が逃げない", "年式が古めなので、傷・ひびの確認が大事"],
     [/BR-7900/, "ロード用のキャリパーで、軽くてよく効く", "R3(ミニV)には付かない。フレームを替えるとき用"],
@@ -3858,6 +3922,14 @@
       return startDecal();
     }
     // ---- 組み合わせ表 ----
+    // 「装着済み」の列を開く・たたむ
+    if (t.dataset.mxFold != null) {
+      mxCurOpen = t.dataset.mxFold === "1";
+      try {
+        localStorage.setItem("garage_mx_cur", mxCurOpen ? "1" : "0");
+      } catch (e) {}
+      return renderPanel();
+    }
     if (t.dataset.cell) return openCell(t.dataset.cell, t.dataset.k, t.dataset.cand);
     if (t.hasAttribute("data-cell-close")) {
       cell = null;

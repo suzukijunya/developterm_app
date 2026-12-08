@@ -7,8 +7,12 @@
 // 2026年12月8日: C24 と比べる候補を3つ足した(WH-R9100-C24-CL・WH-9000-C35-CL・シャマルウルトラ C17)。どれも C24 より重く、「C24 より上」ではなく性格ちがい。
 //   重さ: R9100-C24 はシマノ公表の平均(前618g+後835g)、C35 はお店の仕様表(1,488g)、シャマルはメーカー公称(1,449g。資料により 1,435〜1,495g)。
 //   中古の値段: ヤフオクの落札履歴(2026年12月に検索で確認。件数は 8〜17件と少なめ・前後セット以外がまじる)。C35 は平均約4.5万円、R9100-C24 は中央が約5.2万円、シャマル C17 は 3.5万〜7万円。
+// 2026年12月8日(2): ホイールの重さに、付属のクイックリリース(鉄・前後で約130g)を足すようにした(qr)。
+//   メーカー公表の重さは、クイックなしの数字(road.cc の実測: C24 は前601g+後820g=1,421g「リムテープ・クイックなし」、公表は 1,389g)。
+//   これまでは公表値をそのまま入れていたので、ホイールを替えた構成が、クイックの分だけ軽く出ていた。チタンQR(−70g)は、この付属品との差。
 //
 // kind: "swap" = その部位をまるごと替える(g はその部位の重さ)
+// qr: ホイールに付いてくるクイックリリースの重さ(g)。読みこむときに g に足す(公表の重さは gBare に残す)
 //       "delta" = 部位の一部だけ替える(deltaG は軽くなる重さ。グループセットのクランクなど)
 // tags: light(軽さ) / comfort(乗り心地・腰) / speed(速さ・転がり) / commute(通勤の扱いやすさ・パンクしにくさ)
 // score: 各目的への効き目(0〜3)
@@ -17,47 +21,47 @@ const Catalog = (() => {
   const ITEMS = [
     // ---------- ホイール(リムブレーキ・シマノ10/11速) ----------
     {
-      id: "w-racing5", slot: "wheels", kind: "swap", name: "FULCRUM Racing 5 (リムブレーキ)", g: 1645,
+      id: "w-racing5", slot: "wheels", kind: "swap", name: "FULCRUM Racing 5 (リムブレーキ)", g: 1645, qr: 130,
       attrs: { rimFront: 24, rimRear: 27, discRear: false }, price: 45000, used: [12000, 22000],
       score: { light: 1, speed: 1, commute: 2 }, note: "丈夫で、通勤にも使いやすい定番のアルミホイール",
     },
     {
-      id: "w-zonda", slot: "wheels", kind: "swap", name: "Campagnolo ZONDA C17 (リムブレーキ)", g: 1596,
+      id: "w-zonda", slot: "wheels", kind: "swap", name: "Campagnolo ZONDA C17 (リムブレーキ)", g: 1596, qr: 130,
       attrs: { rimFront: 24, rimRear: 27, discRear: false }, price: 75780, used: [17500, 30000],
       score: { light: 2, speed: 2, commute: 2 }, note: "中古の数が多く、値段の割に軽くて回りが軽い",
     },
     {
-      id: "w-racing3", slot: "wheels", kind: "swap", name: "FULCRUM Racing 3 (リムブレーキ)", g: 1550,
+      id: "w-racing3", slot: "wheels", kind: "swap", name: "FULCRUM Racing 3 (リムブレーキ)", g: 1550, qr: 130,
       attrs: { rimFront: 24, rimRear: 27, discRear: false }, price: 85000, used: [18000, 40000],
       score: { light: 2, speed: 2, commute: 1 }, note: "ZONDAより少し軽く、加速がよい",
     },
     {
-      id: "w-racingzero", slot: "wheels", kind: "swap", name: "FULCRUM Racing Zero (リムブレーキ・アルミ)", g: 1520,
+      id: "w-racingzero", slot: "wheels", kind: "swap", name: "FULCRUM Racing Zero (リムブレーキ・アルミ)", g: 1520, qr: 130,
       attrs: { rimFront: 24, rimRear: 27, discRear: false }, price: 140000, used: [30000, 70000],
       score: { light: 3, speed: 3, commute: 1 }, note: "アルミリムの最上級。硬くて反応がよく、こぎ出しが軽い。乗り心地は硬めなので28Cタイヤと合わせると腰にやさしい。「ナイト」(専用シュー)と「カーボン」は別物なので注意",
     },
     {
-      id: "w-rs81", slot: "wheels", kind: "swap", name: "SHIMANO WH-RS81-C24-CL", g: 1502,
+      id: "w-rs81", slot: "wheels", kind: "swap", name: "SHIMANO WH-RS81-C24-CL", g: 1502, qr: 130,
       attrs: { rimFront: 24, rimRear: 24, discRear: false }, price: 90000, used: [30000, 50000],
       score: { light: 2, speed: 2, commute: 1 }, note: "カーボン補強のリムで、乗り心地もよい",
     },
     {
-      id: "w-9000c24", slot: "wheels", kind: "swap", name: "SHIMANO DURA-ACE WH-9000-C24-CL", g: 1386,
+      id: "w-9000c24", slot: "wheels", kind: "swap", name: "SHIMANO DURA-ACE WH-9000-C24-CL", g: 1386, qr: 130,
       attrs: { rimFront: 24, rimRear: 24, discRear: false }, price: 150000, used: [40000, 70000],
       score: { light: 3, speed: 2, commute: 0 }, note: "リムブレーキの軽量ホイールの最上位クラス。ブレーキ面がアルミの中では、いちばん軽い部類。登りと信号からの加速向き",
     },
     {
-      id: "w-r9100c24", slot: "wheels", kind: "swap", name: "SHIMANO DURA-ACE WH-R9100-C24-CL", g: 1453,
+      id: "w-r9100c24", slot: "wheels", kind: "swap", name: "SHIMANO DURA-ACE WH-R9100-C24-CL", g: 1453, qr: 130,
       attrs: { rimFront: 21, rimRear: 24, discRear: false }, price: 160000, used: [42000, 70000],
       score: { light: 3, speed: 2, commute: 0 }, note: "WH-9000-C24 の次の型(2016年〜)。リムの作りはほぼ同じで、公表の重さは少し重い。年式が新しい分、状態のよい中古を探しやすい",
     },
     {
-      id: "w-9000c35", slot: "wheels", kind: "swap", name: "SHIMANO DURA-ACE WH-9000-C35-CL", g: 1488,
+      id: "w-9000c35", slot: "wheels", kind: "swap", name: "SHIMANO DURA-ACE WH-9000-C35-CL", g: 1488, qr: 130,
       attrs: { rimFront: 35, rimRear: 35, discRear: false }, price: 190000, used: [40000, 65000],
       score: { light: 2, speed: 3, commute: 0 }, note: "C24 と同じ作りで、リムが35mmと高い。約100g重いが、平地で速さを保ちやすい。横風は少し受ける。ブレーキ面はアルミ",
     },
     {
-      id: "w-shamal-c17", slot: "wheels", kind: "swap", name: "Campagnolo SHAMAL ULTRA C17 (リムブレーキ・シマノ用フリー)", g: 1449,
+      id: "w-shamal-c17", slot: "wheels", kind: "swap", name: "Campagnolo SHAMAL ULTRA C17 (リムブレーキ・シマノ用フリー)", g: 1449, qr: 130,
       attrs: { rimFront: 24, rimRear: 27, discRear: false }, price: 180000, used: [35000, 70000],
       score: { light: 3, speed: 3, commute: 1 }, note: "アルミリムの最上級。C24 より約60g重いが、かたくて反応がよい。リムの内幅が17mmで、25〜28Cのタイヤと合う。中古は「シマノ用フリー」を選ぶ(カンパ用フリーは付かない)",
     },
@@ -172,6 +176,9 @@ const Catalog = (() => {
       score: { light: 1 }, note: "鉄の付属品(前後約130g)から約70g軽くなる、手軽な軽量化",
     },
   ];
+
+  // ホイール: 公表の重さ(クイックなし)に、付属のクイックの重さを足す
+  for (const it of ITEMS) if (it.qr) (it.gBare = it.g), (it.g += it.qr), (it.note += `。重さはクイック込み(公表 ${it.gBare.toLocaleString()}g+付属のクイック約${it.qr}g)`);
 
   const byId = (id) => ITEMS.find((x) => x.id === id) || null;
   const forSlot = (slot) => ITEMS.filter((x) => x.slot === slot);
