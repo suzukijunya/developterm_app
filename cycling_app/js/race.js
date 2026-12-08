@@ -3226,7 +3226,7 @@ const Race = (() => {
       return;
     }
     passCD = 2.5;
-    if (typeof Overtake !== "undefined" && Overtake.pass) Overtake.pass(`${r.name}を抜いた!  いま ${rk}位 / ${R.length}`, r.b && r.b.g, C.otCtx);
+    if (typeof Overtake !== "undefined" && Overtake.pass) Overtake.pass(`${r.name}を抜いた!  いま ${rk}位 / ${R.length}`, r.b && r.b.g, C.otCtx, el && el.zone);
   }
   const sideOf = (r) => r.side;
 
@@ -5109,27 +5109,29 @@ const Race = (() => {
       if (!fogEl || !fogEl.isConnected) {
         fogEl = document.createElement("div");
         fogEl.id = "rc-fog";
-        fogEl.style.cssText = "position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at 50% 46%,rgba(246,249,255,.92),rgba(236,242,250,.74) 70%,rgba(228,235,246,.62))";
-        const h = C.$("ct-hud") || document.body;
+        const hud = C.$("ct-hud"), h = hud || document.body;
+        fogEl.style.cssText = `position:fixed;inset:0;pointer-events:none;opacity:0;${hud ? "z-index:-3;" : ""}background:radial-gradient(ellipse at 50% 46%,rgba(246,249,255,.92),rgba(236,242,250,.74) 70%,rgba(228,235,246,.62))`;
         h.insertBefore(fogEl, h.firstChild);
       }
       if (fogEl._o !== fo) (fogEl._o = fo), (fogEl.style.opacity = fo);
     }
     if (k < 0.02 && hitFlash < 0.02 && !tc && gutFlash < 0.02) {
-      if (cvOn && g2) g2.clearRect(0, 0, cv.width, cv.height), (cvOn = false);
+      if (cvOn && g2) g2.clearRect(0, 0, cv.width, cv.height), (cv.style.display = "none"), (cvOn = false); // 何も描かない間は板ごと外す(画面いっぱいの透明な板を、毎コマ重ねない)
       return;
     }
     if (!cv || !cv.isConnected) {
       cv = document.createElement("canvas");
       cv.id = "rc-fx";
-      cv.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:6";
-      (C.$("ct-hud") || document.body).appendChild(cv);
+      // 速さの線・ふちの光・水しぶきは、計器の下に描く(順位表・メーター・地図は読めるまま)。霧(-3)よりは上
+      const hud = C.$("ct-hud");
+      cv.style.cssText = `position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:${hud ? -2 : 6}`;
+      (hud || document.body).appendChild(cv);
       g2 = cv.getContext("2d");
     }
     const W = Math.round(innerWidth * Math.min(1.5, devicePixelRatio || 1)), H = Math.round(innerHeight * Math.min(1.5, devicePixelRatio || 1));
     if (cv.width !== W || cv.height !== H) (cv.width = W), (cv.height = H);
     g2.clearRect(0, 0, W, H);
-    cvOn = true;
+    if (!cvOn) (cv.style.display = ""), (cvOn = true);
     const cx = W / 2, cy = H * 0.47, t = performance.now() / 1000;
     if (tc) {
       const R0 = Math.hypot(W, H) * 0.5, gr = g2.createRadialGradient(cx, cy, R0 * 0.45, cx, cy, R0 * 1.02);
