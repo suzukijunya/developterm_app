@@ -454,6 +454,12 @@ const Race = (() => {
     let a = 170;
     let k = 0;
     while (a < L - 120) {
+      // ジャンプ台の手前 40m から、着地の先 25m までには置かない(空中に浮いてしまう)
+      const jz = WR && WR.jumps && WR.jumps.find((j) => a > j.k0 - 40 && a < j.l1 + 25);
+      if (jz) {
+        a = jz.l1 + 25 + rnd() * 30;
+        continue;
+      }
       const n = 3 + (rnd() < 0.5 ? 1 : 0);
       const caps = [];
       for (let i = 0; i < n; i++) caps.push({ u: (i + 0.5) / n, side: 0, until: -1, x: 0, y: 0, z: 0, ok: false });
@@ -461,7 +467,7 @@ const Race = (() => {
       const next = a + 300 + rnd() * 200;
       if (k % 2 === 0 || rnd() < 0.4) {
         const pa = a + (next - a) * (0.4 + rnd() * 0.2);
-        if (pa < L - 80) pads.push({ along: pa, u: rnd(), side: 0, sideT: -99, posT: -99, pts: [0, 1, 2, 3, 4].map(() => ({ x: 0, y: 0, z: 0, yaw: 0 })), hitBy: new Set() });
+        if (pa < L - 80 && !jumpNear(pa - 60, pa + 35)) pads.push({ along: pa, u: rnd(), side: 0, sideT: -99, posT: -99, pts: [0, 1, 2, 3, 4].map(() => ({ x: 0, y: 0, z: 0, yaw: 0 })), hitBy: new Set() });
       }
       a = next;
       k++;
@@ -899,7 +905,20 @@ const Race = (() => {
   // ほかに: ミッション(この先で、すぐ前の選手を抜く)・落とし物(落車・被弾・競り負けで、持っていたアイテムがボトルになって道に落ちる。後ろの人が拾える)・
   //  トレイン(3人以上の列の後ろは、空気の抵抗がさらに減り、スリップストリームも早くたまる)
   let gims = [], loose = [], zoneHud = null, mission = null, missT = 35;
-  let WR = null; // 異世界のコースを走っているとき: { key, name, secs, themes, gims }
+  let WR = null; // 異世界のコースを走っているとき: { key, name, secs, themes, gims, jumps }
+  // ---------- ジャンプ台(異世界のコース) ----------
+  // 橋の切れ目を、発射台で飛びこえる。乗り手の高さは js/world.js が決める(切れ目の所は放物線なので、全員がその線の上を飛ぶ)。
+  // ここで決めるのは: 台での加速・空中の速さ・物を置かない範囲・飛んでいる間のカメラ(camFx)
+  // jumps: { k0: 台の始まり, a0: 台の先, a1: 着地, l1: 着地の坂の終わり(m), g: その間の、もとの道の坂(%), camRight: 横から見る側 }
+  const JUMP_V = 14; // 台の上と空中では、この速さ(約50km/h)までは強く押し出される(遅い人も、向こうまで届く)
+  const jumpOf = (al) => {
+    if (WR && WR.jumps) for (const j of WR.jumps) if (al >= j.k0 && al <= j.l1) return j;
+    return null;
+  };
+  const jumpNear = (a0, a1) => !!(WR && WR.jumps && WR.jumps.some((j) => a1 > j.k0 && a0 < j.l1));
+  const airAt = (al) => { const j = jumpOf(al); return !!(j && al > j.a0 && al < j.a1); };
+  const inAir = (r) => airAt(r.along); // いまいる場所で決める(脱落した選手は ride() を通らないので、r.jz は古いことがある)
+  let jumpW = 0, jumpSd = 0; // 飛んでいる間の「横からのカメラ」の強さ(0〜1)と、見る側(+1 右 / -1 左。0 = まだ決めていない)
   const GLEN = { sprint: 150, tail: 70, cross: 45, works: 36, feed: 30, puddle: 0 };
   const GDECK = ["tail", "puddle", "works", "cross", "feed", "puddle", "tail", "sprint", "works", "cross", "puddle", "tail", "feed", "works"];
   const WK_IN = 12, WK_OUT = 5; // 工事: 入口で寄せる長さ・出口で戻す長さ(m)
@@ -910,6 +929,12 @@ const Race = (() => {
     let a = 140, k = Math.floor(rnd() * DECK.length), lastFeed = -1e9, lastSprint = -1e9;
     while (a < L - 180) {
       let type = DECK[k++ % DECK.length];
+      // ジャンプ台のまわり(手前 40m から、着地の先 20m)には置かない
+      const jz = WR && WR.jumps && WR.jumps.find((j) => a + GLEN[type] > j.k0 - 40 && a < j.l1 + 20);
+      if (jz) {
+        a = jz.l1 + 20 + rnd() * 30;
+        continue;
+      }
       // 宝箱の列・ブーストレーンと重ならないように、ずらす
       for (const row of rows) if (row.along > a - 22 && row.along < a + GLEN[type] + 12) a = row.along + 24;
       for (const p of pads) if (a > p.along - 16 && a < p.along + 26) a = p.along + 28;
@@ -977,6 +1002,11 @@ const Race = (() => {
     return -99;
   }
   const nudge = (r, d) => ((r.side += d), r.free && ((r.fx -= r.rtz * d), (r.fz += r.rtx * d)));
+  // ジャンプの空中には、物を置かない(宙に浮いて見えるので): 前へ落とす物は 着地の先へ、後ろへ置く物は ふみ切りの手前へ
+  const groundAl = (al, fwd) => {
+    if (WR && WR.jumps) for (const j of WR.jumps) if (al > j.a0 - 1 && al < j.a1 + 1) return fwd ? j.a1 + 3 + rnd() * 5 : j.a0 - 1.5 - rnd() * 2;
+    return al;
+  };
   // 落とし物(補給ボトルに入ったアイテム。14秒で消える。落とした本人は 2.5秒は拾えない)
   function spawnLoose(along, side, from, key, fall) {
     const t = C.sim.t;
@@ -985,7 +1015,7 @@ const Race = (() => {
       if (loose.length < 12) loose.push((o = {}));
       else o = loose.reduce((a, b) => (a.until < b.until ? a : b));
     }
-    Object.assign(o, { along: Math.max(1, Math.min(C.routeLen() - 2, along)), side, from, key, t0: t, until: t + 14, safe: t + 2.5, fall: fall || 0, x: null });
+    Object.assign(o, { along: groundAl(Math.max(1, Math.min(C.routeLen() - 2, along)), true), side, from, key, t0: t, until: t + 14, safe: t + 2.5, fall: fall || 0, x: null });
   }
   // 落とす: 持っていたアイテムを、ボトルにして少し前の道へ。落車のときは、持っていなくても半分の割合で(中身は、拾った人の順位で決まる)
   function dropItem(r, crash) {
@@ -1483,7 +1513,7 @@ const Race = (() => {
     const add = (k, a, o) => deco.push(Object.assign({ k, a, st: 0, ph: rnd() * 6.28 }, o));
     secs.forEach((sc, i) => {
       const T = sc.key, b0 = sc.a0 + (i ? 24 : 70), b1 = sc.a1 - 12;
-      for (let a = b0, j = 0; a < b1; a += 30, j++) add("nob", a, { T, r: j % 2, n: j });
+      for (let a = b0, j = 0; a < b1; a += 30, j++) if (!jumpNear(a - 3, a + 3)) add("nob", a, { T, r: j % 2, n: j }); // ジャンプ台の切れ目には立てない
       if (T === "sakura") for (let a = b0 + 7, j = 0; a < b1; a += 14, j++) add("bon", a, { T, r: j % 2, n: j });
       if (T === "neon") for (let a = b0 + 20, j = 0; a < b1; a += 40, j++) add("ring", a, { T, n: j });
       if (T === "matsuri") for (let a = b0 + 15, j = 0; a < b1; a += 36, j++) add("lan", a, { T, n: j });
@@ -2538,7 +2568,7 @@ const Race = (() => {
       if (cones.length < 8) (c = { on: false }), cones.push(c);
       else c = cones.reduce((a, b) => (a.until < b.until ? a : b));
     }
-    Object.assign(c, { on: true, along: Math.max(0, r.along - 2.6), side: r.side, until: C.sim.t + 30, owner: r, safe: C.sim.t + 1.2, x: null });
+    Object.assign(c, { on: true, along: groundAl(Math.max(0, r.along - 2.6), false), side: r.side, until: C.sim.t + 30, owner: r, safe: C.sim.t + 1.2, x: null });
   }
 
   // ---------- 走りの計算(sim の1回ごと) ----------
@@ -2660,7 +2690,11 @@ const Race = (() => {
       if (r.jetT > 0) r.jetT -= dt;
       if (r.headT > 0) r.headT -= dt;
       if (r.towT > 0 && (r.towT -= dt) <= 0 && isMe(r)) pop("列車が離れた。ここからは自分の脚で!", "#ffd23d");
-      if (r.crash && (r.crash.t += dt) >= r.crash.T) crashEnd(r);
+      if (r.crash) {
+        // ジャンプの空中では、起き上がる所(終わりの0.5秒)の手前で待つ: 着地してから起き上がる
+        r.crash.t = inAir(r) && r.crash.kind !== "lift" ? Math.max(r.crash.t, Math.min(r.crash.t + dt, r.crash.T - 0.55)) : r.crash.t + dt;
+        if (r.crash.t >= r.crash.T) crashEnd(r);
+      }
       if (r.shieldT > 0) r.shieldT -= dt;
       if (r.bellT > 0) r.bellT -= dt;
       if (r.revT > 0) r.revT -= dt;
@@ -2788,7 +2822,8 @@ const Race = (() => {
   // 自分の走り(city.js の physics から。sim の1回ごと)。ほかの選手と同じ式(ride)で進む
   function drive(s, dt) {
     const M = R[0];
-    s.grade = C.Terrain.grade(s.along);
+    const jz0 = jumpOf(s.along);
+    s.grade = jz0 ? jz0.g : C.Terrain.grade(s.along); // ジャンプ台と空中は、もとの道の坂で(台のせり上がり・放物線の傾きで、遅くなったり速くなったりしない)
     s.waiting = false;
     if (!M || !started || cdT > 0) return void ((s.v = 0), (s.power = 0));
     if (M.free && Math.abs(s.along - M.along) > 30) M.free = false; // 外から場所を移された(試験など): その場所の道の線から走り直す
@@ -2807,17 +2842,37 @@ const Race = (() => {
   // スプリントはスタミナがある間だけ。c.auto(ハンドル補助あり・ほかの選手)は、曲がれる速さまで自動でブレーキ
   function ride(r, dt, c, s) {
     const B = r.bk, L = C.routeLen();
+    // ジャンプ台: 台に入ったら、ダッシュがかかる(1回ずつ)
+    const jz = jumpOf(r.along);
+    if (jz !== (r.jz || null)) {
+      r.jz = jz;
+      if (jz && r.along < jz.a0 && !r.crash) {
+        r.boostT = Math.max(r.boostT, 1.6);
+        addV(r, 2.5, 17);
+        if (isMe(r)) (padFlash = 1), snd("pad"), pop("ジャンプ台!", "#ffb84a");
+      }
+    }
+    // 台の先から飛び出した・着地した: 風の音 / ドンという音・土けむり・小さなゆれ
+    const air = !!(jz && r.along > jz.a0 && r.along < jz.a1);
+    if (air !== !!r.air) {
+      r.air = air;
+      if (air) isMe(r) && snd("whoosh", 0.8);
+      else if (jz && r.along >= jz.a1) {
+        if (isMe(r)) snd("bonk", 0.4), (shakeT = Math.max(shakeT, 0.18));
+        if (G && near(r)) burst(r, "dust");
+      }
+    }
     if (r.crash) {
-      // 転んでいる間: すべって止まる(車に当たったときは、少しはね返る)
+      // 転んでいる間: すべって止まる(車に当たったときは、少しはね返る)。空中では止まらない(向こうへ着くまで、そのまま飛ぶ)
       const cr = r.crash;
-      r.v = Math.max(0, r.v - 9 * dt);
+      r.v = inAir(r) ? Math.max(r.v, 9) : Math.max(0, r.v - 9 * dt);
       cr.bv *= Math.max(0, 1 - dt * 4);
       if (!(c.free && isMe(r))) r.along = Math.max(0, Math.min(L - 1, r.along + (r.v + cr.bv) * dt));
       r.P = 0;
       r.sprNow = false;
       return;
     }
-    const g = isMe(r) ? s.grade : C.Terrain.grade(r.along);
+    const g = jz ? jz.g : isMe(r) ? s.grade : C.Terrain.grade(r.along);
     const spr = c.sprint && c.ped && !c.brake && r.st > 0.02;
     const ps = POS[r.pos ? 1 : 0], rec = ps.rec / B.recT;
     r.stRate = spr ? -1 / B.drainT : r.st < 1 ? rec : 0; // スタミナの増え方(1秒あたり。計器に出す)
@@ -2832,6 +2887,7 @@ const Race = (() => {
     const slip = r.drafting && r.draftCD <= 0;
     let a = (P * (1 + B.low * Math.max(0, 1 - r.v / 11))) / Math.max(r.v, 1.2) / B.mass - (0.6 * B.cda * ps.cda * (slip ? (r.train >= 2 || r.balD ? 0.72 : 0.8) : 1) * (r.tailT > 0 ? 0.65 : 1) * (r.balT > 0 ? 3 : 1) * r.v * r.v) / B.mass - (r.v > 0.05 ? 0.049 : 0) - 9.81 * (g / 100);
     if (c.brake) a -= 4.5;
+    if (jz && r.v < JUMP_V) a += 16; // ジャンプ台・空中: 遅い人は、強く押し出される
     if ((r.cvT -= dt) <= 0) (r.cvT = 0.1), (r.cv = C.cornerV(r.along, r.side) * B.gripV);
     // 自動でブレーキをかける人(ハンドル補助あり・ほかの選手)は、曲がれる速さをこえてまでダッシュしない
     let vmax = c.vmax;
@@ -2881,7 +2937,7 @@ const Race = (() => {
       M.fom = M.uS * wmax;
       M.fyaw += M.fom * dt;
       // グリップいっぱいで曲がっている間は、タイヤが鳴って、砂ぼこりが出る
-      M.under = Math.abs(M.uS) > 0.9 && wmax < 2.2 * B.steer && M.v > 8 ? 1.5 + (M.v - 8) * 0.5 : 0;
+      M.under = Math.abs(M.uS) > 0.9 && wmax < 2.2 * B.steer && M.v > 8 && !inAir(M) ? 1.5 + (M.v - 8) * 0.5 : 0; // 空中(ジャンプ)では、タイヤは鳴らない
       let step = M.v * dt, hit = false;
       if (M.v > 0.3 && C.wall) {
         const c2 = Math.cos(M.fyaw), s2 = Math.sin(M.fyaw);
@@ -3179,7 +3235,8 @@ const Race = (() => {
   function move(r, dt, s, L) {
     if (r.done || r.dnf) {
       // 脱落: 道ばた(左の端の外)へ寄って止まる
-      if (r.dnf) (r.tSide = r.lo - 0.25), (r.v = Math.max(0, r.v - 5 * dt));
+      // (ジャンプの空中では止まらない: 向こうへ着いてから止まる)
+      if (r.dnf) (r.tSide = r.lo - 0.25), (r.v = airAt(r.along) ? Math.max(r.v, 9) : Math.max(0, r.v - 5 * dt));
       else r.v = Math.max(0, r.v - 3 * dt);
       r.along = Math.min(L, r.along + r.v * dt);
       return;
@@ -3765,7 +3822,7 @@ const Race = (() => {
     const bk = M.boostT > 0 ? Math.min(1, M.boostT * 2) : 0;
     kickFov += (bk * 12 + padFlash * 8 - kickFov) * Math.min(1, real * 6);
     if (padFlash > 0) padFlash = Math.max(0, padFlash - fr * 1.6);
-    if (kickFov > 0.05) (C.camera.fov += kickFov * (fpOn ? 0.6 : 1)), C.camera.updateProjectionMatrix(); // 一人称・ハンドルはもとが広いので、広げるのは少なめ
+    if (kickFov > 0.05) (C.camera.fov += kickFov * (fpOn ? 0.6 : 1) * (1 - jumpW)), C.camera.updateProjectionMatrix(); // 一人称・ハンドルはもとが広いので、広げるのは少なめ
     // 当たった・ぶつかったときは、カメラを少しゆらす
     if (shakeT > 0) {
       const k = shakeT * (fpOn ? 0.08 : 0.25);
@@ -3785,7 +3842,7 @@ const Race = (() => {
     }
     if (!arch && C.routeLen() - s.along < 600) buildArch();
     cdHud();
-    overlay(real, bk);
+    overlay(real, bk * (1 - jumpW)); // 横から見ている間(ジャンプ)は、速さの線を出さない(線は、後ろから見る形に合わせてある)
     if (hitFlash > 0) hitFlash = Math.max(0, hitFlash - fr * 0.9);
     if ((hudT += real) > 0.1) (hudT = 0), hud(s);
   }
@@ -3853,6 +3910,7 @@ const Race = (() => {
       if (M.jetT > 0) want += 0.034 * Math.min(1, M.jetT);
       if (M.towT > 0) want += 0.03 * Math.min(1, M.towT);
       want = Math.min(0.075, want); // 重なっても、流しすぎない
+      want *= 1 - 0.8 * jumpW; // ジャンプを横から見ている間は、ほとんど流さない(流れは、後ろから見る形に合わせた「画面のはしが奥へ流れる」形なので)
       if (reduce()) want *= 0.35;
     }
     mbK += (want - mbK) * Math.min(1, real * 5);
@@ -3866,7 +3924,7 @@ const Race = (() => {
   let sw = null, swCD = 0;
   function swing(kind, tgt) {
     const s = C.sim, M = R[0];
-    if (!s || s.speedX >= 5 || reduce() || sw || swCD > 0 || M.crash || fpOn) return;
+    if (!s || s.speedX >= 5 || reduce() || sw || swCD > 0 || M.crash || fpOn || jumpW > 0 || M.jz) return;
     if (Math.abs(M.sideV) > 1.1 || Math.abs(M.uS || 0) > 0.5 || Math.abs(input.r + input.tr - input.l - input.tl + input.gx) > 0.5) return;
     if (typeof Overtake !== "undefined" && Overtake.active()) return;
     sw = { kind, tgt, t: 0, T: 0.75, sd: 0 };
@@ -3876,7 +3934,45 @@ const Race = (() => {
     const cam = C.camera;
     if (swCD > 0) swCD -= real;
     // 一人称・ハンドルの視点: カメラを目の前・ステムの上に置く(横からのひとふり・傾け・持つ位置の高さは、後ろの視点だけ)
-    if (fpCam(real, s, M)) return void (sw = null);
+    if (fpCam(real, s, M)) return void ((sw = null), (jumpW = jumpSd = 0));
+    // ジャンプ台: 飛んでいる間は、横の少し前から見る(台の先から回りこみ、着地のときに後ろへ戻る)。
+    // 火山が乗り手のうしろに映る側から。早送り・動きを減らす設定では、やらない(後ろから追うまま)
+    {
+      const jz = M.jz, sm = (x) => x * x * (3 - 2 * x), c01 = (x) => Math.max(0, Math.min(1, x));
+      let w = 0;
+      // 回りこむのは、台の先をこえてから(カメラがレールの線を横切るのが、橋の切れ目の上になる。台の先の柱やレールのすぐそばを通らない)。戻るのも、着地の手前の切れ目の上で
+      if (jz && !reduce() && s.speedX < 5 && !s.done) w = sm(c01((M.along - (jz.a0 - 2)) / 10)) * sm(c01((jz.a1 + 2 - M.along) / 11));
+      jumpW = w;
+      if (w <= 0.001) jumpSd = 0;
+      else {
+        sw = null;
+        const hx = M.rtx != null && M.free ? M.rtx : p.tx, hz = M.rtx != null && M.free ? M.rtz : p.tz, tl = Math.hypot(hx, hz) || 1, fx = hx / tl, fz = hz / tl, rx = -fz, rz = fx; // 道の向き・右向き
+        // 見る側: いつもは、火山が後ろに映る側。そちらの すぐ横に ほかの選手がいて自分が隠れるときだけ、反対側から(回りこみ始めに決めて、途中では変えない)。
+        // 隠れる = カメラと自分を結ぶ線の上(カメラは 2.2m 前にいるので、横に d はなれた人は 0.34×d だけ前)に、自転車1台ぶんの近さでいる
+        if (!jumpSd) {
+          const d0 = jz.camRight || 1;
+          const blk = (sd) => R.some((o) => {
+            if (o === M || o.done) return false;
+            const d = (o.side - M.side) * sd;
+            return d > 0.3 && d < 6 && Math.abs(o.along - M.along - 0.34 * d) < 1.4;
+          });
+          jumpSd = blk(d0) && !blk(-d0) ? -d0 : d0;
+        }
+        const u = c01((M.along - jz.a0) / (jz.a1 - jz.a0)), sd = jumpSd, tall = cam.aspect < 1, far = tall ? 8.6 : 6.4;
+        // 横 6.4m・前 2.2m(たて長の画面では 8.6m。横の幅がせまいので、はなれて見る)。高さは、はじめと終わりは腰の上、まん中は足もとより下(見上げる形になって、高く飛んで見える)
+        G.v3.set(p.x + rx * far * sd + fx * 2.2, p.y + 0.9 - 1.4 * Math.sin(Math.PI * u), p.z + rz * far * sd + fz * 2.2);
+        cam.position.lerp(G.v3, w);
+        G.q.copy(cam.quaternion);
+        G.v3.set(p.x + fx * 0.5, p.y + 0.95, p.z + fz * 0.5);
+        cam.lookAt(G.v3);
+        G.qB.copy(cam.quaternion);
+        cam.quaternion.copy(G.q).slerp(G.qB, sm(c01(w * 1.7))); // 向きは、場所より早く乗り手へ向け、戻るときも あとまで乗り手を見る(回りこむ間も、自分が画面のまん中にいる)
+        // 横からは、少し望遠で(広角のままだと、乗り手が小さい)
+        cam.fov += ((tall ? 58 : 46) - cam.fov) * w;
+        cam.updateProjectionMatrix();
+        if (w > 0.6) return;
+      }
+    }
     if (sw) {
       sw.t += real;
       const a = sw.t / sw.T, hard = Math.abs(M.uS || 0) > 0.6 || Math.abs(M.sideV) > 1.4;
@@ -4103,10 +4199,25 @@ const Race = (() => {
       b.g.rotation.y += u * u * Math.PI * 2;
     } else if (r.crash) {
       const cr = r.crash, a = Math.min(1, cr.t / 0.95), e = 1 - (1 - a) * (1 - a), up = Math.max(0, Math.min(1, (cr.T - cr.t) / 0.5));
-      b.g.rotation.z -= e * Math.PI * 2;
-      b.g.rotation.x += cr.spin * 1.42 * Math.min(1, a * 1.6) * up;
-      b.g.rotation.y += cr.spin * e * 1.3 * up;
+      // ジャンプの空中で転んだら、見えない床に寝ないで、前へくるくる回りつづける(着地したら、近いほうの「ちょうど何回転」へ寄せて止め、そこで横倒しになる)
+      if (!C.sim.paused) {
+        const air = inAir(r);
+        cr.airK = (cr.airK || 0) + ((air ? 1 : 0) - (cr.airK || 0)) * Math.min(1, real * (air ? 10 : 7));
+        if (air) cr.tum = (cr.tum || 0) + real * 6.2;
+        else if (cr.tum) cr.tum += (Math.round(cr.tum / (Math.PI * 2)) * Math.PI * 2 - cr.tum) * Math.min(1, real * 9);
+      }
+      const k = cr.airK || 0, lie = 1 - 0.9 * k, ph = e * Math.PI * 2 + (cr.tum || 0);
+      b.g.rotation.z -= ph;
+      b.g.rotation.x += cr.spin * 1.42 * Math.min(1, a * 1.6) * up * lie;
+      b.g.rotation.y += cr.spin * e * 1.3 * up * lie;
       b.g.position.y += Math.abs(Math.sin(a * Math.PI * 2.5)) * 1.0 * (1 - a) + 0.12 * Math.min(1, a * 3) * up;
+      // 空中では、腰のあたり(0.9m 上)を中心に回る(足もとを中心に回ると、大きくふり回されて見える)
+      if (k > 0.01) {
+        const f = -0.9 * Math.sin(ph) * k;
+        b.g.position.y += 0.9 * (1 - Math.cos(ph)) * k;
+        b.g.position.x += Math.cos(b.g.rotation.y) * f;
+        b.g.position.z -= Math.sin(b.g.rotation.y) * f;
+      }
     }
     // コースへ戻る: 上から降りてきて、小さくはずむ
     if (r.dropT > 0) {

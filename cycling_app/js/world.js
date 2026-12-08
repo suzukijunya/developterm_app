@@ -17,7 +17,7 @@ const World = (() => {
   const DEFS = {
     magma: {
       key: "magma", icon: "🌋", name: "マグマの谷", W: 9, lava: 0,
-      lead: "煮えたぎる溶岩の海をわたる、作り物の世界のコース(約3.9km)。車も信号もなし。ガードレールの外は溶岩",
+      lead: "煮えたぎる溶岩の海をわたる、作り物の世界のコース(約3.9km)。車も信号もなし。ガードレールの外は溶岩。橋の切れ目は、ジャンプ台で飛びこえる",
       segs: [
         ["s", 220], ["a", 160, 35], ["s", 110], ["a", 90, -60], ["s", 140], ["a", 70, 85], ["s", 120],
         ["a", 13, 172], ["s", 150], ["a", 13, -172], ["s", 110], ["a", 110, 40],
@@ -29,6 +29,9 @@ const World = (() => {
       // 区間(レースのテーマ): [テーマの名前, 始まりm]
       secs: [["magma1", 0], ["magma2", 1301], ["magma3", 2197], ["magma4", 2976]],
       bridges: [[1322, 2180]], // 橋(下は溶岩の海。橋げたと柱)
+      // ジャンプ(橋が切れている所を、発射台で飛びこえる): [台の先(スタートからm), 切れ目の長さm, 飛ぶ線の高さm(台の先と着地を結んだ線から、いちばん高い所まで)]
+      // まっすぐな所だけに置く(空中では曲がれない)
+      jumps: [[1796, 42, 3.4]],
       canyon: [2215, 2965], // 岩の谷(両側に高い岩)
       // レースのテーマ(のぼり旗の色・舞う粒)。fall が負 = 火の粉が上へのぼる
       themes: {
@@ -57,6 +60,10 @@ const World = (() => {
   let A = null; // city.js から受け取る道具 { THREE, route, lane, Terrain, Roads }
   let N = 0, SX = null, SZ = null, SY = null, SB = null, grid = null, coarse = null, saved = null;
   let G = null, U = null, sea = null, erupt = null, glowSp = null, tNow = 0;
+  let jumpM = []; // ジャンプ台の矢印の材質(順に光らせる)
+  let JZ = []; // ジャンプ: { i0, i1(台の先・着地の点の番号), k0, a0, a1, l1(台の始まり・台の先・着地・坂の終わり m), g(その間の、もとの道の坂 %), camRight }
+  const JK = 7, JL = 8; // 発射台・着地の坂の長さ(点の数。14m・16m)
+  const inAir = (al) => JZ.some((j) => al > j.a0 + 0.01 && al < j.a1 - 0.01);
 
   // ---------- 乱数(いつも同じ世界になるように、種を決めた乱数を使う) ----------
   function rng(seed) {
@@ -264,7 +271,39 @@ const World = (() => {
       }
       y = o;
     }
+    // ジャンプ: 発射台(手前 14m で、せり上がる)→ 空中(道の面はない。高さは放物線)→ 着地の坂(16m で、もとの高さへ)。
+    // 乗り手の高さは「道の面の高さ」をたどるので、切れ目の所の高さを放物線にしておけば、全員がその線の上を飛ぶ(沈まない・落ちない)
+    JZ = [];
+    for (const [aj, len, H] of D.jumps || []) {
+      const i0 = Math.round((aj * sc + PRE) / STEP), ng = Math.round(len / STEP), i1 = i0 + ng, Lg = ng * STEP, Lk = JK * STEP, Ll = JL * STEP;
+      if (i0 - JK < 2 || i1 + JL > N - 3) continue;
+      const bA = y[i0], bB = y[i1], sA = (y[i0 + 1] - y[i0 - 1]) / (2 * STEP), sB = (y[i1 + 1] - y[i1 - 1]) / (2 * STEP);
+      const g = ((y[i1 + JL] - y[i0 - JK]) / ((ng + JK + JL) * STEP)) * 100;
+      // 台の高さ hk と、着地の坂の高さ hl: 台の先と着地の所で、道の傾きと放物線の傾きがつながるように決める(2つの式を解く)
+      const a11 = 2 / Lk + 1 / Lg, a12 = -1 / Lg, b1 = (bB - bA) / Lg + (4 * H) / Lg - sA;
+      const a21 = 1 / Lg, a22 = -2 / Ll - 1 / Lg, b2 = (bB - bA) / Lg - (4 * H) / Lg - sB;
+      const det = a11 * a22 - a12 * a21, hk = (b1 * a22 - a12 * b2) / det, hl = (a11 * b2 - b1 * a21) / det;
+      const yA = bA + hk, yB = bB + hl;
+      for (let k = 1; k <= JK; k++) y[i0 - JK + k] += hk * (k / JK) ** 2;
+      for (let k = 1; k < ng; k++) {
+        const u = k / ng;
+        y[i0 + k] = yA + (yB - yA) * u + 4 * H * u * (1 - u);
+        SB[i0 + k] = 2; // 2 = 空中(道の面・橋げた・レールを作らない)
+      }
+      for (let k = 0; k < JL; k++) y[i1 + k] += hl * (1 - k / JL) ** 2;
+      JZ.push({ i0, i1, k0: alOf(i0 - JK), a0: alOf(i0), a1: alOf(i1), l1: alOf(i1 + JL), g, hk, hl, H, camRight: 1 });
+    }
     SY = y;
+    // 飛んでいる間、横から見るカメラの側: そこから いちばん大きく見える火山(高さ ÷ 距離)が、乗り手のうしろに映る側
+    // (火山が左にあるなら、カメラは右。cl の2つめは「中心から左へ何m」)
+    for (const j of JZ) {
+      const m = cl((j.a0 + j.a1) / 2, 0), ml = cl((j.a0 + j.a1) / 2, 1);
+      let best = 0;
+      for (const v of volcSpots()) {
+        const dx = v.x - m.x, dz = v.z - m.z, sc = v.H / Math.max(1, Math.hypot(dx, dz));
+        if (sc > best) (best = sc), (j.camRight = dx * (ml.x - m.x) + dz * (ml.z - m.z) > 0 ? 1 : -1);
+      }
+    }
     const T = A.Terrain, R = A.Roads, RIDE = Object.freeze({ off: D.W / 2 - 0.9, W: D.W });
     saved = { T, R, h: T.h, h0: T.h0, grade: T.grade, ok: T.ok, profAt: T.profAt, ride: R.ride, kindAt: R.kindAt, crossings: R.crossings };
     T.h = T.h0 = hAt;
@@ -502,7 +541,7 @@ const World = (() => {
     const IDX = [];
     for (let i = 0; i < N; i++) {
       const al = Math.max(0, Math.min(L, alOf(i)));
-      if (i % 2 === 0 || i === N - 1 || Math.abs(A.lane(al, 0).k) > 0.012) IDX.push(i);
+      if (i % 2 === 0 || i === N - 1 || Math.abs(A.lane(al, 0).k) > 0.012 || JZ.some((j) => i >= j.i0 - JK - 1 && i <= j.i1 + JL + 1)) IDX.push(i);
     }
     const P = (i, lat, dy) => {
       const p = cl(alOf(i), lat);
@@ -516,7 +555,7 @@ const World = (() => {
         const i = IDX[k], a = P(i, la, dy), b = P(i, lb, dy), v = alOf(i) / W;
         pos.push(a[0], a[1], a[2], b[0], b[1], b[2]);
         uvs.push(0, v, 1, v);
-        if (k > i0) {
+        if (k > i0 && SB[i] !== 2 && SB[IDX[k - 1]] !== 2) {
           const o = (k - i0 - 1) * 2;
           ix.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
         }
@@ -546,6 +585,7 @@ const World = (() => {
     {
       const pos = [], ix = [];
       for (let a = 4; a < L - 4; a += 14) {
+        if (JZ.some((j) => a + 5 > j.a0 - 0.5 && a < j.a1 + 0.5)) continue; // 橋の切れ目
         const o = pos.length / 3;
         for (const al of [a, a + 2.5, a + 5]) {
           const y = deckY(al) + 0.012, p = cl(al, 0.08), q = cl(al, -0.08);
@@ -589,7 +629,16 @@ const World = (() => {
     let prev = null;
     for (let k = 0; k < IDX.length; k++) {
       const i = IDX[k], cur = [section(i, 1), section(i, -1)];
-      if (prev && SB[i] === SB[prev.i]) {
+      if (prev && (SB[i] === 2 || SB[prev.i] === 2)) {
+        // 橋の切れ目: 空中には何も作らない。切れた はしは、橋げたとレールの切り口をふさぐ
+        const end = SB[i] === 2 ? (SB[prev.i] === 2 ? null : prev.c) : cur;
+        if (end) {
+          const bag = bags.at(SX[i], SZ[i]);
+          bag.quad(end[0][0], end[1][0], end[0][5], end[1][5], rockCol(rj, 0), rockCol(rj, 0)); // 道の面のすぐ下
+          bag.quad(end[0][5], end[1][5], end[0][6], end[1][6], rockCol(rj, 0), rockCol(rj, 0)); // 橋げた
+          for (const sd of end) bag.quad(sd[2], sd[3], sd[5], sd[4], rockCol(rj, 0), rockCol(rj, 0)), bag.tri(sd[0], sd[2], sd[5], rockCol(rj, 0)); // レールの切り口
+        }
+      } else if (prev && SB[i] === SB[prev.i]) {
         const bag = bags.at(SX[i], SZ[i]), tone = alOf(i) > D.canyon[0] && alOf(i) < D.canyon[1] ? 1 : 0;
         bag.glowY = tone ? SY[i] - 1.5 : null;
         for (const s of [0, 1]) {
@@ -611,11 +660,16 @@ const World = (() => {
       prev = { i, c: cur };
     }
     // 橋の柱(44m ごと): 溶岩から橋げたまで。上が広がる
+    const pillar = (a) => {
+      const p = cl(a, 0), y = deckY(a), bag = bags.at(p.x, p.z);
+      tube(bag, [[p.x, D.lava - 3, p.z], [p.x, y - 6, p.z], [p.x, y - 3.2, p.z], [p.x, y - 1.45, p.z]], [3.3, 2.3, 2.5, 4.4], rj, 0, 7);
+    };
     for (const b of D.bridges)
       for (let a = b[0] + 26; a < b[1] - 12; a += 44) {
-        const p = cl(a, 0), y = deckY(a), bag = bags.at(p.x, p.z);
-        tube(bag, [[p.x, D.lava - 3, p.z], [p.x, y - 6, p.z], [p.x, y - 3.2, p.z], [p.x, y - 1.45, p.z]], [3.3, 2.3, 2.5, 4.4], rj, 0, 7);
+        if (JZ.some((j) => a > j.k0 - 16 && a < j.l1 + 16)) continue;
+        pillar(a);
       }
+    for (const j of JZ) pillar(j.a0 - 5), pillar(j.a1 + 5);
     // 4) 岩
     const rr = rng(909), inCanyon = (al) => al > D.canyon[0] && al < D.canyon[1], onBridge = (al) => D.bridges.some((b) => al > b[0] - 20 && al < b[1] + 20);
     // 道のそばの岩: 中心から dist m の所に、てっぺんが道より top m 高い岩を立てる(道にかからない太さまで)
@@ -709,7 +763,7 @@ const World = (() => {
     // 5) ガードレールの上の明かり(12m ごと。道の先まで、点の列になって見える)
     {
       const spots = [];
-      for (let a = -PRE + 8; a < L + POST - 8; a += 12) for (const sg of [1, -1]) spots.push([a, sg]);
+      for (let a = -PRE + 8; a < L + POST - 8; a += 12) if (!inAir(a)) for (const sg of [1, -1]) spots.push([a, sg]);
       const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.11, 0.2), hdr(THREE, 4.2, 1.25, 0.2), spots.length), M4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
       spots.forEach(([a, sg], n) => {
         const p = cl(a, sg * (HW + 0.71));
@@ -719,6 +773,53 @@ const World = (() => {
       im.instanceMatrix.needsUpdate = true;
       im.frustumCulled = false;
       G.add(im);
+    }
+    // 5b) ジャンプ台の目じるし: 台と着地の坂の面に、光る矢印(進む向き。手前から順に光る)。台の先と着地の はしに、光る線。両わきに、光る柱
+    jumpM = [];
+    const decO = Object.assign({ side: THREE.DoubleSide }, lineO);
+    for (const j of JZ) {
+      // 面の上の四角(道の面のすぐ上): pts = [スタートからの距離, 中心から左へ] を4つ(手前の2点・奥の2点)
+      const decal = (pos, ix, pts) => {
+        const o = pos.length / 3;
+        for (const [al, lat] of pts) {
+          const q = cl(al, lat);
+          pos.push(q.x, deckY(al) + 0.014, q.z);
+        }
+        ix.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+      };
+      const mesh = (pos, ix, mat) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        g.setIndex(ix);
+        G.add(new THREE.Mesh(g, mat));
+      };
+      // 矢印(山形): 外(±3.3m)から中へ、前へ 2.4m 進む帯(太さ 0.85m)。面の曲がりにそうように、横に5つに分ける
+      const chev = (base, c) => {
+        const pos = [], ix = [], mat = hdr(THREE, 2.6, 1.2, 0.18, decO);
+        for (const sg of [1, -1])
+          for (let t = 0; t < 5; t++) {
+            const la = 3.3 * (1 - t / 5), lb = 3.3 * (1 - (t + 1) / 5), aa = base + (t / 5) * 2.4, ab = base + ((t + 1) / 5) * 2.4;
+            decal(pos, ix, [[aa, sg * la], [aa + 0.85, sg * la], [ab, sg * lb], [ab + 0.85, sg * lb]]);
+          }
+        mesh(pos, ix, mat);
+        jumpM.push({ mat, c });
+      };
+      for (let c = 0; c < 3; c++) chev(j.k0 + 1.6 + c * 3.9, c);
+      for (let c = 0; c < 2; c++) chev(j.a1 + 3.5 + c * 5, c + 3.6);
+      // 台の先・着地の はしの線
+      const pos = [], ix = [], w = HW - 0.4;
+      decal(pos, ix, [[j.a0 - 0.5, w], [j.a0 - 0.5, -w], [j.a0 - 0.03, w], [j.a0 - 0.03, -w]]);
+      decal(pos, ix, [[j.a1 + 0.03, w], [j.a1 + 0.03, -w], [j.a1 + 0.5, w], [j.a1 + 0.5, -w]]);
+      mesh(pos, ix, hdr(THREE, 3.4, 1.5, 0.3, decO));
+      // 両わきの柱(レールの上。台の先と着地の はしに1本ずつ)
+      const post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 3.2, 0.16), hdr(THREE, 3.6, 1.1, 0.18), 4), M4 = new THREE.Matrix4();
+      [[j.a0 - 0.4, 1], [j.a0 - 0.4, -1], [j.a1 + 0.4, 1], [j.a1 + 0.4, -1]].forEach(([a, sg], n) => {
+        const q = cl(a, sg * (HW + 0.71));
+        post.setMatrixAt(n, M4.makeTranslation(q.x, deckY(a) + 0.48 + 1.6, q.z));
+      });
+      post.instanceMatrix.needsUpdate = true;
+      post.frustumCulled = false;
+      G.add(post);
     }
     // 6) 溶岩の海(自分のまわり 2.8km 四方。カメラについて動く。模様は世界に止まっている)
     sea = new THREE.Mesh(new THREE.PlaneGeometry(2800, 2800).rotateX(-Math.PI / 2), lavaMat(THREE));
@@ -730,6 +831,17 @@ const World = (() => {
     volcano(THREE, rock);
     ctx.scene.add(G);
     return G;
+  }
+  // 火山の場所と大きさ: [0] ゴールの先 560m(道の向きの先)の大きな火山。そのあとは、コースの外の小さな火山(コースに近すぎる所には作らない)
+  function volcSpots() {
+    const e = cl(D.len, 0), out = [{ x: e.x + e.tx * 560, z: e.z + e.tz * 560, R: 430, H: 340 }];
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (let i = 0; i < N; i++) (x0 = Math.min(x0, SX[i])), (x1 = Math.max(x1, SX[i])), (z0 = Math.min(z0, SZ[i])), (z1 = Math.max(z1, SZ[i]));
+    for (const [fx, fz, R, H] of [[0.2, -0.42, 300, 210], [1.28, 0.55, 340, 250]]) {
+      const x = x0 + (x1 - x0) * fx, z = z0 + (z1 - z0) * fz;
+      if (near(x, z).d >= R + 60) out.push({ x, z, R, H, face: Math.atan2((z0 + z1) / 2 - z, (x0 + x1) / 2 - x) }); // face: コースのまん中の向き(溶岩の川を流す面)
+    }
+    return out;
   }
   // 火山: ゴールの先に、溶岩の川が流れ落ちる大きな山。火口から、火の玉が飛ぶ
   function volcano(THREE, rock) {
@@ -767,16 +879,9 @@ const World = (() => {
       return { x: cx, z: cz, y: Hh };
     };
     // ゴールの先 560m(道の向きの先)に、大きな火山。川は、コースの方を向いた面に流す
-    const back = Math.atan2(-e.tz, -e.tx), main = cone(e.x + e.tx * 560, e.z + e.tz * 560, 430, 340, 62, [back - 0.75, back - 0.3, back + 0.12, back + 0.55, back + 1.0]);
+    const spots = volcSpots(), back = Math.atan2(-e.tz, -e.tx), main = cone(spots[0].x, spots[0].z, spots[0].R, spots[0].H, 62, [back - 0.75, back - 0.3, back + 0.12, back + 0.55, back + 1.0]);
     // コースの外に、小さな火山を2つ
-    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
-    for (let i = 0; i < N; i++) (x0 = Math.min(x0, SX[i])), (x1 = Math.max(x1, SX[i])), (z0 = Math.min(z0, SZ[i])), (z1 = Math.max(z1, SZ[i]));
-    for (const [fx, fz, R, Hh] of [[0.2, -0.42, 300, 210], [1.28, 0.55, 340, 250]]) {
-      const cx = x0 + (x1 - x0) * fx, cz = z0 + (z1 - z0) * fz, q = near(cx, cz);
-      if (q.d < R + 60) continue;
-      const a = Math.atan2((z0 + z1) / 2 - cz, (x0 + x1) / 2 - cx);
-      cone(cx, cz, R, Hh, 44, [a - 0.5, a + 0.1, a + 0.6]);
-    }
+    for (const v of spots.slice(1)) cone(v.x, v.z, v.R, v.H, 44, [v.face - 0.5, v.face + 0.1, v.face + 0.6]);
     const m = new THREE.Mesh(bag.geo(THREE), rockMat(THREE, true));
     G.add(m);
     const lg = new THREE.BufferGeometry(), lp = [];
@@ -817,6 +922,10 @@ const World = (() => {
     U.camH.value = Math.max(2, camera.position.y - D.lava);
     const el = A.viewH ? A.viewH() : 720; // 画面の高さ(点の数)
     U.pix.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(200, el);
+    for (const m of jumpM) {
+      const k = 0.35 + 0.65 * Math.pow(Math.max(0, Math.sin(tNow * 7 - m.c * 1.5)), 2);
+      m.mat.color.setRGB(2.6 * k, 1.2 * k, 0.18 * k);
+    }
     sea.position.x = Math.round(camera.position.x / 50) * 50;
     sea.position.z = Math.round(camera.position.z / 50) * 50;
     if (erupt) {
@@ -937,9 +1046,9 @@ const World = (() => {
     race() {
       if (!D) return null;
       const sc = D.len / D.prof[D.prof.length - 1][0], secs = D.secs.map(([key, a0], i) => ({ key, a0: a0 * sc, a1: i + 1 < D.secs.length ? D.secs[i + 1][1] * sc : D.len }));
-      return { key: D.key, name: D.name, secs, themes: D.themes, gims: D.gims };
+      return { key: D.key, name: D.name, secs, themes: D.themes, gims: D.gims, jumps: JZ.map((j) => ({ k0: j.k0, a0: j.a0, a1: j.a1, l1: j.l1, g: j.g, camRight: j.camRight })) };
     },
     // 調べる用
-    _dbg: () => ({ N, len: D && D.len, deckY, grade, proj: (x, z) => { const q = proj(x, z); return q ? { al: q.al, lat: q.lat } : null; }, cl, group: G, hAt }),
+    _dbg: () => ({ N, len: D && D.len, deckY, grade, JZ, SB, proj: (x, z) => { const q = proj(x, z); return q ? { al: q.al, lat: q.lat } : null; }, cl, group: G, hAt }),
   };
 })();
