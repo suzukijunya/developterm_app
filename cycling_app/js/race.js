@@ -16,7 +16,8 @@ const Race = (() => {
   // 起き上がるとガッツは満タン)。ハートが0になると脱落(道ばたに止まる。自分は、順位なしで走り続けられる)
   const GUT0 = 100, HEART0 = 3;
   // 当たった物ごとのダメージ(ガッツ)。同じ人に続けて当てると、コンボで大きくなる(dmg)
-  const DMG = { splash: 32, cone: 30, fire: 36, imo: 55, mir: 12, bal: 12, head: 12, shove: 18, car: 24, wall: 18, out: 10 };
+  // meteor 隕石・rock 落石(道に残った岩も)・lava 溶岩はね: 異世界のコースで、落ちてくる物(js/hazard.js)
+  const DMG = { splash: 32, cone: 30, fire: 36, imo: 55, mir: 12, bal: 12, head: 12, shove: 18, car: 24, wall: 18, out: 10, meteor: 34, rock: 20, lava: 16 };
   const AI_DEF = [
     // pw: こぐ力(基準に掛ける)、react: GO から動き出すまでの秒、aggr: 攻める度合い(スプリント・風よけ・アイテムの思い切り)
     // 見た目: kit = ジャージとヘルメット、acc = グローブとシューズ、frame = フレームの色、h = 身長(m)、wt = 体の横幅(がっしり > 1 > 細め)
@@ -44,9 +45,9 @@ const Race = (() => {
   //   やさしい 平均1.8位(10回とも表彰台)、ふつう 4.4位、つよい 5.6位(表彰台0回)。補助ありで こぐだけ(押し合いが多い)のボットでも、つよいは 4.0位(5回)。
   //   数を変えたら、Race._diff で強さを変えて測り直す(Race._diff は、いたい場所 tg も、その強さのものにする)
   const DIFFS = {
-    easy: { name: "やさしい", k: 0.93, tg: [5, -70], down: 0.6, up: 0.1, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.018, save: 0.2, shv: 1, dme: 0.4 },
-    normal: { name: "ふつう", k: 0.99, tg: [36, -40], down: 0.5, up: 0.25, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.009, save: 0.5, shv: 1, dme: 0.55 },
-    hard: { name: "つよい", k: 1.07, tg: [60, -20], down: 0.3, up: 0.5, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.0012, save: 0.9, shv: 0.6, dme: 0.8 },
+    easy: { name: "やさしい", k: 0.93, tg: [5, -70], down: 0.6, up: 0.1, lead: 1.03, fall: 0.25, spr: 0.45, wait: 1.7, err: 0.06, car: 0.018, save: 0.2, shv: 1, dme: 0.4, hzm: 0.08 },
+    normal: { name: "ふつう", k: 0.99, tg: [36, -40], down: 0.5, up: 0.25, lead: 1.07, fall: 0.2, spr: 0.8, wait: 1, err: 0.035, car: 0.009, save: 0.5, shv: 1, dme: 0.55, hzm: 0.05 },
+    hard: { name: "つよい", k: 1.07, tg: [60, -20], down: 0.3, up: 0.5, lead: 1.1, fall: 0.15, spr: 1.1, wait: 0.7, err: 0.015, car: 0.0012, save: 0.9, shv: 0.6, dme: 0.8, hzm: 0.025 },
   };
   let D = DIFFS.normal, diffKey = "normal", raceT = 0, vRef = 9.5;
   // バイクの型(名前と性能はこのアプリのオリジナル。メーカー・商品の名前は使わない)。性能は [最高速, 加速, ハンドリング, 重さ(当たり強さ), スタミナ](1〜6)
@@ -298,7 +299,31 @@ const Race = (() => {
     layoutTheme();
     build3D();
     buildHud();
+    hzStart();
     started = false;
+  }
+  // 落ちてくる物(js/hazard.js): 異世界のコースで、ワールドが区間(hz)を決めているときだけ。物は、レースの入れ物(G.root)の中に作る
+  // busy: 落とさない所(ジャンプ台のまわり・宝箱の列・ブーストレーン・区間スプリントの門) / miss: ほかの選手が、落ちる所の しるし を見落とす割合
+  function hzStart() {
+    if (typeof Hazard === "undefined") return;
+    if (!WR || !WR.hz || !WR.hz.length || !G) return void Hazard.stop();
+    const busy = (al) =>
+      jumpNear(al - 20, al + 40) ||
+      rows.some((w) => Math.abs(w.along - al) < 7) ||
+      pads.some((p) => al > p.along - 5 && al < p.along + 15) ||
+      gims.some((g) => g.type === "sprint" && (Math.abs(g.along - al) < 12 || Math.abs(g.along + g.len - al) < 12));
+    Hazard.start({
+      C, root: G.root, WR, R: () => R, rnd, out, busy, mulV, snd, pop,
+      miss: () => D.hzm || 0.05,
+      // 区間に入るときの知らせ(画面の上の大きな文字)。ほかの文字・追い抜きの演出が出ている間は、出さずに待つ(false)
+      tell: (title, sub, col) => shoutT <= 0.15 && !secQ && !(typeof Overtake !== "undefined" && Overtake.active()) && (shout(title, sub, col), true),
+      hit: (r, kind) => hit(r, kind, null),
+      dmg: (r, n, why) => dmg(r, n, null, why),
+      mark: (r, mk) => mark(r, mk, null),
+      burst: (r, k) => near(r) && burst(r, k),
+      shake: (k) => (shakeT = Math.max(shakeT, k)),
+      burn: (t) => (burnT = Math.max(burnT, t)),
+    });
   }
   // ペース合わせの「いたい場所」: 強い選手(こぐ力と思い切り)から順に、D.tg[0] 〜 D.tg[1]
   function aim() {
@@ -419,6 +444,7 @@ const Race = (() => {
     R = [];
     // 補給所の係の人は、街の人と形・材質を共用している。その人だけの小物の形だけ捨てる
     if (G && G.staffRoot) G.staffRoot.parent && G.staffRoot.parent.remove(G.staffRoot), G.staffRoot.traverse((o) => o.userData && o.userData.own && o.geometry && o.geometry.dispose());
+    if (typeof Hazard !== "undefined") Hazard.stop(); // 落ちてくる物(形と材質は G.root の中にあるので、下でまとめて捨てる)
     if (G && G.root && G.root.parent) G.root.parent.remove(G.root), drop(G.root);
     G = null;
     lineC = null;
@@ -916,6 +942,7 @@ const Race = (() => {
     return null;
   };
   const jumpNear = (a0, a1) => !!(WR && WR.jumps && WR.jumps.some((j) => a1 > j.k0 && a0 < j.l1));
+  const hzOn = () => typeof Hazard !== "undefined" && Hazard.on(); // 落ちてくる物(js/hazard.js)が動いている
   const airAt = (al) => { const j = jumpOf(al); return !!(j && al > j.a0 && al < j.a1); };
   const inAir = (r) => airAt(r.along); // いまいる場所で決める(脱落した選手は ride() を通らないので、r.jz は古いことがある)
   let jumpW = 0, jumpSd = 0; // 飛んでいる間の「横からのカメラ」の強さ(0〜1)と、見る側(+1 右 / -1 左。0 = まだ決めていない)
@@ -2151,17 +2178,26 @@ const Race = (() => {
     if (!by.crash) (by.gut = Math.min(GUT0, by.gut + 20)), (by.gutLag = Math.max(by.gutLag, by.gut)); // 倒すと元気が出る(ガッツ +20)
   }
   // 当たったときの強さ: [速さが何割落ちるか, ふらつく秒, 順位表のしるし, 足もとの輪の色, 音]
-  const HITK = { splash: [0.4, 1.4, "💧", 0x6fd0ff, "splash"], cone: [0.32, 1.0, "✸", 0xff7ac0, "pop"], imo: [0.38, 1.3, "♨", 0xff9a4d, "atsu"], fire: [0.3, 1.2, "✹", 0xff8a3d, "bang"] };
-  // 当たった(水しぶき・コーン・焼きいも・ねずみ花火)。ベストがあれば1回だけ防ぐ
+  const HITK = {
+    splash: [0.4, 1.4, "💧", 0x6fd0ff, "splash"], cone: [0.32, 1.0, "✸", 0xff7ac0, "pop"], imo: [0.38, 1.3, "♨", 0xff9a4d, "atsu"], fire: [0.3, 1.2, "✹", 0xff8a3d, "bang"],
+    meteor: [0.55, 1.6, "☄", 0xff6a2a, "atsu"], rock: [0.42, 1.2, "◆", 0xc9a27a, "bonk"], lava: [0.28, 1.0, "♨", 0xff8a3d, "atsu"],
+  };
+  // 落ちてくる物(js/hazard.js)の名前と、自分に当たったときの文字
+  const HZN = {
+    meteor: { name: "隕石", col: "#ff7a4a", me: "隕石が直撃!", tip: "赤い輪が出たら、輪の外へ" },
+    rock: { name: "落石", col: "#ffc23a", me: "岩に ぶつかった!", tip: "黄色い輪と、道に残った岩をよけよう" },
+    lava: { name: "溶岩", col: "#ff9a3d", me: "溶岩を かぶった!", tip: "だいだいの輪をよけよう" },
+  };
+  // 当たった(水しぶき・コーン・焼きいも・ねずみ花火・落ちてくる物)。ベストがあれば1回だけ防ぐ
   function hit(r, kind, by) {
     if (blocked(r, by)) return false;
-    const K = HITK[kind] || [0.25, 1.0, "✸", 0xff7ac0, "pop"], hot = kind === "imo" || kind === "fire";
+    const K = HITK[kind] || [0.25, 1.0, "✸", 0xff7ac0, "pop"], hz = HZN[kind], hot = kind === "imo" || kind === "fire" || kind === "meteor" || kind === "lava";
     mulV(r, 1 - K[0] * Math.min(1.25, 80 / r.bk.mass));
     r.wobT = K[1];
     r.spinT = 1; // 自転車がくるっと回る(約1秒)
     r.spinDir = rnd() < 0.5 ? -1 : 1;
     if (r.item && rnd() < 0.5) dropItem(r, false); // 当たると、半分の割合で持っていたアイテムを落とす
-    const item = ITEMS[HITK[kind] ? kind : "cone"], sn = (x) => (x.kind === "rival" ? short(x.name) : x.name);
+    const item = hz || ITEMS[HITK[kind] ? kind : "cone"], sn = (x) => (x.kind === "rival" ? short(x.name) : x.name);
     if (near(r)) burst(r, hot ? "fire" : kind), burst(r, "spark"), burst(r, "dust"), burst(r, "star"), wave(r, K[3]);
     // 順位表: 当たった選手の行が光る。下に「だれ → だれ に 何が命中」
     rowFx(r, K[2]);
@@ -2173,6 +2209,7 @@ const Race = (() => {
       else hitFlash = kind === "splash" ? 1 : 0.4;
       snd(K[4]);
       if (kind === "imo") shout("あちちっ!", "焼きいもが はじけた", "#ff9a4d");
+      else if (hz) shout(hz.me, hz.tip, hz.col);
       else shout("やられた!", by && by !== r ? `${sn(by)}の${item.name}` : item.name, "#ff7ab0");
       swing("me", r);
     } else if (by && isMe(by)) {
@@ -2181,7 +2218,7 @@ const Race = (() => {
       shout("HIT!", kind === "imo" ? `${sn(r)}の焼きいもが あちち!` : `${sn(r)}に命中`, "#7fe0ff");
       swing("hit", r);
     } else if (near(r)) snd(K[4], 0.5);
-    // ダメージ(続けて当てるとコンボ)と、しるし(水しぶき 💧ぬれ・花火と焼きいも 🔥あつい)
+    // ダメージ(続けて当てるとコンボ)と、しるし(水しぶき 💧ぬれ・花火と焼きいも・隕石と溶岩 🔥あつい)
     dmg(r, DMG[kind] || 8, by, kind);
     if (kind === "splash") mark(r, "wet", by);
     else if (hot) mark(r, "hot", by);
@@ -2679,6 +2716,7 @@ const Race = (() => {
     fireStep(s, dt);
     imoStep(s, dt);
     steamStep(s, dt);
+    if (hzOn()) Hazard.step(s, dt);
     // 時間で減るもの
     for (const r of R) {
       if (r.invT > 0) r.invT -= dt;
@@ -3460,6 +3498,8 @@ const Race = (() => {
       const d = f.along - r.along;
       if (d > 0 && d < 20 && Math.abs(f.side - t) < 1.0) t = f.side + (t >= f.side ? 1.3 : -1.3);
     }
+    // 落ちてくる物(隕石・落石・溶岩はね): 落ちる所の輪・道に残った岩・熱い溶岩だまりをよける(ときどき見落とす)
+    if (hzOn()) t = Hazard.dodge(r, t);
     // あべこべミラー: ハンドルが逆になって、ふらふら左右へ
     if (r.revT > 0) {
       if ((r.revJ -= dt) <= 0) (r.revJ = 0.35 + rnd() * 0.3), (r.revS = (rnd() < 0.5 ? -1 : 1) * (0.7 + rnd() * 0.9));
@@ -3808,6 +3848,7 @@ const Race = (() => {
     const fr = s.paused ? 0 : real;
     drawCarry(t, fr);
     drawFires(s, t, fr);
+    if (hzOn()) Hazard.frame(s, fr);
     drawGuts();
     drawNums(t);
     drawClouds(fr);
@@ -4934,6 +4975,7 @@ const Race = (() => {
     spark: [[1, 0.95, 0.4], [1, 1, 1], [1, 0.6, 0.15], [1, 0.4, 0.8]],
     star: [[1, 0.9, 0.3], [1, 1, 1], [0.5, 0.95, 1], [1, 0.5, 0.75]],
     dust: [[0.62, 0.56, 0.48], [0.75, 0.7, 0.62], [0.5, 0.46, 0.4]],
+    rock: [[0.42, 0.36, 0.33], [0.26, 0.23, 0.24], [0.6, 0.52, 0.45]],
     fire: [[1, 0.55, 0.15], [1, 0.85, 0.3], [1, 0.3, 0.1], [1, 1, 0.7]],
     steam: [[0.95, 0.95, 0.95], [0.85, 0.86, 0.9], [1, 0.92, 0.82]],
     mir: [[0.78, 0.6, 1], [0.95, 0.9, 1], [0.55, 0.75, 1]],
@@ -6431,6 +6473,48 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
         case "boom": // 大破裂: ドカン
           tone(a, t, 90, 30, 0.6, "sine", 0.8 * v);
           noise(a, t, 0.7, "lowpass", 3000, 150, 0.8 * v, 0.6);
+          break;
+        // ---- 落ちてくる物(js/hazard.js) ----
+        case "hzwarn": // 自分の先に落ちてくる: 短い警報(2回)
+          [0, 0.12].forEach((d) => tone(a, t + d, 1046, 880, 0.08, "square", 0.055 * v));
+          break;
+        case "meteor": // 隕石が落ちてくる: 高い所から下がってくる風切り音(近づくほど大きくなる。2.5秒)
+          {
+            const dur = 2.5, src = a.ac.createBufferSource(), f = a.ac.createBiquadFilter(), g = a.ac.createGain(), o = a.ac.createOscillator(), g2 = a.ac.createGain();
+            (src.buffer = a.noise), (src.loop = true), (f.type = "bandpass"), (f.Q.value = 2.2);
+            f.frequency.setValueAtTime(2600, t), f.frequency.exponentialRampToValueAtTime(260, t + dur);
+            g.gain.setValueAtTime(0.0001, t), g.gain.exponentialRampToValueAtTime(0.5 * v, t + dur - 0.05), g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.08);
+            src.connect(f).connect(g).connect(a.out);
+            src.start(t), src.stop(t + dur + 0.1);
+            (o.type = "sawtooth"), o.frequency.setValueAtTime(700, t), o.frequency.exponentialRampToValueAtTime(110, t + dur);
+            g2.gain.setValueAtTime(0.0001, t), g2.gain.exponentialRampToValueAtTime(0.045 * v, t + dur - 0.05), g2.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.08);
+            o.connect(g2).connect(a.out);
+            o.start(t), o.stop(t + dur + 0.1);
+          }
+          break;
+        case "impact": // 隕石が落ちた: 地ひびきと、はじける音、ぱらぱら落ちる かけら
+          tone(a, t, 72, 24, 0.95, "sine", 0.9 * v);
+          noise(a, t, 0.95, "lowpass", 2600, 90, 0.9 * v, 0.6);
+          noise(a, t, 0.1, "highpass", 3200, 1400, 0.35 * v, 0.8);
+          for (let i = 0; i < 5; i++) noise(a, t + 0.22 + i * 0.09, 0.05, "bandpass", 1500 - i * 150, 800, 0.2 * v, 2);
+          break;
+        case "thud": // 落石が道に落ちた: ドスン
+          tone(a, t, 96, 40, 0.24, "sine", 0.6 * v);
+          noise(a, t, 0.2, "lowpass", 900, 150, 0.5 * v, 0.8);
+          break;
+        case "crack": // 岩が砕けた: バキッ、ぱらぱら
+          noise(a, t, 0.12, "bandpass", 2200, 700, 0.6 * v, 1.2);
+          tone(a, t, 180, 60, 0.16, "square", 0.1 * v);
+          for (let i = 0; i < 3; i++) noise(a, t + 0.07 + i * 0.05, 0.05, "highpass", 1800, 1200, 0.22 * v, 1);
+          break;
+        case "splat": // 溶岩が落ちた: ベチャッ、ジュウ
+          noise(a, t, 0.28, "lowpass", 1400, 220, 0.6 * v, 1);
+          tone(a, t, 240, 70, 0.22, "sine", 0.28 * v);
+          noise(a, t + 0.05, 0.4, "highpass", 3800, 2200, 0.14 * v, 1);
+          break;
+        case "blub": // 溶岩が はね上がる: ボコッ
+          tone(a, t, 120, 360, 0.2, "sine", 0.3 * v);
+          tone(a, t + 0.11, 200, 520, 0.15, "sine", 0.16 * v);
           break;
       }
     } catch (e) {}

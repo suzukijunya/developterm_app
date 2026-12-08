@@ -33,6 +33,11 @@ const World = (() => {
       // まっすぐな所だけに置く(空中では曲がれない)
       jumps: [[1796, 42, 3.4]],
       canyon: [2215, 2965], // 岩の谷(両側に高い岩)
+      // 落ちてくる物(js/hazard.js): [種類, 始まりm, 終わりm]。meteor 隕石 / lava 溶岩はね(橋の上だけ) / rock 落石(岩の谷だけ)
+      // スタートの直後・ヘアピン・ジャンプ台の前後・ゴールの手前には、置かない
+      // (岩の谷の きつい S 字(2764〜2816m・半径30m)にも、落石は落とさない)
+      hz: [["meteor", 330, 860], ["lava", 1345, 1735], ["lava", 1885, 2165], ["rock", 2240, 2745], ["rock", 2835, 2950], ["meteor", 3010, 3790]],
+      arches: [0.14, 0.4, 0.63, 0.9], // 岩の谷の、道をまたぐ岩のアーチ(谷の始まりから終わりまでの、どのあたりか。落石は、この真下には落とさない)
       // レースのテーマ(のぼり旗の色・舞う粒)。fall が負 = 火の粉が上へのぼる
       themes: {
         magma1: { name: "火口のふち", c: [0xff5a1a, 0xffc24a], ban: ["#2a0a05", "#ff5a1a"], dust: [1, 0.55, 0.18], fall: -1.5, size: 0.12, world: "magma" },
@@ -700,7 +705,7 @@ const World = (() => {
         if (rr() < 0.7) sideRock(al + rr() * 5, sg, 19 + rr() * 16, 26 + rr() * 52, 1, 0.24, true);
       }
     // 谷の岩のアーチ(道をまたぐ)
-    for (const f of [0.14, 0.4, 0.63, 0.9]) {
+    for (const f of D.arches) {
       const al = D.canyon[0] + (D.canyon[1] - D.canyon[0]) * f, y = deckY(al), pts = [], rads = [];
       for (let k = 0; k <= 8; k++) {
         const a = (k / 8) * Math.PI, lat = Math.cos(a) * (10.6 + rr() * 0.8), p = cl(al + (rr() - 0.5) * 2.5, lat);
@@ -1042,11 +1047,14 @@ const World = (() => {
     where,
     look: () => D.look,
     postLook: () => "world_" + D.key,
-    // レース(js/race.js)へ渡すもの: 区間(テーマと始まり・終わり)・テーマの表・置く仕掛け
+    // レース(js/race.js)へ渡すもの: 区間(テーマと始まり・終わり)・テーマの表・置く仕掛け・落ちてくる物の区間・溶岩の海の高さ
     race() {
       if (!D) return null;
       const sc = D.len / D.prof[D.prof.length - 1][0], secs = D.secs.map(([key, a0], i) => ({ key, a0: a0 * sc, a1: i + 1 < D.secs.length ? D.secs[i + 1][1] * sc : D.len }));
-      return { key: D.key, name: D.name, secs, themes: D.themes, gims: D.gims, jumps: JZ.map((j) => ({ k0: j.k0, a0: j.a0, a1: j.a1, l1: j.l1, g: j.g, camRight: j.camRight })) };
+      const hz = (D.hz || []).map(([kind, a0, a1]) => ({ kind, a0: a0 * sc, a1: a1 * sc }));
+      // over: 道の上をまたぐ物(岩のアーチ)のある場所。落石は、その前後には落とさない
+      const over = D.canyon && D.arches ? D.arches.map((f) => D.canyon[0] + (D.canyon[1] - D.canyon[0]) * f) : [];
+      return { key: D.key, name: D.name, secs, themes: D.themes, gims: D.gims, hz, over, lava: D.lava, jumps: JZ.map((j) => ({ k0: j.k0, a0: j.a0, a1: j.a1, l1: j.l1, g: j.g, camRight: j.camRight })) };
     },
     // 調べる用
     _dbg: () => ({ N, len: D && D.len, deckY, grade, JZ, SB, proj: (x, z) => { const q = proj(x, z); return q ? { al: q.al, lat: q.lat } : null; }, cl, group: G, hAt }),
