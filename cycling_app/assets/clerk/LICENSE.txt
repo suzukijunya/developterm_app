@@ -1,4 +1,5 @@
-Mechanic avatar: "Male_Adult_10" from the Microsoft Rocketbox Avatar Library
+Mechanic avatar: body of "Male_Adult_10" and head / hair of "Business_Male_02"
+from the Microsoft Rocketbox Avatar Library
 https://github.com/microsoft/Microsoft-Rocketbox
 
 MIT License
@@ -28,4 +29,8 @@ skeleton only), textures were resized to 1024/512 px JPEG (the hair opacity
 texture to 1024 px WebP with alpha), the red track jacket on the body texture
 was recoloured to a navy work jacket with orange stripes, the white stripe on
 the trousers was removed, and a "RIDE CAL / BIKE GARAGE" logo was painted on
-the chest.
+the chest. The head and hair meshes of "Business_Male_02" were put on the body
+mesh of "Male_Adult_10" (both use the same skeleton), the edge of the neck was
+moved to meet the neckline of the body, the normals of the hair cards were
+replaced with rounded ones, and the skin colour of the hands on the body
+texture was matched to the new face.

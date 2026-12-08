@@ -503,16 +503,16 @@ const View3D = (() => {
   function loadClerkModel() {
     if (!window.GLTFLoader) return;
     const THREE = T();
-    const base = "assets/clerk/";
+    const base = "assets/clerk/", ver = "?v=2"; // ver: モデルや絵を入れ替えたら上げる(古い絵と新しい形が混ざらないように)
     const texLoader = new THREE.TextureLoader();
     const tex = (name, srgb) => {
-      const t = texLoader.load(base + name);
+      const t = texLoader.load(base + name + ver);
       if (srgb) t.encoding = THREE.sRGBEncoding;
       t.anisotropy = 4;
       return t;
     };
     new window.GLTFLoader().load(
-      base + "clerk.glb",
+      base + "clerk.glb" + ver,
       (gltf) => {
         if (!clerkGroup) return;
         const model = gltf.scene;
@@ -521,15 +521,17 @@ const View3D = (() => {
         const bodyMap = tex("body_color.jpg", true), headMap = tex("head_color.jpg", true);
         const bodyN = tex("body_normal.jpg"), headN = tex("head_normal.jpg");
         let hairMat = null; // 髪の房とまつ毛(透ける絵)。透ける所は描かない(影も同じ形になる)
+        let eyeMat = null; // 目玉: つやのある面にする(肌用の「うぶ毛の光」をかけると、黒目が白っぽくなる)
         model.traverse((o) => {
           if (!o.isMesh && !o.isSkinnedMesh) return;
           o.castShadow = true;
           o.frustumCulled = false;
           const ms = Array.isArray(o.material) ? o.material : [o.material];
           const out = ms.map((m) => {
-            if (/opacity/i.test(m.name)) return hairMat || (hairMat = new THREE.MeshStandardMaterial({ map: tex("hair.webp", true), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.6, metalness: 0, envMapIntensity: 0.3, name: m.name }));
+            if (/opacity/i.test(m.name)) return hairMat || (hairMat = new THREE.MeshStandardMaterial({ map: tex("hair.webp", true), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.95, metalness: 0, envMapIntensity: 0.1, name: m.name })); // つやを消す(短い髪の平らな板が、光を返して灰色の板に見えないように)
+            if (/eye/i.test(m.name)) return eyeMat || (eyeMat = new THREE.MeshStandardMaterial({ map: headMap, roughness: 0.3, metalness: 0, envMapIntensity: 0.3, name: m.name }));
             const head = /head/i.test(m.name);
-            return new THREE.MeshPhysicalMaterial({
+            const skin = new THREE.MeshPhysicalMaterial({
               map: head ? headMap : bodyMap,
               normalMap: head ? headN : bodyN,
               normalScale: new THREE.Vector2(0.6, 0.6),
@@ -540,6 +542,17 @@ const View3D = (() => {
               envMapIntensity: 0.35,
               name: m.name,
             });
+            if (head) {
+              // 頭の絵で黒い所(髪・まゆ)は、つやと「うぶ毛の光」を消す(うしろや上から見たとき、頭のてっぺんが天井の明かりで灰色に光らないように)
+              skin.onBeforeCompile = (sh) => {
+                sh.fragmentShader = sh.fragmentShader
+                  .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n\tfloat hairK = 1.0 - smoothstep( 0.035, 0.11, max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ) );\n\troughnessFactor = mix( roughnessFactor, 1.0, hairK );")
+                  .replace("vec3 totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;", "vec3 totalSpecular = ( reflectedLight.directSpecular + reflectedLight.indirectSpecular ) * ( 1.0 - 0.85 * hairK );")
+                  .replace("outgoingLight = outgoingLight * sheenEnergyComp + sheenSpecular;", "outgoingLight = outgoingLight * sheenEnergyComp + sheenSpecular * ( 1.0 - hairK );");
+              };
+              skin.customProgramCacheKey = () => "clerkHead";
+            }
+            return skin;
           });
           o.material = Array.isArray(o.material) ? out : out[0];
         });
