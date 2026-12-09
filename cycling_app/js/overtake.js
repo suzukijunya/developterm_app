@@ -49,7 +49,7 @@ const Overtake = (() => {
     const c = canvas(), dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
     show(c, !!st && !st.clean);
-    show(cvT, !!st);
+    show(cvT, !!st && !st.quiet);
     if (!st) return void (g.clearRect(0, 0, c.width, c.height), gT.clearRect(0, 0, cvT.width, cvT.height));
     if (c.width !== W || c.height !== H) (c.width = W), (c.height = H);
     g.clearRect(0, 0, W, H);
@@ -87,6 +87,8 @@ const Overtake = (() => {
       g.fillRect(0, 0, W, H);
       g.restore();
     }
+    // 見出しを出さないとき(同じ場所に、レースの大きな文字が出ている。hush): 線とふちの光だけ
+    if (st.quiet) return;
     // 見出し: 斜めに滑り込む「OVERTAKE!」と「抜き去った!」、今のリード
     const ta = Math.min(1, st.t / 0.22), ease = 1 - Math.pow(1 - ta, 3);
     const out = a > 0.8 ? (a - 0.8) / 0.2 : 0;
@@ -343,11 +345,17 @@ const Overtake = (() => {
     if (p && obj) st.roll = (obj.position.x - p.x) * -p.tz + (obj.position.z - p.z) * p.tx >= 0 ? 0.6 : -0.6;
     if (ctx.sfx) ctx.sfx("whoosh", 0, st.roll > 0 ? -1 : 1), ctx.sfx("sweep", 0.12);
   }
+  // 見出しの文字だけ消す(線・ふちの光・風の帯・ズームは続ける)。同じ場所に、ほかの大きな文字を出すときに呼ぶ(js/race.js の shout。文字どうしを重ねない)
+  function hush() {
+    if (!st) return;
+    st.quiet = true;
+    if (hidEl) (hidEl.style.visibility = ""), (hidEl = null);
+  }
   // 試しに鳴らす(開発用): Overtake.test("you")
   function test(side, ctx) {
     fire(side || "you", ctx);
   }
-  return { frame, test, pass, active: () => !!st, slow: (k) => (slow = k), seek: (t) => st && (st.t = t), dbg: () => ({ behind: arm.behind, ahead: arm.ahead, prevGap: arm.prevGap, h: hist.length, n: nFrame }) };
+  return { frame, test, pass, hush, active: () => !!st, head: () => !!st && !st.quiet, slow: (k) => (slow = k), seek: (t) => st && (st.t = t), dbg: () => ({ behind: arm.behind, ahead: arm.ahead, prevGap: arm.prevGap, h: hist.length, n: nFrame }) };
 })();
 
 if (typeof module !== "undefined") module.exports = Overtake;

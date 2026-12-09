@@ -473,6 +473,10 @@ const Race = (() => {
     if (typeof document !== "undefined") document.body.classList.remove("rc");
     const row = document.getElementById("rc-row");
     if (row) row.remove();
+    // 大きな文字のために かくした表示・下げた知らせを、もとに戻す
+    const hud0 = document.getElementById("ct-hud"), pops0 = document.getElementById("ct-pops");
+    if (hud0) hud0.classList.remove("rc-sh");
+    if (pops0) pops0.style.top = "";
   }
   // カプセルの列(300〜500mごと)とブーストレーン(列と列の間に、ときどき)
   function layout() {
@@ -1215,8 +1219,9 @@ const Race = (() => {
     };
     const steel = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.42, metalness: 0.75 });
     const gm = { steel }, cW = new THREE.Color(1, 1, 1);
-    // 風の筋(流れる白い線)・路面の矢じるし(色は区間ごと)
-    gm.streak = inst(new THREE.PlaneGeometry(1, 0.07), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }), 80);
+    // 風の筋(流れる白い線)・路面の矢じるし(色は区間ごと)。
+    // 筋は、カメラのそばを通るとき 太い白い帯になって画面をふさぐので、4m より近い所は画面の上の太さを止めて、2.5m → 1m で消す(遠くの見え方は そのまま)
+    gm.streak = inst(new THREE.PlaneGeometry(1, 0.07), nearThin(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }), 4, 1, 2.5), 80);
     for (let i = 0; i < 80; i++) gm.streak.setColorAt(i, cW);
     // 区間の入口の看板(左の道ばた。柱つき): 追い風区間(緑)・横風注意(黄と黒)
     const signTex = (txt, bg, fg) =>
@@ -2821,13 +2826,16 @@ const Race = (() => {
     if (s.auto && !manual && M.item && (M.useT -= dt) <= 0) aiItem(M, s, dt, true);
     // 抜いた・抜かれた
     if (passCD > 0) passCD -= dt;
-    for (let i = 2; i < R.length; i++) {
+    // (ライバル R[1] も、ほかの選手と同じに知らせる。前は 2人目から数えていて、ライバルを抜いたときだけ 何も出なかった)
+    let jp = null; // この計算のコマで抜いた相手
+    for (let i = 1; i < R.length; i++) {
       const r = R[i], rel = M.along - r.along;
       if (r.dnf || M.dnf) (r.armA = r.armB = false);
       else if (r.prevRel != null && Math.abs(rel - r.prevRel) < 40 && s.t > 2) {
         if (rel <= -3) r.armA = true;
         if (rel >= 3) r.armB = true;
-        if (r.armA && rel > 0.3 && r.prevRel <= 0.3) (r.armA = false), passed(r, s);
+        // (この追い抜きで1位に立つなら、すぐ下で「トップ!」の大きな文字を出す。同じ知らせを小さく重ねない)
+        if (r.armA && rel > 0.3 && r.prevRel <= 0.3) (r.armA = false), passed(r, s, lastRank !== 1 && raceT > 3 && !M.done && rankOf(M) === 1), (jp = r);
         else if (r.armB && rel < -0.3 && r.prevRel >= -0.3) (r.armB = false), C.ticker && C.ticker(`${r.name}に抜かれた`, "opp");
       }
       r.prevRel = rel;
@@ -2836,9 +2844,23 @@ const Race = (() => {
     if (rank !== lastRank) {
       // 順位が変わった: 上がったら明るい音と「▲」、下がったら低い音と「▼」
       if (raceT > 3 && !M.done && !M.dnf) {
-        if (rank === 1) shout("トップ!", "1位に立った", "#ffd23d"), swing("first", M);
+        if (rank === 1) {
+          // 抜いて1位に立ったとき: 相手(さっきまで 3m 以上前にいて、いま すぐ後ろにいる人)の名前を、大きな文字に入れる。
+          // 追い抜きの線と風の帯も出すが、「OVERTAKE!」の文字は出さない(同じ場所に「トップ!」が出るので)。少しあとの「〇〇を抜いた!」も出さない
+          let by = jp;
+          if (!by) {
+            // (何人か当てはまるときは、いちばん近い人。抜いたばかりの相手は、すぐ後ろにいる)
+            for (const r of R) {
+              const d = M.along - r.along;
+              if (r !== M && !r.dnf && !r.done && r.armA && d > 0 && d < 2 && (!by || d < M.along - by.along)) by = r;
+            }
+            if (by) (by.armA = false), passed(by, s, true);
+          }
+          shout("トップ!", by ? `${snOf(by)}を抜いて 1位` : "1位に立った", "#ffd23d"), swing("first", M);
+        }
         snd(rank < lastRank ? "rank" : "down");
-        pop(rank < lastRank ? `▲ ${rank}位` : `▼ ${rank}位`, rank < lastRank ? "#ffd23d" : "#ff9a8a");
+        // 1位は、大きな文字で知らせる(同じ知らせを、すぐ下に小さく重ねない)
+        if (rank !== 1) pop(rank < lastRank ? `▲ ${rank}位` : `▼ ${rank}位`, rank < lastRank ? "#ffd23d" : "#ff9a8a");
       }
       lastRank = rank;
     }
@@ -3255,16 +3277,18 @@ const Race = (() => {
     pop("ヒヤリ! ミニダッシュ", "#ffb36b");
     snd("pad", 0.6);
   }
-  function passed(r, s) {
+  // lead: 抜いて1位に立ったとき(呼んだ側が、すぐ「トップ!」の大きな文字を出す)。線と風の帯は出すが、文字は そちらにゆずる
+  function passed(r, s, lead) {
     const rk = rankOf(R[0]);
     snd("pass");
     // 大きな文字(区間の名前・CRASH! など)が出ている間は、小さな知らせだけ(文字が重ならないように)
     if (s.speedX > 2 || passCD > 0 || shoutT > 0 || (typeof Overtake !== "undefined" && Overtake.active())) {
-      pop(`${r.name}を抜いた! ${rk}位`, "#7fe0ff");
+      if (!lead) pop(`${r.name}を抜いた! ${rk}位`, "#7fe0ff");
       return;
     }
     passCD = 2.5;
-    if (typeof Overtake !== "undefined" && Overtake.pass) Overtake.pass(`${r.name}を抜いた!  いま ${rk}位 / ${R.length}`, r.b && r.b.g, C.otCtx, el && el.zone);
+    const b = bikeOf(r);
+    if (typeof Overtake !== "undefined" && Overtake.pass) Overtake.pass(`${r.name}を抜いた!  いま ${rk}位 / ${R.length}`, b && b.g, C.otCtx, el && el.zone);
   }
   const sideOf = (r) => r.side;
 
@@ -3837,7 +3861,7 @@ const Race = (() => {
     drawCaps(s, t);
     drawBends(s, t);
     drawGims(s, t);
-    if (shoutT > 0) shoutT -= real;
+    if (shoutT > 0 && (shoutT -= real) <= 0) shoutClear(false);
     drawTheme(s, t, s.paused ? 0 : real);
     drawPads(s, t);
     drawCones(s, t);
@@ -4382,6 +4406,20 @@ const Race = (() => {
       sh.fragmentShader = sh.fragmentShader.replace("void main() {", "varying float vNearK;\nvoid main() {").replace("#include <color_fragment>", "#include <color_fragment>\n\tdiffuseColor.a *= vNearK;");
     };
     mat.customProgramCacheKey = () => "nearCap" + [zc, z0, z1].map(f).join(",");
+    return mat;
+  }
+  // 細長い板(風の筋。uv の y が太さの向き)が、カメラのそばで太い帯にならないようにする。
+  // zc m より近い所は、板のまん中だけを描いて、画面の上の太さを zc m のときのまま止める。z0〜z1 m の間は、近いほどうすくして消す。
+  // 点ごとの距離で決めるので、長い筋の「カメラに近い部分だけ」が細く・うすくなる(遠い部分と、zc m より先の筋は、もとのまま)
+  function nearThin(mat, zc, z0, z1) {
+    const f = (v) => v.toFixed(2);
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace("void main() {", "varying vec3 vNearP;\nvarying float vNearV;\nvoid main() {").replace("#include <project_vertex>", "#include <project_vertex>\n\tvNearP = mvPosition.xyz;\n\tvNearV = uv.y;");
+      sh.fragmentShader = sh.fragmentShader
+        .replace("void main() {", "varying vec3 vNearP;\nvarying float vNearV;\nvoid main() {")
+        .replace("#include <color_fragment>", `#include <color_fragment>\n\tfloat nearD = length( vNearP );\n\tfloat nearW = abs( vNearV - 0.5 ) * 2.0 * max( 1.0, ${f(zc)} / max( nearD, 0.05 ) );\n\tdiffuseColor.a *= smoothstep( ${f(z0)}, ${f(z1)}, nearD ) * ( 1.0 - smoothstep( 1.0, 1.15, nearW ) );`);
+    };
+    mat.customProgramCacheKey = () => "nearThin" + [zc, z0, z1].map(f).join(",");
     return mat;
   }
   // ダッシュの光の帯: 通った所(0.3mごと)を覚えて、後ろへ細くなる帯にする
@@ -5365,9 +5403,11 @@ body.rc .bd{display:none!important}
 @keyframes rc-rowbig{0%,24%,48%{background:rgba(255,190,40,.95);box-shadow:0 0 18px #ffd23d}12%,36%{background:rgba(255,250,200,.95)}100%{}}
 @keyframes rc-rowhit{0%,30%,60%{background:rgba(255,80,120,.95);box-shadow:0 0 14px #ff4f7a}15%,45%{background:rgba(255,220,120,.95)}100%{}}
 @keyframes rc-rowfx{0%{opacity:0;transform:scale(2)}15%{opacity:1;transform:scale(1)}80%{opacity:1}100%{opacity:0}}
-.rc-feed{position:absolute;left:0;width:210px;display:grid;gap:3px;pointer-events:none}
-.rc-feed div{padding:3px 8px;font-size:.7rem;font-weight:700;background:rgba(8,12,22,.72);border-left:3px solid #7fe0ff;border-radius:0 6px 6px 0;animation:rc-fd 4.2s ease-out both;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@keyframes rc-fd{0%{opacity:0;transform:translateX(20px)}6%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
+.rc-feed{position:absolute;left:10px;top:calc(162px + env(safe-area-inset-top));max-width:min(60vw,340px);display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:3px;pointer-events:none}
+.rc-feed div{max-width:100%;box-sizing:border-box;padding:3px 8px;font-size:.7rem;font-weight:700;background:rgba(8,12,22,.72);border-left:3px solid #7fe0ff;border-radius:0 6px 6px 0;animation:rc-fd 4.2s ease-out both;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@keyframes rc-fd{0%{opacity:0;transform:translateX(-20px)}6%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
+.ct-hud.rc-on .ct-pops{top:calc(34% + 18px)}
+.ct-hud.rc-sh .rc-zone,.ct-hud.rc-sh .rc-turn{visibility:hidden}
 .rc-rst{left:50%;top:46%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:8px;padding:10px 18px;border-radius:14px;background:rgba(8,12,22,.86);border:2px solid #7fe0ff;font-weight:800;font-size:1rem;pointer-events:none;z-index:8;white-space:nowrap}
 .rc-rst i{display:block;width:120px;height:8px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}
 .rc-rst u{display:block;height:100%;width:0;background:linear-gradient(90deg,#7fe0ff,#7dffb0)}
@@ -5404,7 +5444,7 @@ body.rc .bd{display:none!important}
 .rc-edge{top:0;bottom:0;width:22vw;opacity:0;pointer-events:none;transition:opacity .08s}
 .rc-edge.l{left:0;background:linear-gradient(90deg,rgba(255,70,40,.75),rgba(255,160,40,.25) 45%,transparent)}
 .rc-edge.r{right:0;background:linear-gradient(270deg,rgba(255,70,40,.75),rgba(255,160,40,.25) 45%,transparent)}
-@media (max-width:899px){.rc-turn{top:calc(176px + env(safe-area-inset-top));font-size:.74rem}.rc-feed{width:150px}.rc-list .row s{display:none}}
+@media (max-width:899px){.rc-turn{top:calc(176px + env(safe-area-inset-top));font-size:.74rem}.rc-feed{top:calc(250px + env(safe-area-inset-top));max-width:190px}.rc-list .row s{display:none}}
 /* はじめの画面(レース): 1 コース・2 バイク(回る3Dの見本・性能の棒・ひとこと)・3 強さ。スマホは縦に1列、広い画面は左にバイク・右にコースと強さ */
 body.race .ct-setup.rm{max-width:none;justify-content:flex-start;align-items:center;gap:12px;padding:calc(12px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));background:radial-gradient(120% 70% at 50% 0%,#1b2438 0%,#0b0e16 58%,#050608 100%)}
 body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
@@ -5515,9 +5555,9 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     // 順位の一覧は、右上の地図の下に入れる(地図の大きさが変わっても重ならない)
     const right = hud.querySelector(".ct-right");
     const list = mk("rc-list", "rc-list", R.map((r, i) => `<div class="row${i === 0 ? " me" : ""}" data-i="${i}"><b></b><i style="background:${r.css};color:${r.css}"></i><span>${esc(r.kind === "rival" ? short(r.name) : r.name)}</span><s>${(BIKES[r.bike] || BIKES.all).tag}</s><kbd class="hp"></kbd><em></em><u class="fx"></u></div>`).join(""), right || hud);
-    // 順位表の下の短い知らせ(だれが だれに 何を当てたか・落車・コースアウト)
-    const fd = mk("rc-feed", "rc-feed", "", right || hud);
-    fd.style.top = R.length * 27 + 12 + "px";
+    // 短い知らせ(だれが だれに 何を当てたか・落車・コースアウト): 画面の左、進み具合の箱とミッションの下に出す。
+    // (前は、右の列の中に 上からの高さだけで置いていた。地図の高さのぶん ずれて、順位表の上の行に重なっていた)
+    const fd = mk("rc-feed", "rc-feed", "");
     const shoutEl = mk("rc-shout", "rc-shout", "");
     const turnEl = mk("rc-turn", "rc-turn", "");
     turnEl.hidden = true;
@@ -5761,6 +5801,28 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     el.shout.classList.remove("in");
     void el.shout.offsetWidth;
     el.shout.classList.add("in");
+    // 同じ場所に出ている文字は、この文字の間だけ ゆずる(文字どうしを重ねない):
+    // 「OVERTAKE!」の見出しは消す(線と風の帯は そのまま)。背の低い画面では、区間スプリントの時計・カーブの知らせも同じ高さなので かくす。小さな知らせは、この文字の下へ
+    if (typeof Overtake !== "undefined" && Overtake.hush) Overtake.hush();
+    shoutClear(true);
+    popsY();
+  }
+  // 大きな文字と同じ高さの表示(区間スプリントの時計・カーブの知らせ)を、文字の間だけ かくす / 戻す。背の高い画面では重ならないので、何もしない
+  function shoutClear(on) {
+    const hud = C && C.$("ct-hud");
+    if (hud) hud.classList.toggle("rc-sh", !!on && el.shout.offsetTop < 250);
+  }
+  // 小さな知らせ(まん中の上。ct-pops)の高さ: 大きな文字が出ている間は、その下。ふだんは、CSS で決めた場所
+  function popsY() {
+    const box = C && C.$("ct-pops");
+    if (!box) return;
+    let top = "";
+    if (shoutT > 0 && el && el.shout) {
+      // +20: 知らせは、消えるまでに 17px ほど上へ動く(そのぶんも空ける)
+      const b = el.shout.offsetTop + el.shout.offsetHeight + 20, base = (box.offsetParent ? box.offsetParent.clientHeight : innerHeight) * 0.34 + 18;
+      if (b > base) top = Math.round(b) + "px";
+    }
+    if (box.style.top !== top) box.style.top = top;
   }
   function feed(text, col) {
     if (!el || !el.feed) return;
@@ -5786,6 +5848,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
   function pop(text, col) {
     const box = C && C.$("ct-pops");
     if (!box) return;
+    // 大きな文字が出ている間は、その下に出す。文字が消えたあとは、前の知らせが残っていない時に、もとの高さへ戻す(出ている知らせを、途中で動かさない)
+    if (shoutT > 0 || !box.children.length) popsY();
     const d = document.createElement("div");
     d.className = "ct-pop";
     d.textContent = text;
@@ -6575,7 +6639,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       for (const c of steams) c.on = false;
       (fx2.length = 0), (nElim = 0), (gutFlash = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 });
       s.rAlong = s.along;
-      (R[1].along = s.along), (R[1].v = 0), (R[1].side = R[1].tSide = 1.1);
+      (R[1].along = s.along), (R[1].v = 0), (R[1].side = R[1].tSide = 1.1), (R[1].prevRel = null);
       R[0].side = 0.15;
       R[0].sd = false;
       R[0].free = false;
