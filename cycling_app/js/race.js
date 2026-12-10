@@ -288,7 +288,7 @@ const Race = (() => {
     if (C.cpuBike) C.cpuBike(Object.assign({ shoe: TOW_LOOK.acc }, TOW_LOOK)).then((m) => m && m.dispose());
     // 名札にハートを描く(ライバルの名札は city.js の物を使う)
     if (C.rival && C.rival.g) R[1].tag = C.rival.g.children.find((o) => o.isSprite && o.material && o.material.map && o.material.map.image && o.material.map.image.width === 256) || null;
-    (gutFlash = 0), (nElim = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 });
+    (gutFlash = 0), (nElim = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }), (tally = { pass: 0, top: 0, hit: 0 });
     dK = Math.max(0.9, Math.min(1.6, Math.sqrt(9000 / Math.max(1000, C.routeLen() || 9000))));
     for (const r of R) drawTag(r);
     aim();
@@ -2109,6 +2109,8 @@ const Race = (() => {
   const CMBK = [1, 1, 1.25, 1.5, 2];
   // dK: コースが短いほど少し強く(短いレースでも、転倒・脱落が起きるように)。自分が受ける分は、強さの設定で変える(D.dme)
   let gutFlash = 0, nElim = 0, dK = 1, dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }; // dst: 試験用の数(反応・転倒の原因・コンボの長さ)
+  // 自分の走りの数(ゴールの画面に出す): 抜いた回数・いちばん速かった速さ(m/秒)・相手に当てた回数
+  let tally = { pass: 0, top: 0, hit: 0 };
   function dmg(r, n, by, why) {
     if (!on || out(r) || !(n > 0) || cdT > 0 || (r.crash && r.crash.ko)) return 0; // 転倒している間は、それ以上減らない
     const t = C.sim.t, atk = by && by !== r ? by : null;
@@ -2116,6 +2118,7 @@ const Race = (() => {
     else r.cmb = atk ? 1 : 0;
     r.cmbT = 2.5;
     if (atk) (r.lastBy = atk), (r.lastByT = t);
+    if (atk && isMe(atk)) tally.hit++;
     const k = CMBK[Math.min(4, r.cmb)] || 1, d = Math.max(1, Math.round(n * k * dK * (isMe(r) ? D.dme || 1 : 1)));
     dst.cmb[Math.min(4, r.cmb)]++;
     dst.dm[why] = (dst.dm[why] || 0) + d;
@@ -2888,6 +2891,7 @@ const Race = (() => {
     if (!M || !started || cdT > 0) return void ((s.v = 0), (s.power = 0));
     if (M.free && Math.abs(s.along - M.along) > 30) M.free = false; // 外から場所を移された(試験など): その場所の道の線から走り直す
     (M.v = s.v), (M.along = s.along), (M.st = s.stamina);
+    if (s.v > tally.top && !M.done) tally.top = s.v;
     CTL.ped = s.auto || s.pedal ? 1 : 0;
     CTL.brake = !!s.brake;
     CTL.sprint = !!s.sprint && !autoMe;
@@ -3280,6 +3284,7 @@ const Race = (() => {
   // lead: 抜いて1位に立ったとき(呼んだ側が、すぐ「トップ!」の大きな文字を出す)。線と風の帯は出すが、文字は そちらにゆずる
   function passed(r, s, lead) {
     const rk = rankOf(R[0]);
+    tally.pass++;
     snd("pass");
     // 大きな文字(区間の名前・CRASH! など)が出ている間は、小さな知らせだけ(文字が重ならないように)
     if (s.speedX > 2 || passCD > 0 || shoutT > 0 || (typeof Overtake !== "undefined" && Overtake.active())) {
@@ -5362,7 +5367,7 @@ body.rc .bd{display:none!important}
 .rc-big .of{font-size:clamp(13px,1.25em,42px);font-weight:800;line-height:1;padding:.22em .6em;border-radius:99px;background:rgba(8,12,22,.72);border:1px solid rgba(255,255,255,.25);color:#fff;letter-spacing:.04em}
 .rc-big.pop{animation:rc-up .5s cubic-bezier(.3,1.6,.5,1)}
 .rc-st{position:absolute;right:0;bottom:calc(100% + .5em);font-size:clamp(11px,1.05em,30px);font-weight:800;color:#7dffb0;white-space:nowrap}
-.rc-cd{left:50%;top:30%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:10px;pointer-events:none}
+.rc-cd{left:50%;top:30%;transform:translateX(-50%);display:grid;justify-items:center;gap:10px;pointer-events:none}
 .rc-cd .lights{display:flex;gap:14px;padding:10px 16px;border-radius:18px;background:rgba(10,12,18,.85);border:2px solid rgba(255,255,255,.2)}
 .rc-cd .lights i{width:34px;height:34px;border-radius:50%;background:#2a2d36;box-shadow:inset 0 3px 6px rgba(0,0,0,.6)}
 .rc-cd .lights i.r{background:radial-gradient(circle at 40% 35%,#ff9a8a,#e8202a);box-shadow:0 0 22px #ff3040}
@@ -5529,6 +5534,43 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
 .rc-res .ko{margin-left:8px;padding:1px 7px;border-radius:99px;background:rgba(255,79,106,.85);color:#fff;font-size:.72em;font-weight:900;font-style:normal;white-space:nowrap}
 .rc-res tr.dnf td{color:#8a8a94;background:rgba(255,255,255,.025)}
 .rc-res tr.dnf td:last-child{color:#ff5a6a;font-weight:800}
+.rc-res tr.p2 td:first-child{color:#d9e2ee}
+.rc-res tr.p3 td:first-child{color:#e8a36a}
+.rc-res tr.me td:first-child{color:#1a0d00}
+/* ゴールの画面(レース): 少し間をおいて出る(ゴールの瞬間が見えるように)。大きな順位(1位 金・2位 銀・3位 銅)・自分の走りの数・レースの色のボタン */
+.ct-result.rc-ron{animation:rc-rbg .5s .6s both}
+@keyframes rc-rbg{0%{background:rgba(4,6,10,0)}100%{background:rgba(4,6,10,.7)}}
+.ct-res-box.rc-rbox{box-sizing:border-box;width:min(94vw,468px);max-width:none;max-height:calc(100vh - 20px);overflow-y:auto;padding:18px 22px 20px;border:1px solid rgba(255,255,255,.14);border-radius:18px;background:linear-gradient(180deg,rgba(24,29,46,.97),rgba(9,12,20,.98));box-shadow:0 18px 60px rgba(0,0,0,.6);animation:rc-rin .5s .7s cubic-bezier(.2,1.15,.4,1) both}
+@keyframes rc-rin{0%{opacity:0;visibility:hidden;transform:translateY(26px) scale(.96)}1%{visibility:visible}100%{opacity:1;visibility:visible;transform:none}}
+.rc-rhead{--rk:#fff;--rkS:#1b2a52;--rkG:rgba(140,200,255,.4);display:grid;justify-items:center;gap:2px;margin:0 0 12px}
+.rc-rhead.p1{--rk:#ffd23d;--rkS:#6a2a00;--rkG:rgba(255,200,60,.6)}
+.rc-rhead.p2{--rk:#e6edf7;--rkS:#2b3550;--rkG:rgba(200,220,255,.45)}
+.rc-rhead.p3{--rk:#f0a868;--rkS:#4a2208;--rkG:rgba(240,150,80,.45)}
+.rc-rhead.dnf{--rk:#9aa0ad;--rkS:#20242e;--rkG:rgba(0,0,0,0)}
+.ct-res-box .rc-rhead small{letter-spacing:.42em;font-size:.72rem;font-weight:900;color:var(--rk);padding-left:.42em}
+.rc-rhead .rk{display:flex;align-items:baseline;gap:4px;font-style:italic;font-weight:900;color:var(--rk);line-height:1;text-shadow:0 4px 0 var(--rkS),0 0 26px var(--rkG)}
+.rc-rhead .rk b{font-size:4.6rem;letter-spacing:-.02em}
+.rc-rhead .rk i{font-size:1.9rem;font-style:italic}
+.rc-rhead .rk span{margin-left:8px;font-size:1.05rem;font-style:normal;color:#cfd5df;text-shadow:none;padding:2px 10px;border-radius:99px;background:rgba(255,255,255,.08)}
+.rc-rhead.dnf .rk{margin-top:5px}
+.rc-rhead.dnf .rk b{font-size:3rem}
+.rc-rhead .tm{margin-top:6px;font-size:.92rem;color:#cfd5df}
+.rc-rhead .tm b{margin-left:4px;font-size:1.25rem;font-style:italic;color:#fff;font-variant-numeric:tabular-nums}
+.rc-rbox .rc-res{margin-top:0}
+.rc-rtiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.rc-rtiles div{padding:7px 4px 6px;border-radius:10px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.07)}
+.rc-rtiles b{display:block;font-size:1.3rem;font-style:italic;font-weight:900;line-height:1.1;color:#fff;font-variant-numeric:tabular-nums}
+.rc-rtiles .hp b{font-style:normal;color:#ff5a7a;letter-spacing:.06em}
+.rc-rtiles .hp s{text-decoration:none;color:rgba(255,255,255,.2)}
+.ct-res-box .rc-rtiles small{display:block;margin-top:2px;letter-spacing:.04em;font-size:.68rem;color:#9aa4b5}
+.rc-rbtn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.ct-res-box .rc-rbtn .btn{margin:0;display:block;box-sizing:border-box;width:100%}
+.rc-rbtn .btn.start{grid-column:1/-1;font-size:1.15rem;padding:13px;letter-spacing:.2em;background:linear-gradient(115deg,#ff7a1f 0%,#ff4f6a 100%);color:#fff;box-shadow:0 6px 20px rgba(255,100,40,.35)}
+.rc-rbtn .btn.sub{padding:11px 6px;font-size:.86rem;font-weight:800;color:#e8ecf4;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16)}
+/* 大きな画面では、箱ごと大きくする(計器や順位表と同じくらいの見え方に) */
+@media (min-width:1600px) and (min-height:900px){.ct-res-box.rc-rbox{zoom:1.25}}
+@media (min-width:2200px) and (min-height:1200px){.ct-res-box.rc-rbox{zoom:1.6}}
+@media (prefers-reduced-motion:reduce){.ct-result.rc-ron,.ct-res-box.rc-rbox{animation-duration:.01s;animation-delay:0s}}
 `;
     document.head.appendChild(st);
   }
@@ -5626,6 +5668,18 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       el.use = row.querySelector(".rc-use");
     }
   }
+  // スタートの信号と数字の場所(はじめと、画面の大きさが変わったときに決める)。かたまり(信号 + 数字)の「上」で決める:
+  // 前は かたまりのまん中を画面の 30% に合わせていたので、数字が出たとたんに信号が上へ動き、背の低い画面では アイテムの枠と その下の文字にかぶっていた。
+  // 数字が出ているときの かたまりのまん中が 30% に来る高さ。ただし、アイテムの枠(その下の文字まで)より上へは出さない
+  function cdPos() {
+    const hud = el.cd.offsetParent, sw = C.$("rc-slotw");
+    if (!hud) return false;
+    const nH = parseFloat(getComputedStyle(el.cdn).fontSize) || 190, lH = el.cd.firstElementChild ? el.cd.firstElementChild.offsetHeight : 58;
+    let top = hud.clientHeight * 0.3 - (lH + 10 + nH) / 2;
+    if (sw && sw.offsetHeight) top = Math.max(top, sw.offsetTop + sw.offsetHeight + 8);
+    el.cd.style.top = Math.round(top) + "px";
+    return true;
+  }
   // カウントダウンの表示(毎コマ。変わったときだけ書きかえる)
   function cdHud() {
     if (!el) return;
@@ -5634,6 +5688,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     if (el.cd.hidden === show) el.cd.hidden = !show;
     if (!show) return;
     const n = cdT > 3 ? "" : cdT > 0 ? String(Math.ceil(cdT)) : "GO!";
+    if ((L.cdW !== innerWidth || L.cdH !== innerHeight) && cdPos()) (L.cdW = innerWidth), (L.cdH = innerHeight);
     if (L.cd !== n) {
       L.cd = n;
       el.cdn.textContent = n;
@@ -5858,7 +5913,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     while (box.children.length > 4) box.firstElementChild.remove();
     setTimeout(() => d.remove(), 1400);
   }
-  // ゴールの順位表(自分がゴールした時点で、まだ走っている人は今の位置の順)。{ title, html }
+  // ゴールの画面(自分がゴールした時点で、まだ走っている人は今の位置の順)。{ rank, dnf, ko, title, html }
+  // html: 大きな順位とタイム → 順位表 → 自分の走りの数(平均・最高の速さ、抜いた回数、当てた回数、倒した人数、残りのハート)
   function result() {
     if (!on || !R.length) return null;
     const s = C.sim, M = R[0];
@@ -5876,7 +5932,18 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       .join("");
     const my = list.indexOf(M) + 1, kos = M.nKO ? ` ・ 倒した ${M.nKO}人` : "";
     if (el) el.cd.hidden = true;
-    return { rank: my, dnf: M.dnf, ko: M.nKO, title: M.dnf ? `レース 脱落 / ${R.length}人${kos}` : `レース ${my}位 / ${R.length}人${kos}`, html: `<table class="rc-res">${rows2}</table>` };
+    const rt = Math.max(0, M.ft - t0), dnf = !!M.dnf;
+    // 見出し: 1位は金・2位は銀・3位は銅。脱落は灰色
+    const head = dnf
+      ? `<div class="rc-rhead dnf"><small>RETIRED</small><div class="rk"><b>脱落</b></div><div class="tm">ハートがなくなって脱落(順位なし) ・ ${R.length}人のレース</div></div>`
+      : `<div class="rc-rhead p${Math.min(my, 4)}"><small>${my === 1 ? "WINNER" : my <= 3 ? "PODIUM" : "FINISH"}</small><div class="rk"><b>${my}</b><i>位</i><span>/ ${R.length}人</span></div><div class="tm">タイム <b>${fmtT(rt)}</b></div></div>`;
+    // ゴールの瞬間の大きな文字(結果の画面は、少し間をおいて、この上に出る: css の rc-rin)
+    if (!dnf) shout(my === 1 ? "優勝!" : "FINISH!", `${my}位 / ${R.length}人 ・ タイム ${fmtT(rt)}`, my === 1 ? "#ffd23d" : "#fff");
+    // 残りのハート(なくした分は、同じ形のうすい色)
+    const hearts = "♥".repeat(Math.max(0, M.hearts)) + `<s>${"♥".repeat(Math.max(0, HEART0 - M.hearts))}</s>`;
+    const tile = (v, k, c) => `<div${c ? ` class="${c}"` : ""}><b>${v}</b><small>${k}</small></div>`;
+    const tiles = `<div class="rc-rtiles">${dnf ? tile(M.nDown, "転んだ回数") : tile(((L / Math.max(1, rt)) * 3.6).toFixed(1), "平均 km/h")}${tile((tally.top * 3.6).toFixed(0), "最高 km/h")}${tile(tally.pass, "抜いた回数")}${tile(tally.hit, "当てた回数")}${tile(M.nKO, "倒した人数")}${tile(hearts, "残りのハート", "hp")}</div>`;
+    return { rank: my, dnf, ko: M.nKO, title: dnf ? `レース 脱落 / ${R.length}人${kos}` : `レース ${my}位 / ${R.length}人${kos}`, html: `${head}<table class="rc-res">${rows2}</table>${tiles}` };
   }
 
   // ---------- 入力 ----------
@@ -6637,7 +6704,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       for (const r of R) Object.assign(r, { gut: GUT0, gutLag: GUT0, gutHold: 0, hearts: HEART0, dnf: false, dnfAt: 0, nKO: 0, nDown: 0, lastBy: null, lastByT: -99, cmb: 0, cmbT: 0, wetT: 0, hotT: 0, gustT: 0, dragT: 0, fogT: 0 }), drawTag(r);
       for (const f of fires) f.on = false;
       for (const c of steams) c.on = false;
-      (fx2.length = 0), (nElim = 0), (gutFlash = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 });
+      (fx2.length = 0), (nElim = 0), (gutFlash = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }), (tally = { pass: 0, top: 0, hit: 0 });
       s.rAlong = s.along;
       (R[1].along = s.along), (R[1].v = 0), (R[1].side = R[1].tSide = 1.1), (R[1].prevRel = null);
       R[0].side = 0.15;

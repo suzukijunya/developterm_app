@@ -16073,13 +16073,19 @@ void main() {
     const m = Math.floor(s.t / 60), sec = Math.floor(s.t % 60);
     banner(`ゴール ${m}分${sec}秒`, 4);
     $("ct-result").hidden = false;
-    $("ct-result").innerHTML = `<div class="ct-res-box">
+    // レース: 順位・順位表・自分の走りの数は js/race.js が作る(rc.html)。街のデュエル用の文(ライバルより先に・ライドの得点)は出さない
+    $("ct-result").classList.toggle("rc-ron", !!rc);
+    if (rc)
+      $("ct-result").innerHTML = `<div class="ct-res-box rc-rbox">${rc.html}
+      <div class="rc-rbtn"><button class="btn start" id="ct-again">もう一度</button><a class="btn sub" href="race.html">コース・バイクを選び直す</a><a class="btn sub" href="index.html">アプリに戻る</a></div></div>`;
+    else
+      $("ct-result").innerHTML = `<div class="ct-res-box">
       <small>GOAL</small>
-      <h2>${rc ? rc.title : v.winner === "you" ? "デュエルに勝利" : v.winner === "opp" ? "デュエルに敗北" : "デュエルは引き分け"}</h2>${rc ? rc.html : ""}
+      <h2>${v.winner === "you" ? "デュエルに勝利" : v.winner === "opp" ? "デュエルに敗北" : "デュエルは引き分け"}</h2>
       <p>${first ? "ライバルより先にゴール" : "ライバルが先にゴール"} ・ ${m}分${sec}秒 ・ ${(route.length / 1000).toFixed(1)}km ・ 平均 ${((route.length / Math.max(1, s.t)) * KMH).toFixed(1)}km/h</p>
-      ${rc ? "" : `<p>LP ${v.you} − ${v.opp}(${v.wins}勝 ${v.losses}敗 / ${v.turns}ターン)</p>`}
+      <p>LP ${v.you} − ${v.opp}(${v.wins}勝 ${v.losses}敗 / ${v.turns}ターン)</p>
       <p>ライドの得点 ${Traffic.score().toLocaleString()} ・ 抜いた人 ${Traffic.passed()}</p>
-      <button class="btn start" id="ct-again">もう一度</button> ${rc ? '<a class="btn sub" href="race.html">コース・バイクを選び直す</a> ' : ""}<a class="btn sub" href="index.html">アプリに戻る</a></div>`;
+      <button class="btn start" id="ct-again">もう一度</button> <a class="btn sub" href="index.html">アプリに戻る</a></div>`;
     // レースは、同じコースでスタートの列からやり直す(ページを読み直さない)。デュエルは、これまでどおり読み直す
     $("ct-again").onclick = () => (rc ? Race.restart() : location.reload());
     Bgm.stop();
