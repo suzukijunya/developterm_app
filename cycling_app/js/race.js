@@ -288,7 +288,7 @@ const Race = (() => {
     if (C.cpuBike) C.cpuBike(Object.assign({ shoe: TOW_LOOK.acc }, TOW_LOOK)).then((m) => m && m.dispose());
     // 名札にハートを描く(ライバルの名札は city.js の物を使う)
     if (C.rival && C.rival.g) R[1].tag = C.rival.g.children.find((o) => o.isSprite && o.material && o.material.map && o.material.map.image && o.material.map.image.width === 256) || null;
-    (gutFlash = 0), (nElim = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }), (tally = { pass: 0, top: 0, hit: 0 });
+    (gutFlash = 0), (nElim = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }), (tally = { pass: 0, top: 0, hit: 0 }), (aftT = 0), (nFin = 0);
     dK = Math.max(0.9, Math.min(1.6, Math.sqrt(9000 / Math.max(1000, C.routeLen() || 9000))));
     for (const r of R) drawTag(r);
     aim();
@@ -2111,6 +2111,8 @@ const Race = (() => {
   let gutFlash = 0, nElim = 0, dK = 1, dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }; // dst: 試験用の数(反応・転倒の原因・コンボの長さ)
   // 自分の走りの数(ゴールの画面に出す): 抜いた回数・いちばん速かった速さ(m/秒)・相手に当てた回数
   let tally = { pass: 0, top: 0, hit: 0 };
+  // ゴールのあとの走り抜け(coast・after): 自分がゴールしてからの秒・ゴールした人の数(止まる場所を、着いた順に手前へずらす)
+  let aftT = 0, nFin = 0;
   function dmg(r, n, by, why) {
     if (!on || out(r) || !(n > 0) || cdT > 0 || (r.crash && r.crash.ko)) return 0; // 転倒している間は、それ以上減らない
     const t = C.sim.t, atk = by && by !== r ? by : null;
@@ -2685,6 +2687,7 @@ const Race = (() => {
       move(r, dt, s, L);
       if (r.crash) slide(r, dt);
       else if (r.dnf) steer(r, dt, null, true);
+      else if (r.done) steer(r, dt, null, false);
       else plan(r, dt), steer(r, dt, null, true);
     }
     s.rAlong = RV.along;
@@ -3300,14 +3303,15 @@ const Race = (() => {
   // ほかの選手とライバル: 自分と同じ走りの式(ride)。こぐ力に掛けるのは、選手ごとの少しの差 × 強さの設定 × ゆらぎ × 追いつき(離れすぎない。数%)。
   // GO のあと、選手ごとの反応の時間だけ遅れて動き出す。角は曲がれる速さで入るが、ときどき入りすぎて外へふくらむ
   function move(r, dt, s, L) {
-    if (r.done || r.dnf) {
+    if (r.dnf) {
       // 脱落: 道ばた(左の端の外)へ寄って止まる
       // (ジャンプの空中では止まらない: 向こうへ着いてから止まる)
-      if (r.dnf) (r.tSide = r.lo - 0.25), (r.v = airAt(r.along) ? Math.max(r.v, 9) : Math.max(0, r.v - 5 * dt));
-      else r.v = Math.max(0, r.v - 3 * dt);
+      (r.tSide = r.lo - 0.25), (r.v = airAt(r.along) ? Math.max(r.v, 9) : Math.max(0, r.v - 5 * dt));
       r.along = Math.min(L, r.along + r.v * dt);
       return;
     }
+    // ゴールした: 線の上で止まらず、その先を流して止まる
+    if (r.done) return void coast(r, dt);
     if (raceT < r.react) return void (r.v = 0);
     if (!r.go) {
       r.go = true;
@@ -3317,7 +3321,8 @@ const Race = (() => {
     }
     const me = R[0], gap = me.done ? 0 : r.along - me.along;
     // いたい場所(r.tgt。ゆっくり ±8m ゆれる)より何m前にいるか = e。前なら力を抜き、後ろなら少し上げる
-    const e = gap - (r.tgt + 8 * Math.sin(s.t / (23 + r.ix * 5) + r.ix * 2.1));
+    // (自分がゴールしたあとは、合わせる相手がいない: e = 0 = 力を足しも引きもせず、自分の力でゴールまで走る)
+    const e = me.done ? 0 : gap - (r.tgt + 8 * Math.sin(s.t / (23 + r.ix * 5) + r.ix * 2.1));
     r.eT = e;
     const k = e > 0 ? 1 - D.down * Math.min(1, e / 40) - Math.max(0, Math.min(1, (e - 80) / 150)) * 0.12 : 1 + D.up * Math.min(1, -e / 50) + Math.max(0, Math.min(1, (-e - 120) / 200)) * 0.15;
     r.pwK = D.k * r.pw * k * (1 + 0.04 * Math.sin(s.t / (19 + r.ix * 4) + r.ix * 1.7));
@@ -3333,9 +3338,10 @@ const Race = (() => {
     let vmax = r.blockV == null ? 99 : r.blockV;
     // 踏切は、警報機が鳴っていたら手前で待つ(電車が通る踏切にはいない)
     if (C.Trains && C.Trains.limit) vmax = Math.min(vmax, C.Trains.limit(r.along, 1, 99));
-    // すぐ前の同じ線に選手がいたら、追突しない(横へ出て抜く)
+    // すぐ前の同じ線に選手がいたら、追突しない(横へ出て抜く)。ゴールして流している人にも(線のすぐ先にいる)。
+    // ただし、線のすぐ先で もう止まりかけている人(2 m/秒 より遅い)には合わせない: 線の手前で止まったまま、ゴールできなくなるので
     for (const o of R) {
-      if (o === r || out(o)) continue;
+      if (o === r || o.dnf || (o.done && o.v < 2)) continue;
       const d = o.along - r.along;
       if (d > 0 && d < 2.1 && Math.abs(o.side - r.side) < 0.5) vmax = Math.min(vmax, Math.max(0, o.v + (d - 1.7) * 2));
     }
@@ -3348,7 +3354,159 @@ const Race = (() => {
     }
     CTL.vmax = vmax;
     ride(r, dt, CTL, s);
-    if (r.along >= L - 0.5) (r.done = true), (r.ft = s.t);
+    if (r.along >= L - 0.5) finished(r, s.t + aftT);
+  }
+  // ゴールした: 時刻と、着いた順番
+  const FIN_U = [0.3, 0.72, 0.5, 0.92, 0.12, 0.62, 0.4, 0.82];
+  const AFT_T = ["invT", "dropT", "shoveT", "stumT", "curbT", "hopT", "jetT", "headT", "towT", "shieldT", "bellT", "revT", "wetT", "hotT", "gustT", "dragT", "fogT", "wobT", "boostT", "balT"]; // 自分がゴールしたあとも、時間で減らすもの(after)
+  function finished(r, t) {
+    r.done = true;
+    r.ft = t;
+    r.fin = nFin++;
+    r.finU = FIN_U[r.fin % FIN_U.length];
+    r.finS = r.finS0 = r.side; // 線をこえたときの横の位置(finS0 は動かさない: よける幅の中心。finS は、よけたあと「いまの線」に置き直すことがある)
+    if (r.towT > 0.6) r.towT = 0.6; // アシスト列車は、線をこえたら すぐ離れる
+    // 流すときのブレーキの強さ(m/秒²): ふつうは 1.5。ゆっくり線をこえた人は弱くして、線から 14〜32m は流れるように(線のすぐ先に かたまらない。
+    // 先に着いた人ほど遠くまで: 全員がゆっくり着いても、横一列に並んで止まらない)
+    r.finDec = Math.max(0.7, Math.min(1.5, (r.v * r.v) / (2 * (32 - 2.6 * Math.min(7, r.fin)))));
+  }
+  // 横の あいている所をさがす(ゴールして流している人・その先の車や人を よけるのに使う)。
+  // じゃまな物は n 個: BS[i] = 横の位置、BC[i] = あける間隔。lo〜hi = 走ってよい幅。
+  // pref(行きたい所)があいていれば そこ。次に、前のコマで選んだ所 last。どちらも だめなら、いまの場所 cur にいちばん近い あいている所(じゃまな物の すぐ横)。無ければ null。
+  // はじめは、じゃまな物の向こう側を えらばない(その後ろを横切らずに、いまいる側を通る。真後ろ(横 0.45m 以内)にいるときは、どちら側でもよい)。
+  // それで見つからず、canCross のときだけ、向こう側も えらぶ(後ろを横切って、反対側を通る。街で、車が いまいる側をふさいでいるとき)
+  const BS = [], BC = [], FO = [];
+  const sideOk = (c, cur, n, lo, hi, cross) => {
+    if (c < lo - 0.001 || c > hi + 0.001) return false;
+    for (let i = 0; i < n; i++) {
+      if (Math.abs(c - BS[i]) < BC[i] - 0.001) return false;
+      if (!cross && (BS[i] - cur) * (BS[i] - c) < 0 && Math.abs(BS[i] - cur) > 0.45) return false;
+    }
+    return true;
+  };
+  function freeSide(pref, last, cur, n, lo, hi, canCross) {
+    for (let cross = 0; cross < (canCross ? 2 : 1); cross++) {
+      if (sideOk(pref, cur, n, lo, hi, cross)) return pref;
+      if (last != null && sideOk(last, cur, n, lo, hi, cross)) return last;
+      let best = null, bd = 99;
+      for (let i = 0; i < n; i++)
+        for (let k = -1; k <= 1; k += 2) {
+          const c = BS[i] + k * (BC[i] + 0.1);
+          if (Math.abs(c - cur) < bd && sideOk(c, cur, n, lo, hi, cross)) (bd = Math.abs(c - cur)), (best = c);
+        }
+      if (best != null) return best;
+    }
+    return null;
+  }
+  // ゴールのあと: こがずに流して、ゆっくり止まる。前は、ゴールした人が線の上でぴたりと止まり、線の上に かたまっていた(あとから着く人が、その中へ突っこむ)。
+  // ゴールの線は、道の終わりより手前に引いてある(city.js の runOut。C.routeLen がゴール、C.roadLen が道の終わり)。その間を使う。
+  // ・前後: ゆるいブレーキ(finDec)。止まる場所の限度(先に着いた人ほど奥。5m ずつ手前へ)までに止まれない速さなら、止まれる強さで かける
+  // ・左右: 線をこえたときの位置から、少しだけ(±1.2m)ばらける。実際の街(車や人がいる道)では、道の左の端のほう(幅 1.6m まで)へ寄る(車の通る所を ふさがない)
+  // ・ほかの人と重ならない: 前の遅い人は、追いつく前に あいている所へよける(freeSide。よけきれなければ、後ろで速さを合わせる)。並んでいる人の方へは寄らない
+  function coast(r, dt) {
+    const end = C.roadLen ? C.roadLen() : C.routeLen();
+    const room = end - 5 - 5 * (r.fin || 0) - r.along;
+    const dec = Math.max(r.finDec || 1.5, (r.v * r.v) / (2 * Math.max(0.5, room)));
+    const town = !(C.world && C.world()), sL = r.lo + 0.3, sR = Math.max(sL, r.hi - 0.3), u = r.finU == null ? 0.5 : r.finU;
+    // 行きたい所(横)
+    let pref = town ? sL + Math.min(sR - sL, 1.6) * u : Math.max(sL, Math.min(sR, (r.finS == null ? r.side : r.finS) + (u - 0.5) * 2.4));
+    // 人をよけて大きく横へ出たあと(行きたい所から 1.3m より遠い)は、もとの所へ戻らない(抜いた人の前を、また横切らない): いまの線を「行きたい所」にする
+    // (街では戻る: 道の左の端へ寄って、車の通る所をあける)
+    if (!town && Math.abs(pref - r.side) > 1.3) (pref = Math.max(sL, Math.min(sR, r.side))), (r.finS = pref - (u - 0.5) * 2.4);
+    let vmax = 99, alL = false, alR = false, away = 0, apart = 9, n = 0, nf = 0, cars = false;
+    for (const o of R) {
+      if (o === r || o.dnf) continue;
+      const d = o.along - r.along, ds = o.side - r.side;
+      if (o.done && d > 0) {
+        // 前の遅い人: 追いつく前に(ブレーキが要る近さになる前に)、よける相手に入れる(横 0.9m あける)
+        if (d < Math.max(4 + Math.max(0, r.v - o.v) * 1.5, 3.9 + (r.v * r.v - o.v * o.v) / 8)) (BS[n] = o.side), (BC[n++] = 0.9);
+        // 同じ線の前にいる人(ブレーキが要るかは、横の行き先を決めたあとで見る)
+        if (Math.abs(ds) < 0.55) FO[nf++] = o;
+      }
+      // 並んでいる(前後 1.9m より近い): その人の方へは寄らない。近すぎたら(横 0.7m)、少し離れる
+      if (Math.abs(d) < 1.9 && Math.abs(ds) < 1.25) {
+        if (ds > 0) alR = true;
+        else alL = true;
+        if (Math.abs(ds) < 0.7 && Math.abs(ds) < apart) (apart = Math.abs(ds)), (away = ds > 0 ? -1 : 1);
+      }
+    }
+    // 実際の街: 前の遅い車・人も、よける相手に入れる。よけきれなければ、追突せずに後ろで待つ。
+    // 自分がゴールしたあとは、街の車・人は その場で止まったまま(city.js の Traffic.update は、ゴールのあとは進めない)。
+    // 向こうから来ていた車・人も、もう動かない「止まっている物」なので、同じように よける(前は 向こう向きを数えず、止まった対向車を すり抜けた)
+    if (town) {
+      const still = !!C.sim.done;
+      for (const e of C.Traffic.list()) {
+        const d = e.along - r.along;
+        if (!e.obj || d < 0.5 || d > 24) continue;
+        const car = e.kind === "car", ev = still ? 0 : (e.dir || 1) * (e.cv || 0), es = C.Traffic.side(e), half = car ? carHalf(e) : 0.3;
+        if (ev < -0.5 || ev >= r.v) continue;
+        if (d < 4 + (r.v - Math.max(0, ev)) * 1.5) (BS[n] = es), (BC[n++] = half + 0.6), (cars = true);
+        if (d > 14 || Math.abs(es - r.side) > half + (car ? 0.45 : 0.4)) continue;
+        const gap = d - (car ? (e.obj.userData.size ? e.obj.userData.size[0] / 2.5 : 1.9) + 0.9 : 1.2);
+        vmax = Math.min(vmax, Math.max(0, Math.max(0, ev) + gap * 2));
+      }
+    }
+    // 横の行き先: 行きたい所が ふさがっていたら、あいている所へ(無ければ、いまの線のまま 後ろで待つ)
+    // ・選手だけをよけるとき: 線をこえたときの位置から 2.2m まで(道いっぱいに、ふらふら動かない。あいていなければ、後ろで待つ)
+    // ・車・人がいるとき(街): 走ってよい幅いっぱいまで使い、いまいる側が ふさがっていたら 車の後ろを横切って反対側へ(レース中に車の横をすり抜けるのと同じ)
+    const fs = r.finS0 == null ? r.side : r.finS0;
+    const want = !n ? pref : cars ? freeSide(pref, r.finT, r.side, n, r.lo, r.hi, true) : freeSide(pref, r.finT, r.side, n, Math.max(sL, Math.min(r.side, fs - 2.2)), Math.min(sR, Math.max(r.side, fs + 2.2)), false);
+    r.finT = n ? want : null;
+    const tgt = want == null ? r.side : want, hold = tgt > r.side ? alR : alL;
+    // 同じ線の前にいる遅い人: 追突しない。横へ抜けるのが間に合うなら、ブレーキは かけない(先に よける)。
+    // 間に合わないなら、その人の後ろで止まれる速さまで ゆるく落とす(4 m/秒² の見つもり。足りなければ、下の式で 9 m/秒² まで)
+    for (let i = 0; i < nf; i++) {
+      const o = FO[i], d = o.along - r.along, dv = r.v - o.v;
+      if (dv > 0 && !hold && !away && Math.abs(tgt - o.side) >= 0.85) {
+        const need = tgt > o.side ? o.side + 0.6 - r.side : r.side - (o.side - 0.6); // 横へ あと何m 動けば、抜けられるか
+        if ((d - 1.9) / dv >= 0.3 + Math.max(0, need) / Math.min(0.7, 0.25 * r.v)) continue;
+      }
+      vmax = Math.min(vmax, Math.sqrt(o.v * o.v + 8 * Math.max(0, d - 1.9)));
+    }
+    r.v = room > 0 ? Math.max(0, Math.min(r.v - dec * dt, Math.max(vmax, r.v - 9 * dt))) : 0;
+    r.along = Math.min(Math.max(r.along, end - 2), r.along + r.v * dt);
+    // 横へ動く速さは、前へ進む速さの3割まで(止まった自転車が、横へすべっていかない)
+    // (もし重なって止まってしまったら(横 0.5m より近い)、足をついて ゆっくり横へずれる)
+    const lim = (0.3 * r.v) / 2.6, creep = away && apart < 0.5 ? 0.1 : 0;
+    // (走りながら肩がふれる近さ(横 0.7m)になったら、レースの押し合いと同じに、すぐ横へ離れる。線をこえる前から並んでいた人どうしで起きる)
+    if (away && r.v > 2) r.side = Math.max(r.lo, Math.min(r.hi, r.side + away * 1.3 * dt));
+    r.sideV = Math.max(-0.3 * r.v - creep * 2.6, Math.min(0.3 * r.v + creep * 2.6, r.sideV));
+    r.tSide = away ? Math.max(r.lo, Math.min(r.hi, r.side + away * Math.max(creep, Math.min(lim, 0.4)))) : hold ? r.side : r.side + Math.max(-lim, Math.min(lim, tgt - r.side));
+    (r.P = 0), (r.sprNow = false), (r.sprOn = false), (r.drift = false), (r.boostT = 0);
+  }
+  // 自分がゴールしたあと(city.js が毎コマ呼ぶ): 時間・順位・入力は止まったまま、選手だけが動き続ける。
+  // 自分とゴールした人は、流して止まる。まだ走っている人は、ゴールまで走ってから流す(アイテム・当たり・落ちてくる物の計算は、もうしない)
+  function after(dt) {
+    if (!on || !C || !R.length) return;
+    const s = C.sim, M = R[0], RV = R[1], L = C.routeLen();
+    if (!s || s.paused || !M.done) return;
+    dt = Math.min(dt, 0.05);
+    aftT += dt;
+    if (rollT > 0) (rollT = 0), (rollPick = null); // 回っている途中のアイテムのルーレットは、止める(もう使えない。前は、ゴールのあとも回り続けた)
+    for (const r of R) lims(r, dt);
+    // 時間で切れるもの(転んだ人が起き上がる・点滅・列車・向かい風・ベスト・ふうせん など)は、進める。新しい当たりは もう起きない
+    for (const r of R) {
+      for (const k of AFT_T) if (r[k] > 0) r[k] -= dt;
+      if (r.magT > 0) (r.magT = 0), (r.mag = null);
+      if (r.crash) {
+        r.crash.t = inAir(r) && r.crash.kind !== "lift" ? Math.max(r.crash.t, Math.min(r.crash.t + dt, r.crash.T - 0.55)) : r.crash.t + dt;
+        if (r.crash.t >= r.crash.T) crashEnd(r);
+      }
+    }
+    M.free = false;
+    // (転んだまま線をこえたときは、すべって止まり、起き上がってから)
+    if (M.crash) slide(M, dt), (M.v = Math.max(0, M.v - 9 * dt)), (M.along = Math.min((C.roadLen ? C.roadLen() : L) - 2, M.along + M.v * dt));
+    else coast(M, dt), steer(M, dt, null, false);
+    (s.along = M.along), (s.v = M.v), (s.power = 0);
+    for (let i = 1; i < R.length; i++) {
+      const r = R[i];
+      move(r, dt, s, L);
+      if (r.crash) slide(r, dt);
+      else if (r.dnf) steer(r, dt, null, true);
+      else if (r.done) steer(r, dt, null, false);
+      else plan(r, dt), steer(r, dt, null, true);
+    }
+    if (RV) (s.rAlong = RV.along), (s.rV = RV.v);
   }
   // ほかの選手の、ハンドルを持つ位置: 攻める(スプリント・ダッシュ・前を追う)・下り・人の後ろ・ゴール前は下ハン。スタミナが半分を切ったら、ブラケットで回復(9割まで)
   function aiPos(r, dt, L) {
@@ -3430,6 +3588,19 @@ const Race = (() => {
           if (r.draftCD <= 0 && r.aggr > 0.35 && Math.abs(a.side - r.side) < 2.2) t = a.side;
         }
       } else r.passDir = 0;
+    }
+    // ゴールして流している人(もう競っていない。遅い)が前にいる: 追いつく前に、あいている所へよける(freeSide)
+    // (ゴールの線の前後で起きる。前は「いない人」として、そのまま突っこんでいた)
+    if (nFin) {
+      let n = 0;
+      for (const o of R) {
+        if (o === r || !o.done || o.dnf) continue;
+        const d = o.along - r.along;
+        if (d > 0.5 && r.v > o.v && d < 4 + (r.v - o.v) * 1.5) (BS[n] = o.side), (BC[n++] = 0.9);
+      }
+      const c = n ? freeSide(t, r.finT, r.side, n, r.lo, r.hi, false) : null;
+      r.finT = c;
+      if (c != null) t = c;
     }
     // 仕掛け: 補給所(スタミナが減った選手・アイテムのない選手は、左の端へ寄って受け取る)・落とし物(アイテムのない選手は拾いに行く)・
     // 水たまり(思い切りのいい選手のほかは、よける)。工事の車線規制は、lims で左の端を右へ寄せてある
@@ -3832,7 +4003,7 @@ const Race = (() => {
         G.tow.forEach((b, k) => {
           b.g.visible = !!tw;
           if (!tw) return;
-          C.placeBiker(b, Math.min(C.routeLen(), tw.along + 1.9 * (k + 1)), tw.side + Math.sin(t * 1.3 + k) * 0.06, real * s.speedX, s.paused ? 0 : tw.v, !s.paused);
+          C.placeBiker(b, Math.min((C.roadLen ? C.roadLen() : C.routeLen()) - 1, tw.along + 1.9 * (k + 1)), tw.side + Math.sin(t * 1.3 + k) * 0.06, real * s.speedX, s.paused ? 0 : tw.v, !s.paused);
           (b.sp = true), (b.grip = 1);
         });
       // 向かい風を受けている選手: 前から風の粒が当たる
@@ -5537,10 +5708,10 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
 .rc-res tr.p2 td:first-child{color:#d9e2ee}
 .rc-res tr.p3 td:first-child{color:#e8a36a}
 .rc-res tr.me td:first-child{color:#1a0d00}
-/* ゴールの画面(レース): 少し間をおいて出る(ゴールの瞬間が見えるように)。大きな順位(1位 金・2位 銀・3位 銅)・自分の走りの数・レースの色のボタン */
-.ct-result.rc-ron{animation:rc-rbg .5s .6s both}
+/* ゴールの画面(レース): 間をおいて出る(ゴールの瞬間と、線をこえて流していく所が見えるように。「FINISH!」の大きな文字が消えてから)。大きな順位(1位 金・2位 銀・3位 銅)・自分の走りの数・レースの色のボタン */
+.ct-result.rc-ron{animation:rc-rbg .5s 1.7s both}
 @keyframes rc-rbg{0%{background:rgba(4,6,10,0)}100%{background:rgba(4,6,10,.7)}}
-.ct-res-box.rc-rbox{box-sizing:border-box;width:min(94vw,468px);max-width:none;max-height:calc(100vh - 20px);overflow-y:auto;padding:18px 22px 20px;border:1px solid rgba(255,255,255,.14);border-radius:18px;background:linear-gradient(180deg,rgba(24,29,46,.97),rgba(9,12,20,.98));box-shadow:0 18px 60px rgba(0,0,0,.6);animation:rc-rin .5s .7s cubic-bezier(.2,1.15,.4,1) both}
+.ct-res-box.rc-rbox{box-sizing:border-box;width:min(94vw,468px);max-width:none;max-height:calc(100vh - 20px);overflow-y:auto;padding:18px 22px 20px;border:1px solid rgba(255,255,255,.14);border-radius:18px;background:linear-gradient(180deg,rgba(24,29,46,.97),rgba(9,12,20,.98));box-shadow:0 18px 60px rgba(0,0,0,.6);animation:rc-rin .5s 1.8s cubic-bezier(.2,1.15,.4,1) both}
 @keyframes rc-rin{0%{opacity:0;visibility:hidden;transform:translateY(26px) scale(.96)}1%{visibility:visible}100%{opacity:1;visibility:visible;transform:none}}
 .rc-rhead{--rk:#fff;--rkS:#1b2a52;--rkG:rgba(140,200,255,.4);display:grid;justify-items:center;gap:2px;margin:0 0 12px}
 .rc-rhead.p1{--rk:#ffd23d;--rkS:#6a2a00;--rkG:rgba(255,200,60,.6)}
@@ -5705,7 +5876,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     const M = R[0], L = el.last, RL = C.routeLen();
     const rt = Math.max(0, s.t - (goAt == null ? s.t : goAt));
     el.rem.textContent = (Math.max(0, RL - s.along) / 1000).toFixed(2);
-    el.pb.style.width = ((100 * s.along) / RL).toFixed(1) + "%";
+    el.pb.style.width = Math.min(100, (100 * s.along) / RL).toFixed(1) + "%";
     el.tm.textContent = fmtT(rt);
     const rk = M.dnf ? "x" : rank;
     if (L.rank !== rk) {
@@ -5844,7 +6015,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       if (L.off !== sig4) (L.off = sig4), (el.off.hidden = !show);
     }
     const mk = (M.wetT > 0 ? "💧ぬれ " : "") + (M.hotT > 0 ? "🔥あつい " : "") + (M.gustT > 0 ? "🍃かぜ " : "");
-    const st = M.dnf ? "脱落: 順位なしで走っています" : (mk ? mk + " " : "") + (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.bellT > 0 ? `ベル ${M.bellT.toFixed(0)}秒  ` : "") + (M.imoT > 0 ? `焼きいも あと${M.imoT.toFixed(1)}秒! ぶつけて渡せ` : M.revT > 0 ? `あべこべ! ←→が逆 あと${M.revT.toFixed(1)}秒` : M.balT > 0 ? `でかふうせん: 空気の抵抗 ×3 あと${M.balT.toFixed(1)}秒` : M.towT > 0 ? `アシスト列車 あと ${M.towT.toFixed(1)}秒(当たらない)` : M.headT > 0 ? `向かい風… あと ${M.headT.toFixed(1)}秒` : M.jetT > 0 ? `峠おろし あと ${M.jetT.toFixed(1)}秒` : M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.wkT > 0 ? "バリケードに接触…" : M.windT > 0 ? (M.windDir > 0 ? "横風 →→" : "←← 横風") + (M.pos ? "(下ハンで流されにくい)" : "(下ハンにすると流されにくい)") : M.slickT > 0 ? "水たまり: すべる!" : M.tailT > 0 ? "追い風の区間(空気の抵抗 −35%)" : M.train >= 2 ? `トレイン ×${M.train + 1}(よく進む)` : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
+    // ゴールしたあと(流している間)は、何も出さない(操作は きかないので、「競り合い!」「ダッシュ!」などが残っていると おかしい)
+    const st = M.done ? "" : M.dnf ? "脱落: 順位なしで走っています" : (mk ? mk + " " : "") + (M.shieldT > 0 ? `ウインドベスト ${M.shieldT.toFixed(0)}秒  ` : "") + (M.bellT > 0 ? `ベル ${M.bellT.toFixed(0)}秒  ` : "") + (M.imoT > 0 ? `焼きいも あと${M.imoT.toFixed(1)}秒! ぶつけて渡せ` : M.revT > 0 ? `あべこべ! ←→が逆 あと${M.revT.toFixed(1)}秒` : M.balT > 0 ? `でかふうせん: 空気の抵抗 ×3 あと${M.balT.toFixed(1)}秒` : M.towT > 0 ? `アシスト列車 あと ${M.towT.toFixed(1)}秒(当たらない)` : M.headT > 0 ? `向かい風… あと ${M.headT.toFixed(1)}秒` : M.jetT > 0 ? `峠おろし あと ${M.jetT.toFixed(1)}秒` : M.touch && !M.crash ? "競り合い! 相手の方へハンドルで押す" : M.wkT > 0 ? "バリケードに接触…" : M.windT > 0 ? (M.windDir > 0 ? "横風 →→" : "←← 横風") + (M.pos ? "(下ハンで流されにくい)" : "(下ハンにすると流されにくい)") : M.slickT > 0 ? "水たまり: すべる!" : M.tailT > 0 ? "追い風の区間(空気の抵抗 −35%)" : M.train >= 2 ? `トレイン ×${M.train + 1}(よく進む)` : M.boostT > 0 ? "ダッシュ!" : M.free && M.onRoad === false ? "道の外(少し遅い)" : M.drift ? "ドリフト…" : M.under > 1 ? "ふくらんでいる!" : draftOn ? "スリップストリーム…" : "");
     if (L.st !== st) (el.st.textContent = st), (L.st = st);
   }
   // 画面のまん中上の大きな文字(CRASH! / コースアウト! / HIT! / ラスト1km!)
@@ -5919,8 +6091,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     if (!on || !R.length) return null;
     const s = C.sim, M = R[0];
     const t0 = goAt || 0;
-    M.done = true;
-    M.ft = s.t;
+    finished(M, s.t);
     const list = R.slice().sort(byRank);
     const L = C.routeLen();
     const rows2 = list
@@ -6662,6 +6833,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     frame,
     camKick: () => (on && R[0] && R[0].boostT > 0 ? Math.min(1, R[0].boostT * 2) : 0), // ダッシュの強さ(0〜1)。後ろから追うカメラを少し引くのに使う
     result,
+    after,
     on: () => on,
     restart,
     // 工事の車線規制: その場所で、左の端からどこまでふさがっているか(走る線から右へ何m。なければ -99)。city.js の車が右へよける
@@ -6700,11 +6872,11 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     _grid() {
       const s = C.sim;
       for (let i = 2; i < R.length; i++) (R[i].along = s.along + 4 + 4 * (2 - Math.floor((i - 2) / 2))), (R[i].side = (i - 2) % 2 ? 1.3 : 0.15), (R[i].v = 0), (R[i].prevRel = null);
-      for (const r of R) Object.assign(r, { go: false, st: 1, sprOn: false, sprT: 0, item: null, boostT: 0, wobT: 0, shieldT: 0, draftT: 0, draftCD: 0, done: false, ft: 0, passDir: 0, revT: 0, imoT: 0, imoBy: null, imoFrom: null, balT: 0, balD: false, bellT: 0 });
+      for (const r of R) Object.assign(r, { go: false, st: 1, sprOn: false, sprT: 0, item: null, boostT: 0, wobT: 0, shieldT: 0, draftT: 0, draftCD: 0, done: false, ft: 0, finT: null, passDir: 0, revT: 0, imoT: 0, imoBy: null, imoFrom: null, balT: 0, balD: false, bellT: 0 });
       for (const r of R) Object.assign(r, { gut: GUT0, gutLag: GUT0, gutHold: 0, hearts: HEART0, dnf: false, dnfAt: 0, nKO: 0, nDown: 0, lastBy: null, lastByT: -99, cmb: 0, cmbT: 0, wetT: 0, hotT: 0, gustT: 0, dragT: 0, fogT: 0 }), drawTag(r);
       for (const f of fires) f.on = false;
       for (const c of steams) c.on = false;
-      (fx2.length = 0), (nElim = 0), (gutFlash = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }), (tally = { pass: 0, top: 0, hit: 0 });
+      (fx2.length = 0), (nElim = 0), (gutFlash = 0), (dst = { rx: {}, down: {}, cmb: [0, 0, 0, 0, 0], dm: {}, dmMe: 0 }), (tally = { pass: 0, top: 0, hit: 0 }), (aftT = 0), (nFin = 0);
       s.rAlong = s.along;
       (R[1].along = s.along), (R[1].v = 0), (R[1].side = R[1].tSide = 1.1), (R[1].prevRel = null);
       R[0].side = 0.15;

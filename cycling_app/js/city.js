@@ -31,6 +31,11 @@ const City = (() => {
   let running = false;
   let raf = 0;
   let WD = false; // 異世界のコース(js/world.js)を走っているか。走っている間は、地図・建物・写真・車と人・信号は読まない
+  // レース: ゴールの線は、道の終わりより runOut m 手前に引く(ゴールした選手が線の上で急に止まらず、その先を流して走れるように。js/race.js の coast・after)。
+  // レースでないとき・とても短いコースは 0(= 道の終わりがゴール)
+  const RUN_OUT = 70;
+  let runOut = 0;
+  const goalLen = () => route.length - runOut;
 
   // ---------- 座標 ----------
   function project(lat, lon) {
@@ -11373,7 +11378,7 @@ const City = (() => {
         if (d > 20 && d < 1500 && (!best || d < best.d || (lm.big && !best.big && d < best.d + 300))) best = { name: lm.name, icon: lm.icon, d, big: lm.big };
       }
     }
-    const left = route.length - sim.along;
+    const left = Math.max(0, goalLen() - sim.along);
     $("ct-next").textContent = best && best.d < left ? `次: ${best.icon} ${best.name} ${Math.round(best.d)}m` : `ゴールまで ${left >= 1000 ? (left / 1000).toFixed(1) + "km" : Math.round(left) + "m"}`;
   }
   function townBanner(town) {
@@ -11381,7 +11386,7 @@ const City = (() => {
       if (lastTown) banner(town.replace(/[一二三四五六七八九十]+丁目$/, ""));
       lastTown = town;
     }
-    const left = route.length - sim.along;
+    const left = goalLen() - sim.along;
     if (left < 1000 && left > 960) banner("ラスト1km");
     if (left < 300 && left > 270) banner("ゴール目前!");
   }
@@ -14667,12 +14672,31 @@ void main() {
     window.addEventListener("resize", resize);
     resize();
   }
-  // ゴールの門: 道をまたぐアーチと、市松もようの幕・「GOAL」。目的地の少し手前(8m)に立てる
+  // ゴールの門: 道をまたぐアーチと、市松もようの幕・「GOAL」。ゴールの線の少し手前(8m)に立てる。
+  // 柱は、走る幅の外に立てる。場所と向きは、乗り手が走る線(riderPos)で決める: 道の線(at)は、角の近くでは走る線からずれて向きも違うので、
+  // 角の近くに立てると、柱が走る所に立ってしまう(レースのゴールは、道の終わりより手前 = 角の近くにもなる)
+  let goalG = null;
+  const goalEnds = () => {
+    const al = Math.max(0, goalLen() - 8), r = Roads.ride(al);
+    const c = r ? (r.W || 4) / 2 - 0.9 : 0, h = Math.max(5, (r ? r.W : 5) + 1.2) / 2; // 柱の横の位置(乗り手の side と同じ数え方): まん中 c、左右へ h ずつ
+    return [riderPos(al, c - h), riderPos(al, c + h)];
+  };
+  const goalSig = () => goalEnds().map((q) => q.x.toFixed(1) + "," + q.z.toFixed(1) + "," + H(q.x, q.z).toFixed(1)).join("/");
   function buildGoal() {
     const THREE = T();
-    const al = Math.max(0, route.length - 8), p = at(al), r = Roads.ride(al);
-    const W = Math.max(5, (r ? r.W : 5) + 1.2), off = r ? r.off + 0.9 - (r.W || 4) / 2 : 0;
+    if (goalG) {
+      scene.remove(goalG);
+      goalG.traverse((o) => {
+        if (!o.isMesh) return;
+        o.geometry.dispose();
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.map && m.map.dispose(), m.dispose();
+      });
+      goalG = null;
+    }
+    const [pa, pb] = goalEnds();
+    const W = Math.max(3, Math.hypot(pb.x - pa.x, pb.z - pa.z));
     const g = new THREE.Group();
+    g.userData.sig = goalSig();
     const post = new THREE.MeshStandardMaterial({ color: 0xe8e8ec, metalness: 0.6, roughness: 0.3 });
     const cv = document.createElement("canvas");
     cv.width = 1024;
@@ -14703,11 +14727,12 @@ void main() {
     line.rotation.x = -Math.PI / 2;
     line.position.y = 0.09;
     g.add(line);
-    const x = p.x + p.tz * off, z = p.z - p.tx * off;
+    const x = (pa.x + pb.x) / 2, z = (pa.z + pb.z) / 2;
     g.position.set(x, H(x, z), z);
-    g.rotation.y = -Math.atan2(p.tz, p.tx);
+    g.rotation.y = Math.atan2(pb.x - pa.x, pb.z - pa.z);
     g.traverse((o) => o.isMesh && (o.castShadow = true));
     scene.add(g);
+    goalG = g;
   }
   function buildRouteStrip() {
     const THREE = T();
@@ -14723,7 +14748,7 @@ void main() {
     routeStrip = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x35d6ff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
     scene.add(routeStrip);
     // ゴールの門
-    const g = at(route.length);
+    const g = at(goalLen());
     const gate = new THREE.Mesh(new THREE.TorusGeometry(5, 0.35, 8, 24, Math.PI), new THREE.MeshBasicMaterial({ color: 0xffc44d }));
     gate.position.set(g.x, H(g.x, g.z), g.z);
     gate.rotation.y = -Math.atan2(g.tz, g.tx) + Math.PI / 2;
@@ -14751,6 +14776,7 @@ void main() {
     GB = garageBikers(me, rival, !!opts.race);
     for (const b of [me, rival]) b.g.traverse((o) => o.isMesh && (o.castShadow = true));
     // レース・モード(js/race.js): ハンドル操作・ほかの選手・アイテム・ブーストレーン。オフなら何もしない
+    runOut = opts.race && route.length > 600 ? RUN_OUT : 0;
     if (typeof Race !== "undefined") Race.start(raceCtx, !!opts.race);
     if (typeof MonsterArt !== "undefined") MonsterArt.load();
     Battle.deal(sim.ride);
@@ -14852,7 +14878,7 @@ void main() {
     for (const line of turnLines(ev, names)) ticker(line[0], line[1]);
     hudDuel(ev);
     // 早送り(×5以上)のときは、演出を出さずに文だけ流す
-    Bgm.heat(Battle.state(s.ride).you.lp <= 3000 || route.length - s.along < 1000);
+    Bgm.heat(Battle.state(s.ride).you.lp <= 3000 || goalLen() - s.along < 1000);
     if (s.speedX > 2) return;
     Mons.act(ev); // 攻撃したモンスターが、街の中でも相手へ突っこむ
     // ふつうのターンは、画面の右上に小さな盤面を出して、1手ずつ動かして見せる
@@ -14968,7 +14994,7 @@ void main() {
     const ge = $("ct-grade");
     ge.textContent = Terrain.ok() ? `${gr >= 0 ? "▲" : "▼"} ${Math.abs(gr).toFixed(1)}%` : "";
     ge.className = "ct-grade " + (gr > 2 ? "up" : gr < -2 ? "down" : "");
-    $("ct-remain").textContent = `ゴールまで ${((route.length - s.along) / 1000).toFixed(2)} km`;
+    $("ct-remain").textContent = `ゴールまで ${(Math.max(0, goalLen() - s.along) / 1000).toFixed(2)} km`;
     const gap = s.along - s.rAlong;
     const el = $("ct-gap");
     el.textContent = Math.abs(gap) < 1 ? "ライバルと並走" : gap > 0 ? `リード +${gap.toFixed(0)} m` : `ビハインド ${gap.toFixed(0)} m`;
@@ -15190,8 +15216,9 @@ void main() {
     line(0, last, 7.5, wm ? wm.edge : "#ffffff");
     line(0, last, 5, wm ? wm.road : "#4285f4");
     line(0, done, 5, wm ? wm.done : "#9aa7b8", me);
-    // ゴールの赤いピン
-    const [gx, gy] = M(route.mxy[last]);
+    // ゴールの赤いピン(レースは、ゴールの線の所。道の終わりより手前)
+    const gq = runOut ? at(goalLen()) : null;
+    const [gx, gy] = gq ? toPx(gq.x, gq.z) : M(route.mxy[last]);
     c.fillStyle = "#ea4335";
     c.strokeStyle = "#fff";
     c.lineWidth = 1.5 * dpr;
@@ -15730,7 +15757,8 @@ void main() {
     get Trains() { return Trains; },
     get Terrain() { return Terrain; },
     otCtx,
-    routeLen: () => route.length,
+    routeLen: () => goalLen(), // ゴールの線まで
+    roadLen: () => route.length, // 道の終わりまで(ゴールの先の、流して走る区間を入れた長さ)
     foeName: () => Battle.foeOf(Battle.state(sim.ride)).name,
     riderPos: (a, sd) => riderPos(a, sd),
     placeBiker: (b, a, sd, dt, v, ped) => placeBiker(b, a, sd, dt, v, ped),
@@ -15785,9 +15813,17 @@ void main() {
         else stepDuel();
         if (s.paused) break;
       }
-      if (s.along >= route.length - 0.5) finish();
+      if (s.along >= goalLen() - 0.5) finish();
       Perf.lap("対戦");
       if (!WD && (s.tileT = (s.tileT || 0) + real) > 1.5) (s.tileT = 0), wantTiles(s.along), Xing.sync(s.along), Roads.want(s.along), Plateau.want(s.along), G3.on() || wantPhotos(s.along);
+    }
+    // レース: ゴールのあとは、こがずに流して止まる(ほかの選手も、ゴールしてから流す)。時間・順位・入力は止まったまま
+    else if (s.done && !s.paused && raceOn() && Race.after) Race.after(real);
+    // ゴールの門は、近づいて 道の幅・走る線・地面の高さが分かったら、立て直す(はじめは遠くて、まだ分かっていないことがある。すぐ手前では動かさない)
+    if (goalG && !WD && !s.done && (s.goalT = (s.goalT || 0) + real) > 1) {
+      s.goalT = 0;
+      const d = goalLen() - 8 - s.along;
+      if (d > 40 && d < 700 && goalSig() !== goalG.userData.sig) buildGoal();
     }
     // 走るラインの帯は、地面の高さが届くたびに敷き直す(古い高さのままだと浮いて、タイヤが沈んで見える)
     if (!WD && (s.stripT = (s.stripT == null ? 9 : s.stripT) + real) > 2.5) (s.stripT = 0), rebuildStrip();
@@ -15797,7 +15833,7 @@ void main() {
     // レース・モードでは、横の位置は自分のハンドル操作(js/race.js)
     if (raceOn()) s.dodge = Race.side();
     else s.dodge = (s.dodge || 0) + (Traffic.dodge(s.along) - (s.dodge || 0)) * Math.min(1, real * s.speedX * 3);
-    const p = placeBiker(me, s.along, s.dodge, real * s.speedX, s.v, (s.auto || s.pedal) && !s.brake && !s.paused, raceOn() ? Race.pose() : null);
+    const p = placeBiker(me, s.along, s.dodge, real * s.speedX, s.v, (s.auto || s.pedal) && !s.brake && !s.paused && !s.done, raceOn() ? Race.pose() : null);
     placeBiker(rival, s.rAlong, raceOn() ? Race.rivalSide() : 1.1, real * s.speedX, s.rV, !s.paused);
     if (G3.on()) rival.g.position.y = G3.rivalY();
     const myPed = (s.auto || s.pedal) && !s.brake && !s.paused && !s.done;
@@ -16071,7 +16107,8 @@ void main() {
     const first = s.along >= s.rAlong;
     const rc = raceOn() ? Race.result() : null; // レースの順位表
     const m = Math.floor(s.t / 60), sec = Math.floor(s.t % 60);
-    banner(`ゴール ${m}分${sec}秒`, 4);
+    // レースは、順位とタイムの大きな文字を js/race.js が出す(Race.result の shout)。こちらの文字は、スタートの合図の前の時間も数えていて タイムが食い違うので 出さない
+    if (!rc) banner(`ゴール ${m}分${sec}秒`, 4);
     $("ct-result").hidden = false;
     // レース: 順位・順位表・自分の走りの数は js/race.js が作る(rc.html)。街のデュエル用の文(ライバルより先に・ライドの得点)は出さない
     $("ct-result").classList.toggle("rc-ron", !!rc);
