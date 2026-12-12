@@ -10993,9 +10993,14 @@ const City = (() => {
     }
     function update(dt) {
       const s = sim;
-      if (!s || s.paused || s.done) return;
+      // レース: 自分がゴールしたあとも、街は動き続ける(選手は流して走っているのに、車と人だけが その場で固まっていた)。
+      // ゴールのあとは、新しくは出さない・得点や注意の表示もしない。信号などの時計は、ゴールからの時間(s.aft)を足して進める
+      const aft = !!(s && s.done && raceOn());
+      if (!s || s.paused || (s.done && !aft)) return;
+      if (aft) s.aft = (s.aft || 0) + dt;
+      const now = s.t + (s.aft || 0);
       // 出す
-      if ((spawnT -= dt) <= 0) {
+      if (!aft && (spawnT -= dt) <= 0) {
         spawnT = 0.7 / Math.max(1, s.speedX * 0.6);
         const r = Roads.ride(s.along + 200), W = r ? r.W : 4;
         const n = (k) => list.filter((e) => e.kind === k).length;
@@ -11050,20 +11055,34 @@ const City = (() => {
           off += e.wk;
         } else if (e.wk) e.wk = 0;
         // 信号: 車・人・ほかの自転車も、赤と(止まれる)黄色では停止線で止まる
-        if (e.dir > 0) v = Math.min(v, Signals.limit(e.along, s.t, v));
+        if (e.dir > 0) v = Math.min(v, Signals.limit(e.along, now, v));
         else
           for (const sg of Signals.list()) {
             const d = e.along - (sg.along + 6); // 向こうから来るものは、交差点の向こう側の停止線
             if (d < -1 || d > 70) continue;
-            const st = Signals.stateAt(sg, s.t);
+            const st = Signals.stateAt(sg, now);
             if (st === "g" || (st === "y" && d < (v * v) / 6 - 1)) continue;
             v = Math.min(v, d <= 0.3 ? 0 : Math.sqrt(5 * Math.max(0, d)));
           }
         // 踏切: 警報機が鳴っている間は、手前で止まる(どちら向きも)
         v = Math.min(v, Trains.limit(e.along, e.dir, v));
-        if (e.raceHold > s.t) v = 0; // レース: 選手とぶつかった車・人は、少しの間その場で止まる
+        if (e.raceHold > now) v = 0; // レース: 選手とぶつかった車・人は、少しの間その場で止まる
         // 向こうから来る車どうしも、前の車との間をあける
         if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 7) v = 0;
+        // レース: 選手には、入っていかない(ゴールして流している・止まっている選手の手前で待つ。遅い選手を 後ろから通り抜けない。出してよい速さは js/race.js の yieldV)
+        if (raceOn() && Race.yieldV) {
+          const sz = e.kind === "car" && e.obj.userData.size;
+          v = Math.min(v, Race.yieldV(e.along, (r ? r.off : 0) - off, e.dir, e.kind === "car" ? (sz ? sz[1] / 3 : 0.85) : 0.3, e.kind === "car" ? (sz ? sz[0] / 2.5 : 1.9) : 0.4));
+        }
+        // 人・自転車: すぐ前で止まっている人(同じ向き・同じ線)には、入っていかない(信号や、選手の手前で待つ人どうしが、1か所に重ならないように)
+        if (e.kind !== "car" && v > 0)
+          for (const o of list) {
+            if (o === e || o.kind === "car" || o.dir !== e.dir || (o.cv || 0) > 0.2) continue;
+            const d = (o.along - e.along) * e.dir;
+            if (d <= 0 || d > 0.9 || Math.abs(laneOff(o, Roads.ride(o.along)) + (o.wk || 0) - off) > 0.45) continue;
+            v = 0;
+            break;
+          }
         e.cv = v;
         if (e.kind !== "car") Crowd.setNight(timeMode === "night" ? 0.14 : timeMode === "dusk" ? 0.06 : 0);
         if (e.kind === "car") {
@@ -11074,12 +11093,14 @@ const City = (() => {
         e.along += e.dir * v * dt;
         r = Roads.ride(e.along);
         // 角を丸めた線(自分と同じ線)から横へずらした所。車・自転車は角をなめらかに曲がる
-        const p = lane(e.along, off), x = p.x, z = p.z;
+        // 道(ルート)の終わりより先は、終わりの向きのまま まっすぐ進む・まっすぐ来る(前は、終わりの1点に 車や人が重なって たまった。
+        // レースでは、ゴールの先を流して走るので、道の終わりが目に入る)
+        const p = lane(e.along, off), ex = Math.max(0, e.along - route.length), x = p.x + p.tx * ex, z = p.z + p.tz * ex;
         e.obj.position.set(x, H(x, z) + (e.kind === "ped" && W5(r) ? 0.17 : 0), z);
         e.obj.rotation.y = -Math.atan2(p.tz, p.tx) + (e.dir < 0 ? Math.PI : 0);
         if (e.obj.userData.step) e.obj.userData.step(dt, v);
         else if (e.kind === "ped") {
-          const ph = (s.t * 6 + e.lane * 10) % (Math.PI * 2);
+          const ph = (now * 6 + e.lane * 10) % (Math.PI * 2);
           // 止まっているとき(信号待ち)は動かさない
           const k = Math.min(1, v / 0.6), ud = e.obj.userData;
           ud.legs[0].rotation.z = Math.sin(ph) * 0.45 * k;
@@ -11090,7 +11111,7 @@ const City = (() => {
         // 自分との位置関係
         const rel = e.along - s.along;
         const myOff = r ? r.off : 0;
-        if (e.rel0 != null && Math.sign(rel) !== Math.sign(e.rel0) && Math.abs(rel) < 20) {
+        if (!aft && e.rel0 != null && Math.sign(rel) !== Math.sign(e.rel0) && Math.abs(rel) < 20) {
           const gap = Math.abs(off - myOff) - e.w / 2 - 0.35;
           if (e.kind === "car" && e.dir > 0 && rel > 0 && gap < 1.1) pop("ヒヤリ!", 300, "warn");
           else if ((e.kind === "ped" || e.kind === "bike") && rel < 0 && e.dir > 0) {
@@ -11105,6 +11126,7 @@ const City = (() => {
           list.splice(i, 1);
         }
       }
+      if (aft) return;
       // 車線の注意: 後ろから車・向こうから車(狭い道)
       const back = list.some((e) => e.kind === "car" && e.dir > 0 && e.along < s.along && s.along - e.along < 35);
       const r0 = Roads.ride(s.along);
@@ -15787,7 +15809,7 @@ void main() {
     turnV: (a, sd) => cornerVAt(Math.round(a / 2) * 2, sd), // その場所の角を曲がれる速さ(手前のブレーキの分は入れない)
     // レースのやり直し: 時間・位置・ゴールの画面・音を、はじめの状態へ戻す(街やルートは、そのまま使う)
     restart: () => {
-      Object.assign(sim, { t: 0, along: 0, v: 0, rAlong: 0, rV: 0, pedal: false, brake: false, sprint: false, stamina: 1, done: false, paused: false, cad: 0, camPos: null });
+      Object.assign(sim, { t: 0, aft: 0, along: 0, v: 0, rAlong: 0, rV: 0, pedal: false, brake: false, sprint: false, stamina: 1, done: false, paused: false, cad: 0, camPos: null });
       $("ct-result").hidden = true;
       Bgm.heat(false);
       if ($("ct-bgm").checked) Bgm.start(), rideSound(true);
@@ -15848,9 +15870,9 @@ void main() {
     // 異世界のコースには、車・人・電車・信号はない
     if (!WD) Traffic.update(real * s.speedX), Trains.update(s.paused ? 0 : real * s.speedX);
     Perf.lap("人と車");
-    const sg = WD ? null : Signals.update(s.along, s.t);
+    const sg = WD ? null : Signals.update(s.along, s.t + (s.aft || 0)); // (レース: ゴールのあとも、信号は進む。Traffic.update の s.aft)
     Perf.lap("信号");
-    if (sg && sg.name && sg.along - s.along < 70 && sg.along - s.along > 40 && sg.bannered !== true) (sg.bannered = true), banner(sg.name.replace(/交差点$/, "") + " 交差点", 2.2);
+    if (sg && sg.name && !s.done && sg.along - s.along < 70 && sg.along - s.along > 40 && sg.bannered !== true) (sg.bannered = true), banner(sg.name.replace(/交差点$/, "") + " 交差点", 2.2);
     if (s.waiting && !s.wasWaiting) banner("信号待ち", 1.6);
     s.wasWaiting = s.waiting;
     // 追いかけるカメラ(後ろ上から。速いほど少し引いて、視野を広げる)
