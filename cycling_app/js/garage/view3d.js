@@ -366,34 +366,34 @@ const View3D = (() => {
     const THREE = T();
     const g = new THREE.Group();
     g.name = "clerk";
-    // 本物の人体モデルが読めないとき用。同じく日本人の整備士: 紺の作業着(袖まくり)、デニムのエプロン、黒い短い髪
-    const skin = skinMat(0xe2b490);
-    const pants = fabricMat(0x1d2025, { roughness: 0.8 });
-    const shirt = fabricMat(0x222d42, { roughness: 0.75 });
+    // 本物の人体モデルが読めないとき(と読み込みの間)用の、簡単な形。本物と同じ見た目に寄せる:
+    // 金髪のロング、白い肌、白いTシャツ、デニムのオーバーオール(胸当てとつり紐)、白いブーツ、ピンクの時計
+    const skin = skinMat(0xf4d6c6);
+    const pants = fabricMat(0x34507c, { roughness: 0.8 });
+    const shirt = fabricMat(0xf1f1ee, { roughness: 0.75 });
     const apronTex = canvasTexture(256, (c, sz) => {
       // デニムの綾織り
-      c.fillStyle = "#2c3f5e";
+      c.fillStyle = "#34507c";
       c.fillRect(0, 0, sz, sz);
       for (let i = -sz; i < sz * 2; i += 3) {
-        c.strokeStyle = i % 2 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.12)";
+        c.strokeStyle = i % 2 ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.12)";
         c.beginPath();
         c.moveTo(i, 0);
         c.lineTo(i + sz, sz);
         c.stroke();
       }
-      // 胸ポケットと刺繍のロゴ
-      c.strokeStyle = "rgba(220,170,90,0.8)";
+      // ふちのステッチ・胸ポケット・ロゴ
+      c.strokeStyle = "rgba(232,150,70,0.85)";
       c.setLineDash([4, 3]);
-      c.strokeRect(sz * 0.3, sz * 0.12, sz * 0.4, sz * 0.22);
+      c.strokeRect(sz * 0.05, sz * 0.05, sz * 0.9, sz * 0.9);
+      c.strokeRect(sz * 0.22, sz * 0.26, sz * 0.56, sz * 0.36);
       c.setLineDash([]);
-      c.fillStyle = "#e6e9ee";
-      c.font = `700 ${sz * 0.075}px "Rajdhani", sans-serif`;
+      c.fillStyle = "#eef0f3";
+      c.font = `700 ${sz * 0.1}px "Rajdhani", sans-serif`;
       c.textAlign = "center";
-      c.fillText("RIDE CALORIE", sz / 2, sz * 0.22);
-      c.font = `600 ${sz * 0.05}px "Rajdhani", sans-serif`;
-      c.fillText("BIKE GARAGE", sz / 2, sz * 0.29);
-      c.fillStyle = "rgba(0,0,0,0.25)";
-      c.fillRect(sz * 0.08, sz * 0.58, sz * 0.84, sz * 0.18);
+      c.fillText("RIDE CAL", sz / 2, sz * 0.42);
+      c.font = `600 ${sz * 0.065}px "Rajdhani", sans-serif`;
+      c.fillText("BIKE GARAGE", sz / 2, sz * 0.53);
     });
     const apron = new THREE.MeshStandardMaterial({ map: apronTex, roughness: 0.85 });
     const cyl = (r1, r2, h, m, y, x = 0, z = 0) => {
@@ -403,83 +403,99 @@ const View3D = (() => {
       return o;
     };
     for (const s of [-1, 1]) {
-      cyl(0.065, 0.055, 0.8, pants, 0.42, s * 0.09);
-      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.24), mat(0x15171c));
-      shoe.position.set(s * 0.09, 0.03, 0.04);
-      g.add(shoe);
+      cyl(0.06, 0.05, 0.8, pants, 0.42, s * 0.085);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.14, 0.2), mat(0xf3f1ee, { roughness: 0.4, metalness: 0 }));
+      boot.position.set(s * 0.085, 0.07, 0.03);
+      g.add(boot);
     }
-    cyl(0.16, 0.15, 0.18, pants, 0.86);
-    cyl(0.19, 0.16, 0.5, shirt, 1.18);
-    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.19, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), shirt);
+    cyl(0.15, 0.145, 0.18, pants, 0.86);
+    cyl(0.165, 0.145, 0.5, shirt, 1.18);
+    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.165, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), shirt);
     shoulders.position.y = 1.42;
     shoulders.scale.y = 0.45;
     g.add(shoulders);
-    const ap = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.62), apron);
-    ap.position.set(0, 1.04, 0.172);
+    // オーバーオールの胸当て(体の円柱は上ほど太いので、少し前へ傾ける)とつり紐
+    const ap = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.34), apron);
+    ap.position.set(0, 1.1, 0.158);
+    ap.rotation.x = 0.04;
     g.add(ap);
-    cyl(0.05, 0.055, 0.1, skin, 1.5);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 40, 30), skin);
-    head.position.y = 1.62;
-    head.scale.set(0.92, 1.08, 1);
-    g.add(head);
-    // 顔: 白目と茶色の瞳・まゆ毛・鼻・耳・髪
-    const hair = mat(0x1c1714, { roughness: 0.9 });
     for (const s of [-1, 1]) {
-      const white = new THREE.Mesh(new THREE.SphereGeometry(0.014, 12, 8), mat(0xf2efe9, { roughness: 0.3 }));
-      white.position.set(s * 0.037, 1.638, 0.093);
-      white.scale.set(1.2, 0.7, 0.6);
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.17, 0.008), pants);
+      strap.position.set(s * 0.085, 1.355, 0.143);
+      g.add(strap);
+    }
+    cyl(0.045, 0.05, 0.1, skin, 1.5);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 40, 30), skin);
+    head.position.y = 1.62;
+    head.scale.set(0.9, 1.06, 0.98);
+    g.add(head);
+    // 顔: 白目と明るい茶色の瞳(カラコン)・まつ毛・明るいまゆ・鼻・耳・ピンクの口
+    const hair = mat(0xc9a25e, { roughness: 0.9, metalness: 0 });
+    for (const s of [-1, 1]) {
+      const white = new THREE.Mesh(new THREE.SphereGeometry(0.015, 12, 8), mat(0xf4f2ee, { roughness: 0.3 }));
+      white.position.set(s * 0.036, 1.636, 0.09);
+      white.scale.set(1.2, 0.8, 0.6);
       g.add(white);
-      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0075, 10, 8), new THREE.MeshPhysicalMaterial({ color: 0x3a2516, roughness: 0.1, clearcoat: 1 }));
-      iris.position.set(s * 0.036, 1.638, 0.1);
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), new THREE.MeshPhysicalMaterial({ color: 0x8a5a2e, roughness: 0.1, clearcoat: 1 }));
+      iris.position.set(s * 0.035, 1.636, 0.096);
       g.add(iris);
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.007, 0.01), hair);
-      brow.position.set(s * 0.038, 1.662, 0.1);
-      brow.rotation.z = s * -0.12;
+      const lash = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.005, 0.008), mat(0x141010, { roughness: 0.8, metalness: 0 }));
+      lash.position.set(s * 0.036, 1.6495, 0.096);
+      lash.rotation.z = s * -0.15;
+      g.add(lash);
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.005, 0.008), mat(0xb08a5a, { roughness: 0.9, metalness: 0 }));
+      brow.position.set(s * 0.038, 1.668, 0.087);
+      brow.rotation.z = s * -0.1;
       g.add(brow);
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), skin);
-      ear.position.set(s * 0.1, 1.625, 0);
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 10), skin);
+      ear.position.set(s * 0.094, 1.622, 0);
       ear.scale.set(0.4, 1, 0.75);
       g.add(ear);
     }
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.04, 12), skin);
-    nose.position.set(0, 1.615, 0.108);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.03, 12), skin);
+    nose.position.set(0, 1.612, 0.1);
     nose.rotation.x = Math.PI / 2.4;
     g.add(nose);
-    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.004, 0.006), mat(0x6e3a30, { roughness: 0.6 }));
-    mouth.position.set(0, 1.583, 0.104);
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.006, 0.006), mat(0xe27a8a, { roughness: 0.35, metalness: 0 }));
+    mouth.position.set(0, 1.583, 0.098);
     g.add(mouth);
-    const back = new THREE.Mesh(new THREE.SphereGeometry(0.112, 24, 14, Math.PI * 0.2, Math.PI * 1.6, Math.PI * 0.3, Math.PI * 0.3), hair);
-    back.position.set(0, 1.625, -0.004);
+    // 金髪: 頭の上と後ろ、背中まで届くロング(顔の前はあけた、すそが広がる回転体)
+    const back = new THREE.Mesh(new THREE.SphereGeometry(0.108, 24, 14, Math.PI * 0.2, Math.PI * 1.6, Math.PI * 0.3, Math.PI * 0.3), hair);
+    back.position.set(0, 1.622, -0.004);
     back.rotation.y = Math.PI;
     g.add(back);
-    // 頭の上の髪(短い黒髪)
-    const top = new THREE.Mesh(new THREE.SphereGeometry(0.116, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), hair);
-    top.position.y = 1.655;
-    top.scale.set(0.95, 0.8, 1.02);
+    const top = new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), hair);
+    top.position.y = 1.65;
+    top.scale.set(0.95, 0.85, 1.0);
     g.add(top);
-    // 腕: 左は下ろしてレンチを持つ、右は手を振れるように肩を中心に回す
+    const longPts = [[0.098, 1.66], [0.108, 1.58], [0.13, 1.5], [0.175, 1.43], [0.182, 1.3]].map(([r, y]) => new THREE.Vector2(r, y));
+    const longHair = new THREE.Mesh(new THREE.LatheGeometry(longPts, 24, Math.PI * 0.3, Math.PI * 1.4), mat(0xc9a25e, { roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
+    g.add(longHair);
+    // 腕: 左は下ろしてレンチを持つ、右は手を振れるように肩を中心に回す。Tシャツの半そでから先は素肌
     const armL = new THREE.Group();
-    armL.position.set(-0.21, 1.4, 0);
-    // 袖まくり: 上が袖、ひじから先は素肌
+    armL.position.set(-0.185, 1.4, 0);
     const ual = new THREE.Group();
-    const sleeveM = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.048, 0.3, 16, 6), shirt);
-    sleeveM.position.y = -0.15;
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.04, 16), shirt);
-    cuff.position.y = -0.3;
-    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.035, 0.27, 16, 6), skin);
+    const sleeveM = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.048, 0.14, 16, 3), shirt);
+    sleeveM.position.y = -0.07;
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.036, 0.18, 16, 4), skin);
+    upper.position.y = -0.22;
+    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.03, 0.27, 16, 6), skin);
     fore.position.y = -0.43;
-    ual.add(sleeveM, cuff, fore);
+    ual.add(sleeveM, upper, fore);
     armL.add(ual);
-    const handL = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), skin);
+    const handL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), skin);
     handL.position.y = -0.6;
     armL.add(handL);
+    const watch = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.022, 16), mat(0xf08cb4, { roughness: 0.4, metalness: 0 }));
+    watch.position.y = -0.545;
+    armL.add(watch);
     const wrench = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.24, 0.01), mat(0xc9ced6, { metalness: 0.9, roughness: 0.25 }));
     wrench.position.set(0, -0.7, 0.03);
     armL.add(wrench);
     armL.rotation.z = -0.08;
     g.add(armL);
     clerkArm = new THREE.Group();
-    clerkArm.position.set(0.21, 1.4, 0);
+    clerkArm.position.set(0.185, 1.4, 0);
     const uar = ual.clone();
     clerkArm.add(uar);
     const handR = handL.clone();
@@ -495,19 +511,22 @@ const View3D = (() => {
     loadClerkModel();
   }
 
-  // ---------- 整備士の本物の人体モデル(Microsoft Rocketbox "Male_Adult_10"・MITライセンス) ----------
-  // 日本人らしい顔の人。上着は赤いジャージを、紺の作業着(オレンジの線・胸に店のロゴ)に塗り直した
+  // ---------- 整備士の本物の人体モデル(Microsoft Rocketbox "Female_Adult_08"・MITライセンス) ----------
+  // 金髪の「白ギャル」のメカニック: 白い肌・カラコン・まつ毛・チーク・つやのあるピンクの口紅・ピンクの爪。
+  // 目を少し大きく・鼻を小さく・あごを少し細くして、口角を上げてにっこり(形と骨の位置で。素材を作るときに入れてある)
+  // 服は白いTシャツに、デニムのサロペット(胸ポケットに店のロゴ)。白いブーツ・ピンクの時計
   // 読み込めたら、プログラムで組んだ整備士と入れ替える。読み込めなければ(オフラインなど)そのまま
   let clerkBones = null; // { rArm, rFore, head, spine }
   let clerkIdle = null; // { t, rest: Map(bone → quaternion) }
   function loadClerkModel() {
     if (!window.GLTFLoader) return;
     const THREE = T();
-    const base = "assets/clerk/", ver = "?v=2"; // ver: モデルや絵を入れ替えたら上げる(古い絵と新しい形が混ざらないように)
+    const base = "assets/clerk/", ver = "?v=3"; // ver: モデルや絵を入れ替えたら上げる(古い絵と新しい形が混ざらないように)
     const texLoader = new THREE.TextureLoader();
     const tex = (name, srgb) => {
       const t = texLoader.load(base + name + ver);
       if (srgb) t.encoding = THREE.sRGBEncoding;
+      t.flipY = false; // glTF の決まり(絵の上下を返さない)。このモデルの uv はその向きで作ってある
       t.anisotropy = 4;
       return t;
     };
@@ -516,9 +535,9 @@ const View3D = (() => {
       (gltf) => {
         if (!clerkGroup) return;
         const model = gltf.scene;
-        // 単位は cm。身長 183cm → 1.72m に
-        model.scale.setScalar(0.0094);
-        const bodyMap = tex("body_color.jpg", true), headMap = tex("head_color.jpg", true);
+        // 単位は m。身長 173cm(ヒール込み) → 1.63m に
+        model.scale.setScalar(0.94);
+        const bodyMap = tex("body_color.jpg", true), headMap = tex("head_color.webp", true);
         const bodyN = tex("body_normal.jpg"), headN = tex("head_normal.jpg");
         let hairMat = null; // 髪の房とまつ毛(透ける絵)。透ける所は描かない(影も同じ形になる)
         let eyeMat = null; // 目玉: つやのある面にする(肌用の「うぶ毛の光」をかけると、黒目が白っぽくなる)
@@ -528,7 +547,8 @@ const View3D = (() => {
           o.frustumCulled = false;
           const ms = Array.isArray(o.material) ? o.material : [o.material];
           const out = ms.map((m) => {
-            if (/opacity/i.test(m.name)) return hairMat || (hairMat = new THREE.MeshStandardMaterial({ map: tex("hair.webp", true), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.95, metalness: 0, envMapIntensity: 0.1, name: m.name })); // つやを消す(短い髪の平らな板が、光を返して灰色の板に見えないように)
+            // 髪の房は裏と表の両方の面がモデルに入っているので、表だけ描く(法線は下の頭の面と同じ向き。房と頭皮の明るさがそろう)
+            if (/opacity/i.test(m.name)) return hairMat || (hairMat = new THREE.MeshStandardMaterial({ map: tex("hair.webp", true), alphaTest: 0.42, roughness: 0.95, metalness: 0, envMapIntensity: 0.1, name: m.name }));
             if (/eye/i.test(m.name)) return eyeMat || (eyeMat = new THREE.MeshStandardMaterial({ map: headMap, roughness: 0.3, metalness: 0, envMapIntensity: 0.3, name: m.name }));
             const head = /head/i.test(m.name);
             const skin = new THREE.MeshPhysicalMaterial({
@@ -543,14 +563,16 @@ const View3D = (() => {
               name: m.name,
             });
             if (head) {
-              // 頭の絵で黒い所(髪・まゆ)は、つやと「うぶ毛の光」を消す(うしろや上から見たとき、頭のてっぺんが天井の明かりで灰色に光らないように)
+              // 頭の絵の「透け具合」に、髪の場所を入れてある(髪 = 半分、肌 = 透けない。絵そのものは透けさせない)。
+              // 髪の所は、肌用のつやと「うぶ毛の光」を消す(うしろや上から見たとき、頭のてっぺんが天井の明かりでてかてか光らないように)
               skin.onBeforeCompile = (sh) => {
                 sh.fragmentShader = sh.fragmentShader
-                  .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n\tfloat hairK = 1.0 - smoothstep( 0.035, 0.11, max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ) );\n\troughnessFactor = mix( roughnessFactor, 1.0, hairK );")
+                  .replace("#include <map_fragment>", "#include <map_fragment>\n\tfloat hairK = clamp( ( 1.0 - sampledDiffuseColor.a ) * 2.0, 0.0, 1.0 );")
+                  .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n\troughnessFactor = mix( roughnessFactor, 1.0, hairK );")
                   .replace("vec3 totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;", "vec3 totalSpecular = ( reflectedLight.directSpecular + reflectedLight.indirectSpecular ) * ( 1.0 - 0.85 * hairK );")
                   .replace("outgoingLight = outgoingLight * sheenEnergyComp + sheenSpecular;", "outgoingLight = outgoingLight * sheenEnergyComp + sheenSpecular * ( 1.0 - hairK );");
               };
-              skin.customProgramCacheKey = () => "clerkHead";
+              skin.customProgramCacheKey = () => "clerkHeadA";
             }
             return skin;
           });
@@ -574,12 +596,29 @@ const View3D = (() => {
         rot(b.rFore, Z, -0.15);
         rot(b.lFore, Z, -0.15);
         for (const k of Object.keys(b)) if (b[k]) rest.set(b[k], b[k].quaternion.clone());
-        // 左手にレンチ(手の骨の先、指の中に)
+        // 左手はにぎりこぶしにして、レンチをにぎる。手の骨の向き: x = 指の先、y = 手のひら側、z = 小指側(単位は m)
+        // 指の3つの関節を手のひら側へ曲げる(人さし指〜小指。親指はそのまま)
+        const curl = { 1: [1.1, 1.2, 0.8], 2: [1.15, 1.25, 0.8], 3: [1.2, 1.25, 0.8], 4: [1.25, 1.15, 0.8] };
+        for (const f of [1, 2, 3, 4]) ["", "1", "2"].forEach((seg, k) => rot(bone(`Bip01_L_Finger${f}${seg}`), Z, curl[f][k]));
         const hand = bone("Bip01_L_Hand");
         if (hand) {
-          const wrench = new THREE.Mesh(new THREE.BoxGeometry(24, 2.4, 1.2), mat(0xc9ced6, { metalness: 0.9, roughness: 0.25 }));
-          wrench.position.set(9, -1.5, 1);
-          wrench.rotation.set(0, 0, 0.1);
+          // 細い柄の先に、口の開いた頭(スパナ)、反対側に輪(メガネ)。柄はこぶしの中を通り、親指側から前下へ出る
+          // (下へぶら下げると太ももに埋まる。体の中心へ向けると不自然なので、少し外向き。横と正面から描いて確かめた)
+          const wm = mat(0xc9ced6, { metalness: 0.9, roughness: 0.25 });
+          const wrench = new THREE.Group();
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.014, 0.005), wm);
+          const jaw = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.0055, 8, 18, Math.PI * 1.45), wm);
+          jaw.position.x = 0.1;
+          jaw.rotation.z = Math.PI * 0.275; // 口(すき間)を柄の先の向き(+x)へ
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0045, 8, 18), wm);
+          ring.position.x = -0.096;
+          wrench.add(handle, jaw, ring);
+          const dir = new THREE.Vector3(0.5, -0.5, -0.7).normalize(); // 柄の向き(輪 → 口)
+          const wide = new THREE.Vector3(0.906, 0, 0.42); // 柄の幅の向き(柄の向きと直角にそろえる)
+          wide.sub(dir.clone().multiplyScalar(wide.dot(dir))).normalize();
+          wrench.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(dir, wide, new THREE.Vector3().crossVectors(dir, wide)));
+          wrench.position.set(0.095, 0.022, 0.012).addScaledVector(dir, 0.05); // こぶしの中が、柄の輪の側に来るように
+          wrench.traverse((o) => o.isMesh && (o.castShadow = true));
           hand.add(wrench);
         }
         // 入れ替え: 位置と向きは今の整備士のまま

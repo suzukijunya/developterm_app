@@ -3786,7 +3786,7 @@
       stage.insertAdjacentHTML("beforeend", `<div class="g-bubble" id="bubble"></div>`);
       el2 = document.getElementById("bubble");
     }
-    el2.innerHTML = `<button class="g-bubble-main" data-tab="clerk"><span class="g-bubble-face">🧑‍🔧</span><span class="g-bubble-text">${esc(text)}</span></button><button class="g-bubble-x" id="bubble-x" aria-label="今日は閉じる">×</button>`;
+    el2.innerHTML = `<button class="g-bubble-main" data-tab="clerk"><span class="g-bubble-face">👩‍🔧</span><span class="g-bubble-text">${esc(text)}</span></button><button class="g-bubble-x" id="bubble-x" aria-label="今日は閉じる">×</button>`;
   }
 
   // 整備士(吹き出し)を押したら、パーツ画面の下の「整備メモ・近くのお店」を開いて見せる

@@ -1,5 +1,4 @@
-Mechanic avatar: body of "Male_Adult_10" and head / hair of "Business_Male_02"
-from the Microsoft Rocketbox Avatar Library
+Mechanic avatar: "Female_Adult_08" from the Microsoft Rocketbox Avatar Library
 https://github.com/microsoft/Microsoft-Rocketbox
 
 MIT License
@@ -25,12 +24,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Changes made for this app: the FBX was converted to glTF (binary, geometry and
-skeleton only), textures were resized to 1024/512 px JPEG (the hair opacity
-texture to 1024 px WebP with alpha), the red track jacket on the body texture
-was recoloured to a navy work jacket with orange stripes, the white stripe on
-the trousers was removed, and a "RIDE CAL / BIKE GARAGE" logo was painted on
-the chest. The head and hair meshes of "Business_Male_02" were put on the body
-mesh of "Male_Adult_10" (both use the same skeleton), the edge of the neck was
-moved to meet the neckline of the body, the normals of the hair cards were
-replaced with rounded ones, and the skin colour of the hands on the body
-texture was matched to the new face.
+skeleton only). Textures were resized (body and head colour 2048 px, hair
+opacity 1024 px WebP with alpha, normal maps 512 px) and repainted: the hair
+was recoloured blonde (the hairline and parting were filled in, and the alpha
+near the outer edges of the hair cards was made ragged), the skin was
+lightened, make-up, eyelashes and coloured contact lenses were painted on the
+face, the T-shirt was repainted white with its print removed, a denim overall
+bib, straps and back panel with a "RIDE CAL / BIKE GARAGE" pocket logo were
+painted over the shirt, the belt was removed, the boots were made white, and
+the watch and nails pink. In the mesh, the eyes were slightly enlarged, the
+jaw slimmed and the nose made smaller by moving vertices, a smile was made by
+moving the rest positions of the face bones, the hair cards got normals taken
+from the scalp and back faces, and the eyeballs were given their own material.
