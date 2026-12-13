@@ -859,7 +859,16 @@ const Race = (() => {
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage));
     pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3).setUsage(THREE.DynamicDrawUsage));
-    const pts = new THREE.Points(pGeo, nearCap(new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }), 2.5, 0.5, 1.5));
+    // 粒の形: ふちが少しぼやけた丸(前は形を付けずに描いていて、カメラのそばの水しぶきや砂ぼこりが、四角い紙のように見えた)。
+    // 丸のぶん見た目が小さくなるので、大きさを少し上げた(0.11 → 0.14)
+    const pcv = document.createElement("canvas");
+    (pcv.width = 32), (pcv.height = 32);
+    {
+      const c = pcv.getContext("2d"), gr = c.createRadialGradient(16, 16, 0, 16, 16, 15.5);
+      gr.addColorStop(0, "rgba(255,255,255,1)"), gr.addColorStop(0.55, "rgba(255,255,255,.95)"), gr.addColorStop(0.8, "rgba(255,255,255,.45)"), gr.addColorStop(1, "rgba(255,255,255,0)");
+      (c.fillStyle = gr), c.fillRect(0, 0, 32, 32);
+    }
+    const pts = new THREE.Points(pGeo, nearCap(new THREE.PointsMaterial({ size: 0.14, map: new THREE.CanvasTexture(pcv), vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }), 2.5, 0.5, 1.5));
     pts.frustumCulled = false;
     root.add(pts);
     // ---- レースデュエル ----
@@ -3177,11 +3186,33 @@ const Race = (() => {
     return POSE;
   }
   // 転んでいる間の横の動き(すべって止まる)
+  // 道の外の壁(異世界のコースのガードレール = 低い岩の壁・街の塀や建物)の手前 0.35m で、壁に当たって少しはね返る。
+  // (前は、道のふちで転んだ選手が、そのまま壁の中まですべって、岩の壁に 50cm ほどめりこんで見えた)
   function slide(r, dt) {
     r.sideV *= Math.max(0, 1 - dt * 3);
+    const ds = r.sideV * dt;
+    if (Math.abs(r.sideV) > 0.02 && C.wall) {
+      const p0 = C.riderPos(r.along, r.side), p1 = C.riderPos(r.along, r.side + ds + Math.sign(ds) * 0.35);
+      if (C.wall(p0.x, p0.z, p1.x, p1.z, 0, 0) < 1) r.sideV *= -0.3;
+    }
     r.side += r.sideV * dt;
     r.under = 0;
     r.warn = 0;
+  }
+  // すぐ横(1m 以内)に壁があるか: -1 = 左に壁 / 1 = 右に壁 / 0 = ない(両側にあるときも 0)
+  function wallSide(r) {
+    if (!C.wall) return 0;
+    let x, z, xl, zl, xr, zr;
+    if (r.free) {
+      // 自由に走っているとき(自分): 向き fyaw の左は (sin, −cos)
+      const lx = Math.sin(r.fyaw), lz = -Math.cos(r.fyaw);
+      (x = r.fx), (z = r.fz), (xl = x + lx), (zl = z + lz), (xr = x - lx), (zr = z - lz);
+    } else {
+      const p = C.riderPos(r.along, r.side), a = C.riderPos(r.along, r.side - 1), b = C.riderPos(r.along, r.side + 1);
+      (x = p.x), (z = p.z), (xl = a.x), (zl = a.z), (xr = b.x), (zr = b.z);
+    }
+    const wl = C.wall(x, z, xl, zl, 0, 0) < 1, wr = C.wall(x, z, xr, zr, 0, 0) < 1;
+    return wl === wr ? 0 : wl ? -1 : 1;
   }
   const setV = (r, v) => ((r.v = v), isMe(r) && (C.sim.v = v));
   // 落車・コースアウト。kind: "out"(道の外へ出た)/"car"(車にぶつかった)。dir: はじかれる向き(+1 = 右)。
@@ -3199,6 +3230,9 @@ const Race = (() => {
     if (kind === "car") r.nCar++;
     else if (kind === "out") r.nOut++;
     r.crash = { kind, t: 0, T: kind === "out" ? 2.3 : kind === "lift" ? 2.0 : kind === "ko" ? 3 : 2.8, dir, spin: rnd() < 0.5 ? -1 : 1, bv: back ? -Math.min(5, 2 + r.v * 0.35) : 0 };
+    // 壁のすぐ横で転んだら、自転車は道に沿う向きに寝かせて(道を横切る向きだと、車輪が壁に入る)、体は道の側へ倒す
+    const ws = kind === "lift" ? 0 : wallSide(r);
+    if (ws) (r.crash.spin = -ws), (r.crash.yk = 0.25);
     setV(r, back || kind === "lift" ? 0 : r.v * 0.6);
     r.sideV = dir * (kind === "out" ? 1.6 : 2.4);
     if (kind === "lift") {
@@ -4490,10 +4524,14 @@ const Race = (() => {
         else if (cr.tum) cr.tum += (Math.round(cr.tum / (Math.PI * 2)) * Math.PI * 2 - cr.tum) * Math.min(1, real * 9);
       }
       const k = cr.airK || 0, lie = 1 - 0.9 * k, ph = e * Math.PI * 2 + (cr.tum || 0);
+      // 横倒しは、前転がおおむね終わってから(進み具合 0.5〜0.9。前転の途中で倒すと、さかさまの間に体が反対の横へ大きく振れて、道の外の壁に入った)
+      const lu = Math.max(0, Math.min(1, (a - 0.5) / 0.4)), roll = cr.spin * 1.42 * lu * lu * (3 - 2 * lu) * up * lie;
       b.g.rotation.z -= ph;
-      b.g.rotation.x += cr.spin * 1.42 * Math.min(1, a * 1.6) * up * lie;
-      b.g.rotation.y += cr.spin * e * 1.3 * up * lie;
-      b.g.position.y += Math.abs(Math.sin(a * Math.PI * 2.5)) * 1.0 * (1 - a) + 0.12 * Math.min(1, a * 3) * up;
+      b.g.rotation.x += roll;
+      b.g.rotation.y += cr.spin * e * 1.3 * up * lie * (cr.yk || 1);
+      // 地面に入らない: 回した形のいちばん低い所が、足もとより下にならないように持ち上げる(crashLift)。そのうえで、少しはずむ
+      // (前は足もとを中心に回していて、さかさまの間に、頭と肩が道の面より 60cm ほど下へ入った)。空中では持ち上げない(下の、腰を中心に回す)
+      b.g.position.y += crashLift(ph, roll) * (1 - k) + Math.abs(Math.sin(a * Math.PI * 2.5)) * 0.45 * (1 - a);
       // 空中では、腰のあたり(0.9m 上)を中心に回る(足もとを中心に回ると、大きくふり回されて見える)
       if (k > 0.01) {
         const f = -0.9 * Math.sin(ph) * k;
@@ -4507,6 +4545,16 @@ const Race = (() => {
       const u = 1 - r.dropT / 0.7;
       b.g.position.y += u < 0.6 ? 1.6 * (1 - u / 0.6) * (1 - u / 0.6) : Math.sin(((u - 0.6) / 0.4) * Math.PI) * 0.18;
     }
+  }
+  // 転んで回っている自転車+乗り手の、いちばん低い所が、足もとより何m下か(0 以上)。ph: 前転の角度、roll: 横倒しの角度
+  // 形の要所 [前 x, 上 y, 横の半分の幅 z](自転車の向きの座標・m): 後輪・前輪・ペダルの足・ハンドルの はし・肩・背中・ヘルメット
+  const CR_PTS = [[-0.84, 0.34, 0.03], [-0.77, 0.12, 0.03], [-0.6, 0, 0.03], [-0.78, 0.55, 0.03], [0.6, 0, 0.03], [0.9, 0.14, 0.03], [0.98, 0.34, 0.03], [0.94, 0.5, 0.03], [0.05, 0.1, 0.15], [0.45, 1.0, 0.22], [0.25, 1.45, 0.22], [-0.32, 1.17, 0.18], [0.5, 1.6, 0.12], [0.42, 1.86, 0.12], [0.3, 1.91, 0.12], [0.2, 1.8, 0.12]];
+  function crashLift(ph, roll) {
+    // 前転(z のまわりに −ph)のあと、横倒し(x のまわりに roll)。高さ = (−x sin ph + y cos ph) cos roll − 横の幅 × |sin roll|
+    const c = Math.cos(ph), s = Math.sin(ph), cr = Math.cos(roll), sr = Math.abs(Math.sin(roll));
+    let m = 0;
+    for (const [x, y, z] of CR_PTS) m = Math.min(m, (y * c - x * s) * cr - z * sr);
+    return -m;
   }
   const bikeOf = (r) => (r.kind === "me" ? C.me : r.kind === "rival" ? C.rival : r.b);
   // 街の車・人・自転車にぶつかった(選手ごと。px,pz: 位置、fx,fz: 進む向き)。車は落車(はね返って転ぶ。車もゆれて止まり、ハザードを点ける)、

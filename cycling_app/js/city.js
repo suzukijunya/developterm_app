@@ -2000,7 +2000,81 @@ const City = (() => {
       box(G, [[-0.5, 0], [0.5, 0]], [[0, 0], [1, 0]], [0, 1], W1, flag, [5]);
       return G;
     };
-    const list = [unit(-1), unit(-2), unit(-3), unit(-6), awn(), win([]), win([0]), win([-1 / 6, 1 / 6]), door(), ac(), stair(), unit(-1, true), free(-8), free(-9), canopy(), brk(), vent()];
+    // 生け垣: 刈りこんだ形。上の角を丸め、根もとを少しすぼめ、両はしも丸める(前は ただの箱で、緑の四角いかたまりに見えた)。
+    // 丸めの大きさは m で決める(kofs: 長さ・高さで伸びない)。法線は、ふつうの大きさ HS の形で求めてから、大きさを掛けて置く
+    // (インスタンスの描画は、法線を大きさで割って向きを直すので、伸ばしたあとに この向きになる)
+    const hedgeG = () => {
+      const G = mk(), R = 0.15, IN = 0.04, HS = [2, 1.1, 0.56];
+      // 断面: [y, z(単位), ky, kz(m)]。後ろの根もと → 後ろの面 → 後ろの上の角 → 上(まん中が少しふくらむ)→ 前の上の角 → 前の面 → 前の根もと
+      const prof = [[0, 1, 0, -IN], [0.45, 1, 0, 0]];
+      for (let k = 0; k <= 4; k++) {
+        const a = ((k / 4) * Math.PI) / 2;
+        prof.push([1, 1, -R + R * Math.sin(a), -R + R * Math.cos(a)]);
+      }
+      prof.push([1, 0.5, 0.02, 0]);
+      for (let k = 0; k <= 4; k++) {
+        const a = Math.PI / 2 + ((k / 4) * Math.PI) / 2;
+        prof.push([1, 0, -R + R * Math.sin(a), R + R * Math.cos(a)]);
+      }
+      prof.push([0.45, 0, 0, 0], [0, 0, 0, IN]);
+      // 長さの向きの段: [x(単位), kx(m), 縮める量(m)]。両はしは 7cm 縮めて丸く
+      const st = [[-0.5, 0, 0.07], [-0.5, 0.035, 0.025], [-0.5, 0.11, 0], [0.5, -0.11, 0], [0.5, -0.035, 0.025], [0.5, 0, 0.07]];
+      const NP = prof.length, NS = st.length;
+      const vtx = (s, j) => {
+        const [x, kx, sh] = st[s], [y, z, ky, kz] = prof[j];
+        return [x, y, z, kx, ky - (y === 1 ? sh : 0), kz + (z === 1 ? -sh : z === 0 ? sh : 0)];
+      };
+      const meter = (v) => [v[0] * HS[0] + v[3], v[1] * HS[1] + v[4], v[2] * HS[2] + v[5]];
+      const C = [0, HS[1] * 0.45, HS[2] / 2];
+      const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      const crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      // 側面(段 × 断面の格子。頂点は共有して、なめらかな法線にする)
+      const V = [], NM = [];
+      for (let s = 0; s < NS; s++) for (let j = 0; j < NP; j++) V.push(vtx(s, j)), NM.push([0, 0, 0]);
+      const tri = [];
+      const addTri = (a, b, c) => {
+        const A = meter(V[a]), B = meter(V[b]), Cc = meter(V[c]);
+        let n = crs(sub(B, A), sub(Cc, A));
+        const mid = [(A[0] + B[0] + Cc[0]) / 3, (A[1] + B[1] + Cc[1]) / 3, (A[2] + B[2] + Cc[2]) / 3];
+        if (dot(n, sub(mid, C)) < 0) ([b, c] = [c, b]), (n = [-n[0], -n[1], -n[2]]);
+        tri.push(a, b, c);
+        for (const k of [a, b, c]) (NM[k][0] += n[0]), (NM[k][1] += n[1]), (NM[k][2] += n[2]);
+      };
+      for (let s = 0; s + 1 < NS; s++)
+        for (let j = 0; j + 1 < NP; j++) {
+          const a = s * NP + j, b = (s + 1) * NP + j, c = (s + 1) * NP + j + 1, d = s * NP + j + 1;
+          addTri(a, b, c), addTri(a, c, d);
+        }
+      const put1 = (v, n) => {
+        const nu = [n[0] * HS[0], n[1] * HS[1], n[2] * HS[2]], L = Math.hypot(nu[0], nu[1], nu[2]) || 1;
+        G.p.push(v[0], v[1], v[2]), G.o.push(v[3], v[4], v[5]), G.n.push(nu[0] / L, nu[1] / L, nu[2] / L), G.u.push(-9, Math.max(0, Math.min(1, v[1] + v[4] / HS[1]))), G.c.push(1, 1, 1);
+      };
+      for (let k = 0; k < V.length; k++) {
+        const n = NM[k], L = Math.hypot(n[0], n[1], n[2]) || 1;
+        put1(V[k], [n[0] / L, n[1] / L, n[2] / L]);
+      }
+      for (const k of tri) G.i.push(k);
+      // 両はしのふた(断面の形。まん中の点から扇に分ける)
+      for (const [s, sx] of [[0, -1], [NS - 1, 1]]) {
+        const base = G.p.length / 3;
+        let cy = 0, cz = 0, cky = 0, ckz = 0;
+        for (let j = 0; j < NP; j++) {
+          const v = vtx(s, j);
+          (cy += v[1] / NP), (cz += v[2] / NP), (cky += v[4] / NP), (ckz += v[5] / NP);
+        }
+        put1([st[s][0], cy, cz, st[s][1], cky, ckz], [sx, 0, 0]);
+        for (let j = 0; j < NP; j++) put1(vtx(s, j), [sx, 0, 0]);
+        // 断面の点を一回りする(さいごは、根もとの辺: 前の根もと → 後ろの根もと)
+        for (let j = 0; j < NP; j++) {
+          const j2 = (j + 1) % NP, A = meter(vtx(s, j)), B = meter(vtx(s, j2)), O = meter([st[s][0], cy, cz, st[s][1], cky, ckz]);
+          const n = crs(sub(A, O), sub(B, O));
+          n[0] * sx >= 0 ? G.i.push(base, base + 1 + j, base + 1 + j2) : G.i.push(base, base + 1 + j2, base + 1 + j);
+        }
+      }
+      return G;
+    };
+    const list = [unit(-1), unit(-2), unit(-3), unit(-6), awn(), win([]), win([0]), win([-1 / 6, 1 / 6]), door(), ac(), stair(), unit(-1, true), free(-8), hedgeG(), canopy(), brk(), vent()];
     kitGeo = list.map((G) => {
       const g = new THREE.BufferGeometry();
       g.setIndex(G.i);
@@ -2050,17 +2124,28 @@ const City = (() => {
         );
       sh.fragmentShader =
         "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nuniform float uWin;\nuniform float uRefl;\n" +
+        // 生け垣の葉に使う、なめらかなむら(3D の値ノイズ)。升の番号は 289 で回して、大きな座標でも乱数がくずれないようにする
+        "float kH3(vec3 p) { p = mod(p, 289.0); return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }\n" +
+        "float kVN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n" +
+        "  return mix(mix(mix(kH3(i), kH3(i + vec3(1.0, 0.0, 0.0)), f.x), mix(kH3(i + vec3(0.0, 1.0, 0.0)), kH3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),\n" +
+        "             mix(mix(kH3(i + vec3(0.0, 0.0, 1.0)), kH3(i + vec3(1.0, 0.0, 1.0)), f.x), mix(kH3(i + vec3(0.0, 1.0, 1.0)), kH3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z); }\n" +
         sh.fragmentShader
           .replace(
             "#include <color_fragment>",
             `#include <color_fragment>
-        float kGlass = 0.0;
+        float kGlass = 0.0, kLeaf = -1.0;
         if (vKf.x < -8.5) {
-          // 生け垣: 葉のかたまりの明るさのむら(細かい葉と、大きなふくらみ)
-          // (細かい葉は 6cm ごとのむら、ふくらみはゆるい波。下の方は影で暗く)
-          float h1 = fract(sin(dot(floor(vKw * 16.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-          float bl = sin(vKw.x * 4.3 + vKw.z * 3.1 + sin(vKw.y * 5.0)) * sin(vKw.y * 6.1 - vKw.x * 1.7 + vKw.z * 2.3);
-          diffuseColor.rgb *= (0.8 + 0.3 * h1) * (0.86 + 0.18 * bl) * (0.72 + 0.28 * vKf.y);
+          // 生け垣: 刈りこんだ葉のかたまり。なめらかなむらを、ふくらみ(約30cm)・葉のかたまり(約9cm)・葉(約3cm)の3つの細かさで重ねる。
+          // 前は 6cm の升ごとに明るさを変えていて、近くでは ドット絵の四角い升に見えた。
+          // 画面の1点より細かいむらは、平ら(0.5)にしていく(遠くで ちらつかないように)
+          float kfw = length(fwidth(vKw));
+          float big = kVN(vKw * 3.3);
+          float clump = mix(kVN(vKw * 11.0 + 7.3), 0.5, smoothstep(0.03, 0.08, kfw));
+          float leaf = mix(kVN(vKw * 32.0 + 3.1), 0.5, smoothstep(0.012, 0.03, kfw));
+          kLeaf = clump * 0.6 + leaf * 0.4; // 葉の面の高さ(0〜1)
+          // 葉のかたまりの間は奥まって暗く、外に出た葉先は少し黄みのある明るい緑。下の方は影で暗く
+          diffuseColor.rgb *= mix(0.45, 1.08, smoothstep(0.22, 0.62, kLeaf)) * (0.84 + 0.26 * big) * (0.72 + 0.28 * vKf.y);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.12, 1.1, 0.8), smoothstep(0.6, 0.9, kLeaf) * 0.5);
         } else if (vKf.x < -7.5) {
           // ブロック塀: 0.4×0.2m のブロックの目地(段ごとに半分ずらす)。目地が細かすぎる遠くでは消す
           float r = vKw.y / 0.2, c = dot(vKw.xz, normalize(vKt.xz)) / 0.4 + 0.5 * floor(r);
@@ -2078,7 +2163,19 @@ const City = (() => {
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
             if (fw < 0.4 ? fract(s) > 0.32 : ign > 0.45) discard;
           }
-        } else if (vKf.x < -1.5 && vKf.x > -2.5) kGlass = 0.7;`
+        } else if (vKf.x < -1.5 && vKf.x > -2.5) kGlass = 0.7;
+        vec2 kLeafD = vec2(dFdx(kLeaf), dFdy(kLeaf)) * 0.045;`
+          )
+          .replace(
+            "#include <normal_fragment_maps>",
+            `#include <normal_fragment_maps>
+        // 生け垣: 葉のでこぼこ(高さの差 約4.5cm)で、光の当たり方を変える(高さの変わり方から法線を曲げる)
+        vec3 kSx = dFdx(-vViewPosition), kSy = dFdy(-vViewPosition);
+        if (kLeaf >= 0.0) {
+          vec3 kR1 = cross(kSy, normal), kR2 = cross(normal, kSx);
+          float kDet = dot(kSx, kR1) * faceDirection;
+          normal = normalize(abs(kDet) * normal - sign(kDet) * (kLeafD.x * kR1 + kLeafD.y * kR2));
+        }`
           )
           .replace(
             "#include <metalnessmap_fragment>",
@@ -2094,7 +2191,7 @@ const City = (() => {
         if (vKf.x < -2.5 && vKf.x > -3.5) totalEmissiveRadiance += diffuseColor.rgb * uWin * 1.4;`
           );
     };
-    m.customProgramCacheKey = () => "kit1";
+    m.customProgramCacheKey = () => "kit2";
     return (kitMatL = m);
   }
   // ワーカーの書き出し(1つぶん15個の数)から、部品ごとのインスタンス描画を作る
