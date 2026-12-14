@@ -16054,6 +16054,18 @@ void main() {
     }
     s.camHi = (s.camHi || 0) + ((camHi ? 1 : 0) - (s.camHi || 0)) * Math.min(1, real * 6);
     if (!s.camPos) s.camPos = want.clone();
+    // レース: 自分が前へ進んだ分の8割は、カメラもそのまま一緒に進める(ばねは、残りの2割と、曲がる・上下・壁よけの動きを追う)。
+    // 前は、進む分もばねで追っていたので、速さに比例して遅れた(遅れ = 速さ ÷ ばねの強さ。60km/h で 3.3m)。
+    // 速いときにカメラが自分の 7〜9m うしろまで下がって、自分の自転車が小さく遠くなり、横の選手のほうが大きく見えた。
+    // 2割ぶんの遅れは残す(ダッシュや加速のときに、自分が少し前へ出て見える)。横へ動いた分(ハンドル)は、前と同じくばねで追う
+    else if (raceOn() && s.camLast) {
+      const L = s.camLast, dx = p.x - L.x, dz = p.z - L.z;
+      if (dx * dx + dz * dz < 400) {
+        const f = (dx * cyx + dz * cyz) * 0.8;
+        (s.camPos.x += cyx * f), (s.camPos.y += (p.y - L.y) * 0.8), (s.camPos.z += cyz * f);
+      }
+    }
+    (s.camLast || (s.camLast = new THREE.Vector3())).set(p.x, p.y, p.z);
     // 早送りでもカメラが遅れないように、追いつく速さも倍速に合わせる。壁の手前へ寄るときは、速めに寄る
     const inward = pullIn && (s.camPos.x - hx) ** 2 + (s.camPos.z - hz) ** 2 > (want.x - hx) ** 2 + (want.z - hz) ** 2;
     s.camPos.lerp(want, 1 - Math.exp(-real * (orbit.down ? 14 : inward ? 12 : vm === "close" ? 5 : 3.2) * Math.max(1, s.speedX)));

@@ -5541,6 +5541,8 @@ const Race = (() => {
 .ct-hud.rc-on .ct-lp,.ct-hud.rc-on .ct-hand,.ct-hud.rc-on .ct-ticker,.ct-hud.rc-on .ct-left,.ct-hud.rc-on .ct-where,.ct-hud.rc-on .ct-next,.ct-hud.rc-on .ct-near{display:none!important}
 .ct-hud.rc-on:not(.rc-opts) .ct-opts{display:none!important}
 .ct-hud.rc-on.rc-opts .ct-opts{top:calc(96px + env(safe-area-inset-top));max-height:calc(100vh - 200px);overflow-y:auto}
+/* PC: 「街を読み込み中…」は、アイテムの枠の右の空いた所へ(まん中の下に出すと、枠の下の「E で使う」に重なった) */
+@media (min-width:900px){.ct-hud.rc-on .ct-map-state{top:calc(16px + env(safe-area-inset-top))!important;left:calc(50% + 62px);transform:none;max-width:calc(50% - 76px);white-space:normal;text-align:left;line-height:1.35}}
 body.rc .bd{display:none!important}
 .rc-b{font-family:system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;color:#fff;text-shadow:0 2px 4px rgba(0,0,0,.6)}
 .rc-prog{left:10px;top:calc(10px + env(safe-area-inset-top));display:flex;gap:8px;align-items:flex-start;pointer-events:auto}
