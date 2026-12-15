@@ -1577,6 +1577,30 @@ const City = (() => {
       for (let j = 0; j < NLW; j++) uL[j].w *= 1 - ss(edge - 10, edge, lampSel[j * 2]);
     }
   }
+  // 写真の壁を近くで大きく引きのばす所(写真の1目が画面の約3画素より大きい所)だけ、3次の引きのばしで描く。
+  // 写真は 1mあたり約3〜5目と荒く、道ばたの建物は 8〜15m の近さで1目が十数画素に広がる。
+  // ふつうの引きのばし(となりの目と直線で混ぜる)では、窓や柱のふちが太くぼやけていた。
+  // 3次の引きのばしは、ふちの手前と先を少し強めて混ぜるので、窓や柱のふちがくっきりする(重みは少し強めの -0.75。混ぜて5回、そのまま4回読む)。
+  // ただし、混ぜた色は、まわりの4目の色の範囲に収める(収めないと、黒っぽい所の白い柱などのまわりに、黒いふちが出た)。
+  // 遠くと、写真の目が画素より細かい所は、前のまま1回だけ読む。WebGL2 だけ(古い WebGL1 では前のまま)
+  const PHOTO_SHARP_GLSL = `#if __VERSION__ >= 300
+    vec4 photoSharp(vec4 c0) {
+      vec2 tsz = vec2(textureSize(map, 0)), tp = vUv * tsz, gx = dFdx(tp), gy = dFdy(tp);
+      float k = 1.0 - smoothstep(0.35, 0.8, sqrt(max(dot(gx, gx), dot(gy, gy)))); // 画素あたりの写真の目の数で決める
+      if (k <= 0.0) return c0;
+      const float A = -0.75;
+      vec2 sp = tp - 0.5, f = fract(sp), tc = sp - f + 0.5;
+      vec2 w0 = A * f * (1.0 - f) * (1.0 - f), w3 = A * f * f * (1.0 - f), w1 = ((A + 2.0) * f - (A + 3.0)) * f * f + 1.0;
+      vec2 w12 = 1.0 - w0 - w3, t12 = (tc + (w12 - w1) / w12) / tsz, t0 = (tc - 1.0) / tsz, t3 = (tc + 2.0) / tsz;
+      vec4 c = textureLod(map, vec2(t12.x, t0.y), 0.0) * (w12.x * w0.y) + textureLod(map, vec2(t0.x, t12.y), 0.0) * (w0.x * w12.y)
+        + textureLod(map, t12, 0.0) * (w12.x * w12.y) + textureLod(map, vec2(t3.x, t12.y), 0.0) * (w3.x * w12.y) + textureLod(map, vec2(t12.x, t3.y), 0.0) * (w12.x * w3.y);
+      float ws = w12.x * (w0.y + w12.y + w3.y) + (w0.x + w3.x) * w12.y;
+      ivec2 i0 = ivec2(sp - f), mx = textureSize(map, 0) - 1;
+      vec4 q0 = texelFetch(map, clamp(i0, ivec2(0), mx), 0), q1 = texelFetch(map, clamp(i0 + ivec2(1, 0), ivec2(0), mx), 0);
+      vec4 q2 = texelFetch(map, clamp(i0 + ivec2(0, 1), ivec2(0), mx), 0), q3 = texelFetch(map, clamp(i0 + ivec2(1, 1), ivec2(0), mx), 0);
+      return mix(c0, clamp(c / ws, min(min(q0, q1), min(q2, q3)), max(max(q0, q1), max(q2, q3))), k);
+    }
+    #endif`;
   function photoWallMat(tx) {
     const THREE = T();
     lampInit();
@@ -1587,7 +1611,10 @@ const City = (() => {
       sh.uniforms.uPhotoShade = photoShadeU;
       Object.assign(sh.uniforms, lampU);
       sh.vertexShader = "varying vec3 vLampP;\nvarying vec3 vLampN;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nvLampP = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLampN = mat3(modelMatrix) * objectNormal;");
-      sh.fragmentShader = ("uniform float uPhotoShade;\nvarying vec3 vLampP;\nvarying vec3 vLampN;\n" + LAMP_GLSL + "\n" + sh.fragmentShader).replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>").replace(
+      sh.fragmentShader = ("uniform float uPhotoShade;\nvarying vec3 vLampP;\nvarying vec3 vLampN;\n" + LAMP_GLSL + "\n" + sh.fragmentShader)
+        .replace("void main() {", PHOTO_SHARP_GLSL + "\nvoid main() {")
+        .replace("vec3 photoBase = pow(", "\n#if __VERSION__ >= 300\n sampledDiffuseColor = photoSharp(sampledDiffuseColor);\n#endif\n vec3 photoBase = pow(")
+        .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>").replace(
         "vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;",
         `float sunLit = 1.0;
         #if NUM_DIR_LIGHTS > 0
@@ -1599,7 +1626,7 @@ const City = (() => {
         if (uLampK > 0.0) outgoingLight = mix(outgoingLight, photoBase * vec3(1.0, 0.9, 0.74) * 0.82, lampLit(vLampP, normalize(vLampN + vec3(0.0, 1e-4, 0.0))));`
       );
     };
-    m.customProgramCacheKey = () => "photoWall2";
+    m.customProgramCacheKey = () => "photoWall3";
     return m;
   }
   // 外壁の材質: 1階には専用の絵(入口・店)を貼り、窓ガラスには空を映す(見る角度が浅いほど強く映る)
