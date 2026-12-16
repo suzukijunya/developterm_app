@@ -13106,6 +13106,8 @@ const City = (() => {
           });
           o.material = Array.isArray(o.material) ? out : out[0];
         });
+      // カメラと自分の間に入ったときに、細かい網目で透かせる材質へ(nfApply)
+      nfApply(obj);
       // 体格: 全体の大きさ(身長。バイクも体に合わせた大きさ)と、体の横幅(がっしり・細め)
       const sc = (d.h || H0) / H0;
       obj.scale.setScalar(sc);
@@ -13186,7 +13188,73 @@ const City = (() => {
         dispose() {},
       };
     }
-    return { make, TYPES, masters, looks, mask: () => mask };
+    // カメラと自分の間に入った選手(自分のすぐ後ろを走る選手など)を、細かい網目(ディザ)で透かす。
+    // レースのカメラは自分の約3〜5m後ろにあり、すぐ後ろの選手がカメラと自分の間に入ると、大きく映って自分の自転車がかくれていた。
+    // 透かすのは、画面で自分に重なっている所だけ(自分のまわりの円の中)。自分より約0.9m手前から薄くし、カメラに近いほど薄く
+    // (いちばん薄くて2割は見せる)。カメラから1.6mより近い所は、画面のどこでも薄くする(すぐ横を抜く選手が、画面をふさがない)。
+    // 影はそのまま落とす。材質は選手用に複製してから変える(自分のモデルと共用の材質があるので、もとの材質は変えない。
+    // 同じ材質の複製は使い回す)。透かすのは、レースの後ろからの視点で街をふつうに描くときだけ(nearFade。一人称・ハンドルの視点、
+    // 見せ場、映り込み、スタートの画面の見本では、値が 0 のまま)
+    const nfU = { uNearFade: { value: null }, uNfMe: { value: null } };
+    const nfMats = new WeakMap();
+    let nfV = null;
+    const NF_GLSL = `uniform vec2 uNearFade;
+      uniform vec4 uNfMe;
+      varying float vNfZ;
+      varying vec3 vNfC;
+      float nfB2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }`;
+    // uNearFade: x = いちばん薄くなる奥行き、y = 薄くし始める奥行き(0 = 使わない)。uNfMe: 自分の画面の位置(xy)・円の半径(z)・画面の横長の比(w)
+    const NF_MAIN = `void main() {
+      if (uNearFade.y > 0.0) {
+        vec2 q = vNfC.xy / vNfC.z - uNfMe.xy;
+        q.x *= uNfMe.w;
+        float cover = 1.0 - smoothstep(uNfMe.z * 0.75, uNfMe.z * 1.25, length(q));
+        float v = mix(1.0, max(0.2, smoothstep(uNearFade.x, uNearFade.y, vNfZ)), cover) * smoothstep(0.8, 1.6, vNfZ);
+        if (v <= nfB2(gl_FragCoord.xy * 0.5) * 0.25 + nfB2(gl_FragCoord.xy)) discard; // 4×4 の網目の順(0〜1)より、見せる割合が小さい点を描かない
+      }`;
+    function nfInit() {
+      if (nfV) return;
+      const THREE = T();
+      (nfU.uNearFade.value = new THREE.Vector2(0, 0)), (nfU.uNfMe.value = new THREE.Vector4(0, 0, 0, 1)), (nfV = new THREE.Vector3());
+    }
+    function nfMat(m) {
+      if (!m || m.isShaderMaterial) return m;
+      let n = nfMats.get(m);
+      if (n) return n;
+      n = m.clone();
+      const ob = m.onBeforeCompile, k0 = m.customProgramCacheKey();
+      n.onBeforeCompile = (sh, r) => {
+        ob.call(n, sh, r);
+        nfInit();
+        Object.assign(sh.uniforms, nfU);
+        sh.vertexShader = "varying float vNfZ;\nvarying vec3 vNfC;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n vNfZ = -mvPosition.z;\n vNfC = gl_Position.xyw;");
+        sh.fragmentShader = NF_GLSL + "\n" + sh.fragmentShader.replace("void main() {", NF_MAIN);
+      };
+      n.customProgramCacheKey = () => "nf2|" + k0;
+      nfMats.set(m, n);
+      return n;
+    }
+    function nfApply(obj) {
+      obj.traverse((o) => {
+        if (!o.isMesh || !o.material) return;
+        o.material = Array.isArray(o.material) ? o.material.map(nfMat) : nfMat(o.material);
+      });
+    }
+    // cam と自分の位置(足もと)を渡すと透かす。なし(null)で止める
+    function nearFade(cam, at) {
+      nfInit();
+      const F = nfU.uNearFade.value;
+      if (!cam || !at) return void F.set(0, 0);
+      cam.updateMatrixWorld();
+      const v = nfV.set(at.x, at.y + 0.85, at.z).applyMatrix4(cam.matrixWorldInverse), z = -v.z; // 自分の(体のまん中の)奥行き
+      if (!(z > 1.2)) return void F.set(0, 0);
+      v.applyMatrix4(cam.projectionMatrix);
+      // 円の半径: 自分の背の高さ(約1.75m)が画面に映る高さの 0.62 倍(画面の縦を 2 とした大きさ)
+      nfU.uNfMe.value.set(v.x, v.y, (1.75 / (z * Math.tan((cam.fov * Math.PI) / 360))) * 0.62, cam.aspect);
+      const far = Math.max(1.6, z - 0.9);
+      F.set(Math.max(1.0, Math.min(far - 0.6, z * 0.42)), far);
+    }
+    return { make, TYPES, masters, looks, mask: () => mask, nearFade };
   })();
 
   // レースのはじめの画面(js/race.js)の、選んだバイクの3Dの見本: ほかの選手と同じ作り(CpuBike)で1台作る。
@@ -16186,7 +16254,16 @@ void main() {
     // きれいな絵づくり(js/post.js)が入っているときは、街をいったん別の絵に描いて、陰・にじみ・色の仕上げをかけてから画面に出す
     const post = !cineOn && typeof Post !== "undefined" && Post.begin();
     try {
-      if (!cineOn && !(!WD && PV.render(p, s, real))) renderer.render(scene, camera);
+      if (!cineOn) {
+        // レースの後ろからの視点: カメラと自分の間に入った選手を透かす(CpuBike.nearFade。写真を重ねて描くとき PV も同じ)。描き終えたら戻す
+        const nf = raceOn() && !isFP(viewMode) && (vm === "close" || vm === "near") && me && me.g;
+        CpuBike.nearFade(nf ? camera : null, nf ? me.g.position : null);
+        try {
+          if (!(!WD && PV.render(p, s, real))) renderer.render(scene, camera);
+        } finally {
+          CpuBike.nearFade(null);
+        }
+      }
     } finally {
       if (post) Post.end(camera);
     }
