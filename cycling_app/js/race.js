@@ -643,12 +643,19 @@ const Race = (() => {
       root.add(g);
       waves.push({ g, m: wm, t: 9, col: new THREE.Color() });
     }
-    // ダッシュ中の光の帯(自分の後ろ。足もとと肩の高さの2本)。横に3点(左のふち・まん中・右のふち)で、ふちへ向かって消える
-    const TN = 28, trG = new THREE.BufferGeometry();
-    trG.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TN * 6 * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    trG.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TN * 6 * 4), 4).setUsage(THREE.DynamicDrawUsage));
+    // ダッシュ中の光の筋(自分の後ろ): 足もと(タイヤの通った所)に1本と、両手の高さに2本(TRAIL)。
+    // 1本は横に5点(外のふち・光のふち・芯・光のふち・外のふち)で、芯だけ明るく、外へ向かって消える。
+    // (前は、足もとと肩の高さに幅の広い帯を2本出していた。後ろから追うカメラでは、帯が自分の体と自転車の前に重なり、白くかすんだ四角い箱に見えた)
+    const TN = 28, TS = 3, TK = 5, trG = new THREE.BufferGeometry();
+    trG.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TN * TS * TK * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    trG.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TN * TS * TK * 4), 4).setUsage(THREE.DynamicDrawUsage));
     const tIdx = [];
-    for (const o of [0, TN * 3]) for (let i = 0; i < TN - 1; i++) for (let c = 0; c < 2; c++) tIdx.push(o + i * 3 + c, o + i * 3 + c + 1, o + i * 3 + c + 3, o + i * 3 + c + 1, o + i * 3 + c + 4, o + i * 3 + c + 3);
+    for (let s = 0; s < TS; s++)
+      for (let i = 0; i < TN - 1; i++)
+        for (let c = 0; c < TK - 1; c++) {
+          const a = (s * TN + i) * TK + c, b = a + TK;
+          tIdx.push(a, a + 1, b, a + 1, b + 1, b);
+        }
     trG.setIndex(tIdx);
     const trM = new THREE.Mesh(trG, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false }));
     trM.frustumCulled = false;
@@ -923,7 +930,7 @@ const Race = (() => {
     C.scene.add(root);
     G = {
       root, cBody, cLid, cSeamB, cSeamL, dRoot, dLid, dGear, halo, beam, gear, ring, trM, boardR, boardL, posts, dmBg, dmFill, gm, tm, staffRoot,
-      stars, NS, sPos, sCol, sv: new Float32Array(NS * 3), sl: new Float32Array(NS), sAlive: 0, sNext: 0, waves, wNext: 0, TN, th: new Float32Array(TN * 5), thN: 0, chev, strip, conesM, bots, shields, pts, NP, pPos, pCol,
+      stars, NS, sPos, sCol, sv: new Float32Array(NS * 3), sl: new Float32Array(NS), sAlive: 0, sNext: 0, waves, wNext: 0, TN, TS, TK, th: new Float32Array(TN * 5), thN: 0, chev, strip, conesM, bots, shields, pts, NP, pPos, pCol,
       pv: new Float32Array(NP * 3), pl: new Float32Array(NP), alive: 0, pNext: 0,
       cA: new THREE.Color(0xff2d95).convertSRGBToLinear(), cB: new THREE.Color(0xffd23d).convertSRGBToLinear(),
       m4: new THREE.Matrix4(), q: new THREE.Quaternion(), qB: new THREE.Quaternion(), e: new THREE.Euler(0, 0, 0, "YXZ"), v3: new THREE.Vector3(), s3: new THREE.Vector3(1, 1, 1), col: new THREE.Color(),
@@ -4688,9 +4695,16 @@ const Race = (() => {
     mat.customProgramCacheKey = () => "nearThin" + [zc, z0, z1].map(f).join(",");
     return mat;
   }
-  // ダッシュの光の帯: 通った所(0.3mごと)を覚えて、後ろへ細くなる帯にする
+  // ダッシュの光の筋: 通った所(0.3mごと)を覚えて、後ろへ細くなる筋にする。
+  // 1本ごとに [横の位置(m, 右が +), 道からの高さ(m), 芯の半分の幅, 光のふちの半分の幅, 濃さ, 上下のゆれ(m)]
+  const TRAIL = [
+    [0, 0.06, 0.05, 0.28, 0.75, 0], // 足もと: タイヤの通った所
+    [-0.22, 1.0, 0.035, 0.16, 0.85, 0.035], // 左手の高さ
+    [0.22, 1.0, 0.035, 0.16, 0.85, 0.035], // 右手の高さ
+  ];
+  const TRA = [0, 0.3, 1, 0.3, 0]; // 横の5点(外のふち・芯のふち・芯・芯のふち・外のふち)の濃さの割合
   function trail(p, bk, t) {
-    const H = G.th, N = G.TN;
+    const H = G.th, N = G.TN, K = G.TK;
     if (G.thN === 0 || Math.hypot(p.x - H[0], p.z - H[2]) > 0.3) {
       H.copyWithin(5, 0, (N - 1) * 5);
       (H[0] = p.x), (H[1] = p.y), (H[2] = p.z), (H[3] = p.tx), (H[4] = p.tz);
@@ -4701,22 +4715,26 @@ const Race = (() => {
     if (!on) return;
     const pos = G.trM.geometry.attributes.position.array, col = G.trM.geometry.attributes.color.array;
     const cp = C.camera.position;
-    for (let s2 = 0; s2 < 2; s2++)
+    const dk = driftFx > 0 ? 1 : 0;
+    for (let s2 = 0; s2 < G.TS; s2++) {
+      const [off, hy, wc, wh, k0, wob] = TRAIL[s2], xs = [-wh, -wc, 0, wc, wh];
       for (let i = 0; i < N; i++) {
         const j = Math.min(i, G.thN - 1) * 5, u = i / (N - 1);
         const nx = -H[j + 4], nz = H[j + 3];
-        const w = (s2 ? 0.46 : 0.8) * (1 - u * 0.7), y = H[j + 1] + (s2 ? 1.15 + Math.sin(u * 8 - t * 12) * 0.04 : 0.12);
-        // カメラのそば(2m より近く)では消す。4.5m より先で、もとの濃さ(近いカメラの真下を帯が通ると、画面の下半分をふさぐため)
+        const tp = 1 - u * 0.7, y = H[j + 1] + hy + (wob ? Math.sin(u * 8 - t * 12 + s2 * 1.7) * wob : 0);
+        // カメラのそば(2m より近く)では消す。4.5m より先で、もとの濃さ(近いカメラの真下を筋が通ると、画面の下をふさぐため)
         const near = Math.min(1, Math.max(0, (Math.hypot(H[j] - cp.x, H[j + 2] - cp.z) - 2) / 2.5));
-        const a = (i >= G.thN ? 0 : (1 - u) * Math.min(1, u * 12)) * bk * (s2 ? 0.7 : 0.6) * near;
-        // 暖かい色(金 → 桃色)
-        const dk = driftFx > 0 ? 1 : 0, r = dk ? 0.3 : 1, g = dk ? 1 : 0.75 - u * 0.45, b = dk ? 0.75 + u * 0.2 : 0.25 + u * 0.4;
-        for (let c = 0; c < 3; c++) {
-          const o = ((s2 * N + i) * 3 + c) * 3, oc = ((s2 * N + i) * 3 + c) * 4, k = (c - 1) * w;
+        const a = (i >= G.thN ? 0 : (1 - u) * Math.min(1, u * 12)) * bk * k0 * near;
+        // 暖かい色(金 → 桃色)。ドリフト中は青緑
+        const r = dk ? 0.3 : 1, g = dk ? 1 : 0.75 - u * 0.45, b = dk ? 0.75 + u * 0.2 : 0.25 + u * 0.4;
+        for (let c = 0; c < K; c++) {
+          const o = ((s2 * N + i) * K + c) * 3, oc = ((s2 * N + i) * K + c) * 4;
+          const k = off + xs[c] * tp;
           (pos[o] = H[j] + nx * k), (pos[o + 1] = y), (pos[o + 2] = H[j + 2] + nz * k);
-          (col[oc] = r), (col[oc + 1] = g), (col[oc + 2] = b), (col[oc + 3] = c === 1 ? a : 0);
+          (col[oc] = r), (col[oc + 1] = g), (col[oc + 2] = b), (col[oc + 3] = a * TRA[c]);
         }
       }
+    }
     G.trM.geometry.attributes.position.needsUpdate = true;
     G.trM.geometry.attributes.color.needsUpdate = true;
   }
