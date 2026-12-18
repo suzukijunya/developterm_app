@@ -3570,6 +3570,21 @@ const Race = (() => {
         if (r.crash.t >= r.crash.T) crashEnd(r);
       }
     }
+    // 落ちてくる物(js/hazard.js)・道の火の玉・湯けむり: 見た目だけ進めて、時間が来たら消す(当たりは もう計算しない)。
+    // 前は、ゴールした瞬間に止まり、落ちてくる途中の隕石や岩が空中で止まって、輪も点滅し続けていた
+    if (hzOn()) Hazard.coast(dt);
+    for (const f of fires) {
+      if (!f.on) continue;
+      f.along -= 6 * dt;
+      if ((f.t += dt) > f.T || f.along < 0.5) {
+        f.on = false;
+        if (G && Math.abs(f.along - s.along) < 80) {
+          const q = C.riderPos(f.along, f.side);
+          starBurst(q.x, q.y + 0.2, q.z, PAL.fire, 10, 2.2);
+        }
+      }
+    }
+    for (const c of steams) if (c.on && (c.t += dt) > c.T) c.on = false;
     M.free = false;
     // (転んだまま線をこえたときは、すべって止まり、起き上がってから)
     if (M.crash) slide(M, dt), (M.v = Math.max(0, M.v - 9 * dt)), (M.along = Math.min((C.roadLen ? C.roadLen() : L) - 2, M.along + M.v * dt));

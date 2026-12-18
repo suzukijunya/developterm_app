@@ -139,6 +139,20 @@ const Hazard = (() => {
       }
     }
   }
+  // 自分がゴールしたあと(race.js の after から毎コマ): 落ちてくる途中の物と、道に残った岩・溶岩だまりの時間だけを進める(見た目だけ)。
+  // 新しくは落とさない。当たり・爆風・溶岩だまりの熱さ・残った岩にぶつかるのは、もう計算しない(ゴールのあとは、当たりの計算をしない決まり)。
+  // 前は、ゴールした瞬間に、落ちてくる途中の隕石・岩・溶岩の玉が空中で止まり、輪も点滅し続け、道の岩も消えなかった
+  function coast(dt) {
+    if (!on) return;
+    tSim += dt;
+    for (const e of E) {
+      if (!e.on) continue;
+      e.t += dt;
+      if (e.st === 0) {
+        if (e.t >= e.T) land(e, true);
+      } else if (e.t >= e.K.rest) e.on = false;
+    }
+  }
   // その選手の少し先に、落とす。落とせたら true(場所がない・近くにもう落ちてくる物がある・使える物がないときは false)
   function threat(z, r) {
     const K = KD[z.kind], L = C.routeLen(), R = H.R(), al0 = r.along + Math.max(5, r.v) * K.warn, over = (z.kind === "rock" && H.WR.over) || [];
@@ -271,9 +285,11 @@ const Hazard = (() => {
     return out.set(e.sx + (e.x - e.sx) * u, e.sy + e.vy0 * tt - 0.5 * e.g * tt * tt, e.sz + (e.z - e.sz) * u);
   }
   // 落ちた瞬間: 輪の中にいた人に当たる。隕石は、すぐ外の人を爆風で押す。そのあと、岩・溶岩だまりとして道に残る
-  function land(e) {
+  // quiet: 見た目だけ(自分がゴールしたあと。選手への当たり・爆風・見落としの決め直しはしない)
+  function land(e, quiet) {
     const R = H.R(), M = R[0], K = e.K, miss = H.miss() * 0.25;
     (e.st = 1), (e.t = 0);
+    if (quiet) return landFx(e);
     // 道に残った岩・溶岩だまりは、大きくて目立つ: ほとんど見落とさない(落ちてくる しるし の見落としの 1/4 で、決め直す)
     (e.blind0 = e.blind), (e.blind = 0);
     for (let i = 0; i < R.length; i++) if (H.rnd() < miss * (0.6 + 0.8 * (R[i].aggr || 0.6))) e.blind |= 1 << i;
@@ -295,6 +311,10 @@ const Hazard = (() => {
         if (r === M && !blastTold) (blastTold = true), H.pop("爆風! 横へ押される", "#ff7a4a");
       }
     }
+    landFx(e);
+  }
+  // 落ちた所の光・音・ゆれ
+  function landFx(e) {
     const dM = nearMe(e.x, e.z);
     if (dM > 320) return;
     if (e.kind === "meteor") {
@@ -957,6 +977,7 @@ const Hazard = (() => {
     start,
     stop,
     step,
+    coast,
     dodge,
     frame,
     on: () => on,
