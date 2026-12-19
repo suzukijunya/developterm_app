@@ -4370,6 +4370,125 @@ const View3D = (() => {
       }
     }
   }
+  // レースの一人称・ハンドルの視点: 手を見やすくする。黒いグローブを、少し明るい灰色にした絵の材質に差しかえる。
+  // 暗い道(夜の街・マグマの谷)では、黒いグローブ(絵の明るさ 20/255 ほど)が背景に溶けて、肌色の指先だけが ちぎれた欠片のように浮いて見えていた。
+  // ほかの視点とガレージは元の絵のまま。材質は複製するので、ほかの選手(同じ材質から作る)には影響しない
+  let handsOn = false, handsSwapped = false, handTex = null;
+  // 体の絵のうち、手の骨(Hand・Finger)にいちばん強く付いた三角形の所の、暗い色(グローブの生地)を明るくした絵。
+  // list: その絵を使う体の部分 [[SkinnedMesh, 材質の番号(配列でなければ -1)]]。人体モデルは8つに分かれているので、全部の手の三角形を集めて1枚にする
+  // (体の部分どうしで、絵の上の場所は重ならない)。手の三角形がなければ null
+  function gloveMap(list, map) {
+    const THREE = T(), im = map.image, W = im.width, H = im.height, fy = map.flipY ? (v) => (1 - v) * H : (v) => v * H;
+    // 手の三角形を、絵の上の位置(uv)に塗った地図。ふちは 1.5px 太らせる(島のふちの にじみも入れる)
+    const mk = document.createElement("canvas");
+    mk.width = W;
+    mk.height = H;
+    const mc = mk.getContext("2d");
+    mc.fillStyle = mc.strokeStyle = "#fff";
+    mc.lineWidth = 3;
+    mc.lineJoin = "round";
+    let n = 0;
+    for (const [sk, mi] of list) {
+      const g = sk.geometry, uv = g.attributes.uv, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, idx = g.index;
+      if (!uv || !si || !sw || !sk.skeleton) continue;
+      const isHand = sk.skeleton.bones.map((b) => /Hand|Finger/.test(b.name || ""));
+      const top = (v) => {
+        const wv = [sw.getX(v), sw.getY(v), sw.getZ(v), sw.getW(v)], iv = [si.getX(v), si.getY(v), si.getZ(v), si.getW(v)];
+        let best = 0, bw = -1;
+        for (let k = 0; k < 4; k++) if (wv[k] > bw) (bw = wv[k]), (best = iv[k]);
+        return best;
+      };
+      const all = idx ? idx.count : uv.count, ranges = mi >= 0 && g.groups.length ? g.groups.filter((r) => r.materialIndex === mi) : [{ start: 0, count: all }];
+      for (const r of ranges)
+        for (let i = r.start; i + 2 < Math.min(all, r.start + r.count); i += 3) {
+          const t = idx ? [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)] : [i, i + 1, i + 2];
+          if (!isHand[top(t[0])] && !isHand[top(t[1])] && !isHand[top(t[2])]) continue;
+          mc.beginPath();
+          for (let k = 0; k < 3; k++) mc[k ? "lineTo" : "moveTo"](uv.getX(t[k]) * W, fy(uv.getY(t[k])));
+          mc.closePath();
+          mc.fill();
+          mc.stroke();
+          n++;
+        }
+    }
+    if (!n) return null;
+    const cv = document.createElement("canvas");
+    cv.width = W;
+    cv.height = H;
+    const c = cv.getContext("2d");
+    c.drawImage(im, 0, 0);
+    const d = c.getImageData(0, 0, W, H), p = d.data, m = mc.getImageData(0, 0, W, H).data;
+    // 暗い所ほど多く足す(グローブの生地 20 → 70 ほど。肌との境目の半分暗い所は少しだけ。肌は変えない)。色みのない灰色を足す
+    for (let i = 0; i < p.length; i += 4) {
+      if (m[i + 3] < 128) continue;
+      const L = p[i] * 0.3 + p[i + 1] * 0.59 + p[i + 2] * 0.11;
+      if (L >= 64) continue;
+      const add = 75 * (1 - L / 64);
+      p[i] = Math.min(255, p[i] + add);
+      p[i + 1] = Math.min(255, p[i + 1] + add);
+      p[i + 2] = Math.min(255, p[i + 2] + add * 1.04);
+    }
+    c.putImageData(d, 0, 0);
+    const t = new THREE.CanvasTexture(cv);
+    t.encoding = map.encoding;
+    t.flipY = map.flipY;
+    t.wrapS = map.wrapS;
+    t.wrapT = map.wrapT;
+    t.anisotropy = map.anisotropy;
+    return t;
+  }
+  function brightHands(on) {
+    on = !!on;
+    if (!rig || (on ? handsOn : !handsSwapped)) return;
+    const body = (x) => !/head/i.test(x.name || "") && !!x.map;
+    if (on && !handTex) {
+      // 体の絵(1枚)ごとに、はじめての時だけ作る。絵がまだ読みこめていなければ、次に呼ばれたときに もう一度
+      const uses = new Map();
+      let wait = false;
+      rig.model.traverse((o) => {
+        if (!o.isSkinnedMesh) return;
+        const arr = Array.isArray(o.material);
+        (arr ? o.material : [o.material]).forEach((x, mi) => {
+          if (!body(x)) return;
+          if (!(x.map.image && x.map.image.width)) return void (wait = true);
+          if (!uses.has(x.map)) uses.set(x.map, []);
+          uses.get(x.map).push([o, arr ? mi : -1]);
+        });
+      });
+      if (wait) return;
+      handTex = new Map();
+      for (const [map, list] of uses) {
+        const t = gloveMap(list, map);
+        if (t) handTex.set(map, t);
+      }
+    }
+    rig.model.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      const u = o.userData;
+      if (on) {
+        // 差しかえる材質は、はじめての時だけ作る(2回目からは使い回す)。手の絵がない部分は null で、差しかえない
+        if (u.handOut === undefined) {
+          const arr = Array.isArray(o.material);
+          let any = false;
+          const out = (arr ? o.material : [o.material]).map((x) => {
+            const t = body(x) && handTex.get(x.map);
+            if (!t) return x;
+            any = true;
+            const h = x.clone();
+            h.map = t;
+            return h;
+          });
+          u.handOut = any ? (arr ? out : out[0]) : null;
+        }
+        if (u.handOut && o.material !== u.handOut) (u.handMat = o.material), (o.material = u.handOut), (handsSwapped = true);
+      } else if (u.handMat) {
+        o.material = u.handMat;
+        u.handMat = null;
+      }
+    });
+    if (!on) handsSwapped = false;
+    handsOn = on;
+  }
   // 自転車の寸法(BB を原点に、前が+x・上が+y。ハンドルの付け根 barClamp など)
   const fitBike = () => (state && state.fit ? state.fit.bike : null);
 
@@ -4384,8 +4503,9 @@ const View3D = (() => {
     if (!rig || !root || !cloneFn) return null;
     const THREE = T();
     // 一人称の視点で自分の頭を隠している間でも、ほかの選手の頭は見えるように、作る間だけ元の材質に戻す
-    const hid = headHid;
+    const hid = headHid, hb = handsOn || handsSwapped;
     if (hid) hideHead(false);
+    if (hb) brightHands(false);
     const sv = { root, bikeGroup, riderGroup, groups, riderParts, state, crank: anim.crank, rigParent: rig.root.parent, rigScale: rig.model.scale.x, rigVis: rig.root.visible };
     const out = new THREE.Group();
     const inner = new THREE.Group();
@@ -4443,6 +4563,7 @@ const View3D = (() => {
       rig.root.visible = sv.rigVis;
       if (state && root) updateRider();
       if (hid) hideHead(true);
+      if (hb) brightHands(true);
     }
     return res;
   }
@@ -4453,5 +4574,5 @@ const View3D = (() => {
     if (renderer) renderer.dispose();
   }
 
-  return { hold, setPhotoBike, bikeObj: () => bikeGroup, headless, bakeRider, eyeWorld, hideHead, fitBike, tick, poseAt, hasRig, wheelRadius, partIcons, setScan, updateScan, hasScan, startMovie, stopMovie, partBox, equipFx, setPhotoreal, onClerk, waveClerk, create, setModel, setRider, setFlow, setPedaling, setExploded, highlight, clearHighlight, animateMount, setView, resize, dispose };
+  return { hold, setPhotoBike, bikeObj: () => bikeGroup, headless, bakeRider, eyeWorld, hideHead, brightHands, fitBike, tick, poseAt, hasRig, wheelRadius, partIcons, setScan, updateScan, hasScan, startMovie, stopMovie, partBox, equipFx, setPhotoreal, onClerk, waveClerk, create, setModel, setRider, setFlow, setPedaling, setExploded, highlight, clearHighlight, animateMount, setView, resize, dispose };
 })();

@@ -423,6 +423,7 @@ const Race = (() => {
   function cleanup() {
     // 一人称の視点で隠した自分の頭を戻す(次のコマで、まだ一人称ならまた隠す)
     fpHead(false);
+    fpHands(false);
     fpOn = false;
     fpV = "";
     // 速さのぶれも止める(シティデュエルへ戻ったときに残らないように)
@@ -3346,7 +3347,7 @@ const Race = (() => {
     }
     passCD = 2.5;
     const b = bikeOf(r);
-    if (typeof Overtake !== "undefined" && Overtake.pass) Overtake.pass(`${r.name}を抜いた!  いま ${rk}位 / ${R.length}`, b && b.g, C.otCtx, el && el.zone);
+    if (typeof Overtake !== "undefined" && Overtake.pass) Overtake.pass(`${r.name}を抜いた!  いま ${rk}位 / ${R.length}`, b && b.g, C.otCtx, el && [{ el: el.turn, max: 0.345 }, el.zone]);
   }
   const sideOf = (r) => r.side;
 
@@ -4456,10 +4457,16 @@ const Race = (() => {
     fpHid = on;
     if (typeof View3D !== "undefined" && View3D.hideHead) View3D.hideHead(on);
   }
+  // 一人称・ハンドルの視点の間だけ、黒いグローブを少し明るい灰色に(暗い道で、指先だけが浮いて見えないように。js/garage/view3d.js)。
+  // 絵の読みこみを待つことがあるので、毎コマ呼ぶ(変わらなければ、すぐ戻る)
+  function fpHands(on) {
+    if (typeof View3D !== "undefined" && View3D.brightHands) View3D.brightHands(on);
+  }
   function fpCam(real, s, M) {
     const v = viewOf(), cam = C.camera, g = C.me && C.me.g;
     const on = !!v && !!g && !s.done && !M.crash && !(M.spinT > 0) && !(M.dropT > 0);
     fpHead(on && v === "fp");
+    fpHands(on);
     fpOn = on;
     if (!on) {
       if (cam.near !== 0.3) (cam.near = 0.3), cam.updateProjectionMatrix();
@@ -6168,10 +6175,14 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
   function popsY() {
     const box = C && C.$("ct-pops");
     if (!box) return;
-    let top = "";
-    if (shoutT > 0 && el && el.shout) {
-      // +20: 知らせは、消えるまでに 17px ほど上へ動く(そのぶんも空ける)
-      const b = el.shout.offsetTop + el.shout.offsetHeight + 20, base = (box.offsetParent ? box.offsetParent.clientHeight : innerHeight) * 0.34 + 18;
+    let top = "", b = 0;
+    // +20: 知らせは、消えるまでに 17px ほど上へ動く(そのぶんも空ける)
+    if (shoutT > 0 && el && el.shout) b = el.shout.offsetTop + el.shout.offsetHeight + 20;
+    // 追い抜きの「OVERTAKE!」の見出しが、カーブの知らせを避けて下がっているときも、その下へ(js/overtake.js)
+    const ob = typeof Overtake !== "undefined" && Overtake.headBottom ? Overtake.headBottom() : 0;
+    if (ob) b = Math.max(b, ob + 20);
+    if (b) {
+      const base = (box.offsetParent ? box.offsetParent.clientHeight : innerHeight) * 0.34 + 18;
       if (b > base) top = Math.round(b) + "px";
     }
     if (box.style.top !== top) box.style.top = top;
@@ -6201,7 +6212,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     const box = C && C.$("ct-pops");
     if (!box) return;
     // 大きな文字が出ている間は、その下に出す。文字が消えたあとは、前の知らせが残っていない時に、もとの高さへ戻す(出ている知らせを、途中で動かさない)
-    if (shoutT > 0 || !box.children.length) popsY();
+    if (shoutT > 0 || !box.children.length || (typeof Overtake !== "undefined" && Overtake.head && Overtake.head())) popsY();
     const d = document.createElement("div");
     d.className = "ct-pop";
     d.textContent = text;

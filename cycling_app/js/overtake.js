@@ -13,7 +13,11 @@ const Overtake = (() => {
   let st = null; // 今の演出 { side:"you"/"opp", t, roll, flinch:[obj], ... }
   let arm = { behind: false, ahead: false, lastYou: -1e9, lastOpp: -1e9, ride: null, prevGap: null };
   let cv = null, g = null, cvT = null, gT = null, trail = null, hist = [];
-  let hidEl = null; // 見出しの間だけかくしている、ほかの表示(pass の avoid)
+  let hidEls = []; // 見出しの間だけかくしている、ほかの表示(pass の avoid)
+  const unhide = () => {
+    for (const e of hidEls) e.style.visibility = "";
+    hidEls = [];
+  };
   let nFrame = 0;
   let slow = 1; // 試験用: 演出の時間の進み方(スクリーンショットを順に撮るとき小さくする)
   const reduce = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -94,20 +98,26 @@ const Overtake = (() => {
     const out = a > 0.8 ? (a - 0.8) / 0.2 : 0;
     const fs = Math.min(W * (you ? 0.13 : 0.09), H * 0.11) * (sm ? 0.56 : 1);
     const slide = (1 - ease) * W * 0.6 * (you ? 1 : -1) - out * W * 0.4 * (you ? -1 : 1);
-    // 見出しの高さ(画面の高さに対する割合。文字のまん中)は、出すときに一度だけ決める。
-    // 同じ場所にほかの表示(avoid: レースの「区間スプリント」の秒数)が出ていたら、そのすぐ下へ。
-    // 下げすぎると前を走る選手にかかるので、入らない小さな画面では、見出しの間だけその表示をかくす(文字どうしを重ねない)
-    if (st.byK == null) {
-      st.byK = sm ? 0.255 : 0.3;
-      const av = st.avoid && st.avoid.isConnected && !st.avoid.hidden ? st.avoid.getBoundingClientRect() : null;
-      if (av && av.height > 0 && av.bottom * dpr > H * st.byK - fs * 0.62 && av.top * dpr < H * st.byK + fs * 1.33) {
-        const need = ((av.bottom + 4) * dpr + fs * 0.62) / H;
-        if (need <= 0.305) st.byK = need;
-        else (hidEl = st.avoid), (hidEl.style.visibility = "hidden");
-      }
+    // 見出しの高さ(画面の高さに対する割合。文字のまん中)。同じ場所にほかの表示(avoid: レースのカーブの知らせ・「区間スプリント」の秒数)が
+    // 出ていたら、そのすぐ下へ。見出しの間に あとから出てきた表示にも合わせて、なめらかに下げる(下へだけ。上下に揺れないように)。
+    // 下げすぎると前を走る選手にかかるので、下げるのは max まで(ふつう 0.305。カーブの知らせは かくしたくないので、もう少し下まで)。
+    // それでも入らない表示は、見出しの間だけかくす(文字どうしを重ねない)。avoid の1つずつは、表示か { el: 表示, max }
+    if (st.byT == null) st.byT = sm ? 0.255 : 0.3;
+    for (const a of st.avoid || []) {
+      const e = a.el || a, lim = a.max || 0.305;
+      if (!e.isConnected || e.hidden || hidEls.includes(e)) continue;
+      const av = e.getBoundingClientRect();
+      if (!(av.height > 0) || av.bottom * dpr <= H * st.byT - fs * 0.62 || av.top * dpr >= H * st.byT + fs * 1.33) continue;
+      const need = ((av.bottom + 4) * dpr + fs * 0.62) / H;
+      if (need <= lim) st.byT = need;
+      else hidEls.push(e), (e.style.visibility = "hidden");
     }
-    // 見出しの板は、文字が入る高さだけ(by: 見出しの文字のまん中の高さ)
+    if (st.byK == null) st.byK = st.byT;
+    else st.byK += (st.byT - st.byK) * Math.min(1, Math.max(0, st.t - st.byAt) * 14);
+    st.byAt = st.t;
+    // 見出しの板は、文字が入る高さだけ(by: 見出しの文字のまん中の高さ)。hb: 見出しの帯の下のはし(CSS の px。レースの小さな知らせを、この下へ)
     const by = H * st.byK, y0 = Math.max(0, Math.floor(by - fs * 0.8)), bh = Math.ceil(fs * 2.5);
+    st.hb = (by + fs * 1.4) / dpr;
     if (cvT.width !== W || cvT.height !== bh) (cvT.width = W), (cvT.height = bh);
     const top = (y0 / dpr).toFixed(1) + "px", hh = (bh / dpr).toFixed(1) + "px";
     if (cvT.style.top !== top) cvT.style.top = top;
@@ -327,20 +337,20 @@ const Overtake = (() => {
         if (m.ring.material.opacity != null) m.ring.material.opacity = 0.7 * (1 - 0.75 * f);
       }
     } else if (el && el.style.transform) el.style.transform = "";
-    if (!st && hidEl) (hidEl.style.visibility = ""), (hidEl = null);
+    if (!st && hidEls.length) unhide();
     if (st || (cv && cv.dataset.on)) {
       draw2d(k, ctx);
       if (cv) cv.dataset.on = st ? "1" : "";
     }
   }
   // ほかの選手(レース・モードの js/race.js)を抜いたとき: 小さめの見出しと、風の筋・ズーム(モンスターはひるまない)
-  // sub: 見出しの下の文。obj: 抜いた相手の3Dの物(カメラを傾ける向き)。avoid: 見出しと同じ場所に出る、ほかの表示(重ねない)
+  // sub: 見出しの下の文。obj: 抜いた相手の3Dの物(カメラを傾ける向き)。avoid: 見出しと同じ場所に出る、ほかの表示(1つか配列。重ねない)
   function pass(sub, obj, ctx, avoid) {
     const s = ctx.sim;
     if (!s || st) return;
     if (s.speedX >= 5 || reduce()) return ctx.banner && ctx.banner(sub, 1.4);
     const R = Math.random;
-    st = { side: "you", t: 0, lite: false, small: true, sub, avoid: avoid || null, clean: chk(ctx, "ct-clean", false), roll: 0, mons: [], lines: Array.from({ length: 90 }, () => ({ a: R() * Math.PI * 2, r: R(), w: 1 + R() * 3, al: 0.35 + R() * 0.45, c: R() < 0.4, ph: R() * 6 })) };
+    st = { side: "you", t: 0, lite: false, small: true, sub, avoid: [].concat(avoid || []).filter((a) => a && (a.el || a.nodeType)), clean: chk(ctx, "ct-clean", false), roll: 0, mons: [], lines: Array.from({ length: 90 }, () => ({ a: R() * Math.PI * 2, r: R(), w: 1 + R() * 3, al: 0.35 + R() * 0.45, c: R() < 0.4, ph: R() * 6 })) };
     const p = hist[0];
     if (p && obj) st.roll = (obj.position.x - p.x) * -p.tz + (obj.position.z - p.z) * p.tx >= 0 ? 0.6 : -0.6;
     if (ctx.sfx) ctx.sfx("whoosh", 0, st.roll > 0 ? -1 : 1), ctx.sfx("sweep", 0.12);
@@ -349,13 +359,13 @@ const Overtake = (() => {
   function hush() {
     if (!st) return;
     st.quiet = true;
-    if (hidEl) (hidEl.style.visibility = ""), (hidEl = null);
+    unhide();
   }
   // 試しに鳴らす(開発用): Overtake.test("you")
   function test(side, ctx) {
     fire(side || "you", ctx);
   }
-  return { frame, test, pass, hush, active: () => !!st, head: () => !!st && !st.quiet, slow: (k) => (slow = k), seek: (t) => st && (st.t = t), dbg: () => ({ behind: arm.behind, ahead: arm.ahead, prevGap: arm.prevGap, h: hist.length, n: nFrame }) };
+  return { frame, test, pass, hush, active: () => !!st, head: () => !!st && !st.quiet, headBottom: () => (st && !st.quiet && st.hb) || 0, slow: (k) => (slow = k), seek: (t) => st && (st.t = t), dbg: () => ({ behind: arm.behind, ahead: arm.ahead, prevGap: arm.prevGap, h: hist.length, n: nFrame }) };
 })();
 
 if (typeof module !== "undefined") module.exports = Overtake;
