@@ -2692,7 +2692,7 @@ const City = (() => {
       beam.visible = false;
       beam.userData.sign = true;
       group.add(beam);
-      info.lms.push({ name: lm.name, icon: lm.icon, x: q[0], z: q[1], along: d.along, big: lm.big, sp, beam });
+      info.lms.push({ name: lm.name, icon: lm.icon, x: q[0], z: q[1], along: d.along, big: lm.big, sp, beam, hgt, by: H(q[0], q[1]) });
     }
     group.userData.info = info;
     return group;
@@ -3058,7 +3058,78 @@ const City = (() => {
     const k = lm.big ? 0.34 : 0.25;
     sp.scale.set(k, k / 4, 1);
     sp.renderOrder = 5;
+    sp.userData.wf = w / 512; // 絵の中の札の幅(左右の透明な所を除く)。重なりの判定に使う
     return sp;
+  }
+  // 目印の看板の重なり: 近い施設が2つあると、遠くから見たとき画面の上で札が重なって読めなかった(札は画面の上で同じ大きさで、いつも いちばん手前に描くため)。
+  // カメラから遠い札から順に置き、先に置いた札と重なるときは、そのすぐ上へずらす(なめらかに動かす)。
+  // 近い札は画面の上で上にあるので、少し押し上げるだけで重ならなくなり、離れていけば そのまま元の所へもどる(遠い札が近い札を飛びこえない)。
+  // 3段より上へ行くほど こみあうときは、ずらさずに、うすくする。
+  // 札の下の光の柱は、ずらした分だけ上へのばす(どの施設の札か分かるように)
+  const SGN = { v: null, L: [], P: [] };
+  const SGN_H = 100 / 128, SGN_STEP = 0.9; // 札の高さ(絵の高さに対して)・1段ずらす高さ(絵の高さに対して。札 + すきま)
+  function signFx(real) {
+    if (!camera) return;
+    const L = SGN.L, P = SGN.P;
+    L.length = 0;
+    for (const t of tiles.values()) {
+      const inf = t.state === "ok" && t.group && t.group.userData.info;
+      for (const lm of (inf && inf.lms) || []) {
+        if (!lm.sp.visible) continue;
+        // 同じ施設の札が、となりのタイルにも入っていることがある(地図のタイルのふちの重なり。前は同じ所に何枚も重ねて描いていた)。
+        // 1枚だけ残す(残りは、ここで毎コマ隠す。whereAmI が出し直しても、描く前に隠れる)
+        let dup = false;
+        for (const o of L) if (o.name === lm.name && Math.abs(o.x - lm.x) < 30 && Math.abs(o.z - lm.z) < 30) dup = true;
+        if (dup) lm.sp.visible = lm.beam.visible = false;
+        else L.push(lm);
+      }
+    }
+    if (!L.length) return;
+    const v = SGN.v || (SGN.v = new (T().Vector3)());
+    camera.updateMatrixWorld();
+    const tv = Math.tan((camera.fov * Math.PI) / 360), asp = camera.aspect || 1;
+    // 画面の上の札の四角(-1〜1 の座標。札は画面の上で同じ大きさなので、幅と高さは遠さによらない)
+    for (const lm of L) {
+      const sp = lm.sp;
+      v.copy(sp.position).applyMatrix4(camera.matrixWorldInverse);
+      const z = -v.z, u = lm;
+      u.dz = z; // 画面の奥行き(lm.z は地図の上の位置なので、上書きしない)
+      if (!(z > 0.5)) continue;
+      u.sx = v.x / (z * tv * asp);
+      u.sy = v.y / (z * tv);
+      u.hw = (sp.scale.x * (sp.userData.wf || 1)) / (2 * tv * asp);
+      u.hh = (sp.scale.y * SGN_H) / (2 * tv);
+      u.st = (sp.scale.y * SGN_STEP) / tv;
+      u.gp = (sp.scale.y * (SGN_STEP - SGN_H)) / tv; // 積んだ札と札の すきま(同じ大きさの札なら、ちょうど1段)
+    }
+    L.sort((a, b) => b.dz - a.dz);
+    let np = 0;
+    for (const lm of L) {
+      if (!(lm.dz > 0.5)) continue;
+      let y = lm.sy, hit = true;
+      for (let k = 0; k < 5 && hit; k++) {
+        hit = false;
+        for (let i = 0; i < np; i++) {
+          const q = P[i];
+          if (Math.abs(lm.sx - q.x) < (lm.hw + q.hw) * 0.98 && Math.abs(y - q.y) < (lm.hh + q.hh) * 0.98) (y = Math.max(y, q.y + q.hh + lm.hh + lm.gp)), (hit = true);
+        }
+      }
+      let n = (y - lm.sy) / lm.st; // ずらす段(札1枚 + すきま = 1段)
+      const crowd = hit || n > 3;
+      if (crowd) n = 0;
+      if (!P[np]) P[np] = {};
+      Object.assign(P[np++], { x: lm.sx, y: lm.sy + n * lm.st, hw: lm.hw, hh: lm.hh });
+      const sp = lm.sp, ud = sp.userData;
+      ud.lift = ud.lift == null ? n : ud.lift + (n - ud.lift) * Math.min(1, real * 8);
+      if (Math.abs(ud.lift - n) < 0.002) ud.lift = n;
+      sp.center.y = 0.5 - ud.lift * SGN_STEP;
+      const op = crowd ? 0.4 : 1;
+      if (sp.material.opacity !== op) sp.material.opacity = op;
+      // 光の柱: 地面から、ずらした札の高さまで(ずらす高さは、画面の上の高さ × 遠さ)
+      const top = lm.hgt + ud.lift * SGN_STEP * sp.scale.y * lm.dz;
+      lm.beam.scale.y = top / lm.hgt;
+      lm.beam.position.y = lm.by + top / 2;
+    }
   }
   // いまいる場所: 区・町名・道の名前・近くの目印
   function whereAmI() {
@@ -3092,6 +3163,10 @@ const City = (() => {
         lm.sp.visible = lm.beam.visible = near;
         if (lm.said || Math.abs(lm.along - sim.along) > 90) continue;
         lm.said = true;
+        // となりのタイルにも同じ施設がある(地図のタイルのふちの重なり)ときは、1回だけ知らせる
+        const sk = lm.name + "@" + Math.round(lm.along / 10);
+        if ((whereAmI.said || (whereAmI.said = new Set())).has(sk)) continue;
+        whereAmI.said.add(sk);
         const el = $("ct-near");
         el.textContent = `${lm.icon} ${lm.name} 付近`;
         el.hidden = false;
@@ -16003,6 +16078,9 @@ void main() {
     restart: () => {
       Object.assign(sim, { t: 0, aft: 0, along: 0, v: 0, rAlong: 0, rV: 0, pedal: false, brake: false, sprint: false, stamina: 1, done: false, paused: false, cad: 0, camPos: null });
       $("ct-result").hidden = true;
+      // 目印の「〇〇 付近」の知らせを、もう一度の走りでも出せるように戻す
+      if (whereAmI.said) whereAmI.said.clear();
+      for (const t of tiles.values()) for (const lm of (t.group && t.group.userData.info && t.group.userData.info.lms) || []) lm.said = false;
       Bgm.heat(false);
       if ($("ct-bgm").checked) Bgm.start(), rideSound(true);
     },
@@ -16195,6 +16273,7 @@ void main() {
     }
     camera.lookAt(look);
     camera.updateProjectionMatrix();
+    if (!WD) signFx(real); // 目印の看板が画面の上で重ならないように(カメラを決めたあと)
     // レース・モード: ほかの選手・カプセル・ブーストレーン・アイテムの見た目と表示(ダッシュ中は視野を広げる)
     if (raceOn()) Race.frame(real, p);
     // ライバルを抜き去ったときの演出(js/overtake.js)。カメラを決めたあと・描く前に

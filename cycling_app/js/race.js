@@ -4182,7 +4182,7 @@ const Race = (() => {
     cdHud();
     overlay(real, bk * (1 - jumpW)); // 横から見ている間(ジャンプ)は、速さの線を出さない(線は、後ろから見る形に合わせてある)
     if (hitFlash > 0) hitFlash = Math.max(0, hitFlash - fr * 0.9);
-    if ((hudT += real) > 0.1) (hudT = 0), hud(s);
+    if ((hudT += real) > 0.1) (hudT = 0), hud(s), s.done && resLive();
   }
   // 名札の重なり(集団のとき): カメラに近い選手の名札から順に置き、先に置いた名札と画面の上で重なるときは、上へずらす(3段まで。なめらかに動かす)。
   // 遠い名札は小さく・うすく(はっきり読めるのは近くの人)。ずらしても重なるときは、うすくする
@@ -5840,6 +5840,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
 .rc-res tr.p2 td:first-child{color:#d9e2ee}
 .rc-res tr.p3 td:first-child{color:#e8a36a}
 .rc-res tr.me td:first-child{color:#1a0d00}
+.rc-res tr.nf td{animation:rc-nf 1.4s ease-out}
+@keyframes rc-nf{0%{background:rgba(255,214,90,.42)}100%{background:rgba(255,255,255,.05)}}
 /* ゴールの画面(レース): 間をおいて出る(ゴールの瞬間と、線をこえて流していく所が見えるように。「FINISH!」の大きな文字が消えてから)。大きな順位(1位 金・2位 銀・3位 銅)・自分の走りの数・レースの色のボタン */
 .ct-result.rc-ron{animation:rc-rbg .5s 1.7s both}
 @keyframes rc-rbg{0%{background:rgba(4,6,10,0)}100%{background:rgba(4,6,10,.7)}}
@@ -5873,7 +5875,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
 /* 大きな画面では、箱ごと大きくする(計器や順位表と同じくらいの見え方に) */
 @media (min-width:1600px) and (min-height:900px){.ct-res-box.rc-rbox{zoom:1.25}}
 @media (min-width:2200px) and (min-height:1200px){.ct-res-box.rc-rbox{zoom:1.6}}
-@media (prefers-reduced-motion:reduce){.ct-result.rc-ron,.ct-res-box.rc-rbox{animation-duration:.01s;animation-delay:0s}}
+@media (prefers-reduced-motion:reduce){.ct-result.rc-ron,.ct-res-box.rc-rbox,.rc-res tr.nf td{animation-duration:.01s;animation-delay:0s}}
 `;
     document.head.appendChild(st);
   }
@@ -6221,7 +6223,37 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     while (box.children.length > 4) box.firstElementChild.remove();
     setTimeout(() => d.remove(), 1400);
   }
-  // ゴールの画面(自分がゴールした時点で、まだ走っている人は今の位置の順)。{ rank, dnf, ko, title, html }
+  // ゴールの画面の順位表の1行。右の欄は、ゴールした人はタイム・まだ走っている人は残りの距離・脱落は「脱落」
+  const resT = (r, t0, L) => (r.dnf ? "脱落" : r.done ? fmtT(Math.max(0, r.ft - t0)) : `あと${Math.max(0, L - r.along).toFixed(0)}m`);
+  const resRow = (r, i, M, t0, L) =>
+    `<tr class="${r === M ? "me" : ""}${r.dnf ? " dnf" : ""} p${i + 1}"><td>${r.dnf ? "−" : i + 1 + "位"}</td><td><i style="background:${r.css}"></i>${esc(r.kind === "rival" ? short(r.name) : r.name)}${r.nKO ? `<small class="ko">倒した ${r.nKO}</small>` : ""}</td><td>${resT(r, t0, L)}</td></tr>`;
+  // 表の並びのしるし(だれが何番目か・脱落・倒した数)。これが変わったら、表を作り直す
+  const resKey = (list) => list.map((r) => R.indexOf(r) + (r.dnf ? "x" : "") + "k" + (r.nKO || 0)).join(",");
+  let resOrd = "";
+  // 自分がゴールしたあとも、レースは続く。結果の画面の順位表を、いまの順位・残りの距離・タイムに書き直す(hud() と同じ 0.1秒ごと)。
+  // 前は、ゴールした瞬間の表のままで、あとからゴールした人も「あと37m」のままだった。新しくゴールした人の行は、少し光らせる
+  function resLive() {
+    const box = C && C.$ ? C.$("ct-result") : null,
+      tb = box && !box.hidden ? box.querySelector("table.rc-res") : null;
+    if (!tb) return;
+    const list = R.slice().sort(byRank), M = R[0], t0 = goAt || 0, L = C.routeLen(), ord = resKey(list);
+    if (ord !== resOrd) {
+      // 並びが変わった(まだ走っている人どうしが入れかわった・脱落した): 表を作り直す
+      resOrd = ord;
+      tb.innerHTML = list.map((r, i) => resRow(r, i, M, t0, L)).join("");
+      return;
+    }
+    // 並びは同じ: 右の欄の文字だけ書きかえる(行の光り方を途中で切らない)
+    const trs = tb.rows;
+    for (let i = 0; i < list.length && i < trs.length; i++) {
+      const r = list[i], td = trs[i].cells[2], tx = resT(r, t0, L);
+      if (!td || td.textContent === tx) continue;
+      const fin = r.done && td.textContent.startsWith("あと");
+      td.textContent = tx;
+      if (fin) trs[i].classList.remove("nf"), void trs[i].offsetWidth, trs[i].classList.add("nf");
+    }
+  }
+  // ゴールの画面(自分がゴールした時点で、まだ走っている人は今の位置の順。そのあとは resLive が書き直す)。{ rank, dnf, ko, title, html }
   // html: 大きな順位とタイム → 順位表 → 自分の走りの数(平均・最高の速さ、抜いた回数、当てた回数、倒した人数、残りのハート)
   function result() {
     if (!on || !R.length) return null;
@@ -6230,13 +6262,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     finished(M, s.t);
     const list = R.slice().sort(byRank);
     const L = C.routeLen();
-    const rows2 = list
-      .map((r, i) => {
-        const t = r.dnf ? "脱落" : r.done ? fmtT(Math.max(0, r.ft - t0)) : `あと${Math.max(0, L - r.along).toFixed(0)}m`;
-        const ko = r.nKO ? `<small class="ko">倒した ${r.nKO}</small>` : "";
-        return `<tr class="${r === M ? "me" : ""}${r.dnf ? " dnf" : ""} p${i + 1}"><td>${r.dnf ? "−" : i + 1 + "位"}</td><td><i style="background:${r.css}"></i>${esc(r.kind === "rival" ? short(r.name) : r.name)}${ko}</td><td>${t}</td></tr>`;
-      })
-      .join("");
+    resOrd = resKey(list);
+    const rows2 = list.map((r, i) => resRow(r, i, M, t0, L)).join("");
     const my = list.indexOf(M) + 1, kos = M.nKO ? ` ・ 倒した ${M.nKO}人` : "";
     if (el) el.cd.hidden = true;
     const rt = Math.max(0, M.ft - t0), dnf = !!M.dnf;
