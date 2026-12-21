@@ -4146,7 +4146,6 @@ const Race = (() => {
     drawCarry(t, fr);
     drawFires(s, t, fr);
     if (hzOn()) Hazard.frame(s, fr);
-    drawGuts();
     drawNums(t);
     drawClouds(fr);
     drawFx2(fr);
@@ -4170,6 +4169,7 @@ const Race = (() => {
     }
     blurFx(real, s, M);
     tagFx(real);
+    drawGuts(); // ガッツのバーは、名札を置いたあと(上がった名札に合わせる)
     trail(p, bk, t);
     // R を押し続けたら、やり直し(0.6秒)
     if (el && el.rst) {
@@ -4184,8 +4184,9 @@ const Race = (() => {
     if (hitFlash > 0) hitFlash = Math.max(0, hitFlash - fr * 0.9);
     if ((hudT += real) > 0.1) (hudT = 0), hud(s), s.done && resLive();
   }
-  // 名札の重なり(集団のとき): カメラに近い選手の名札から順に置き、先に置いた名札と画面の上で重なるときは、上へずらす(3段まで。なめらかに動かす)。
-  // 遠い名札は小さく・うすく(はっきり読めるのは近くの人)。ずらしても重なるときは、うすくする
+  // 名札の重なり(集団のとき): カメラに近い選手の名札から順に置き、先に置いた名札と画面の上で重なるときは、そのすぐ上へずらす(なめらかに動かす)。
+  // 前は自分の名札の高さずつ3段までだったので、遠くの小さな名札は、近くの大きな名札をこえられずに、うすくなって重なったままだった。
+  // 遠い名札は小さく・うすく(はっきり読めるのは近くの人)。こみあって上げすぎになる名札は、なめらかに消す(近くの名札の上に重ねて残さない)
   const TAG = { y: 2.15, w: 2.4, h: 0.6 };
   function tagFx(real) {
     const cam = C.camera, THREE = C.THREE;
@@ -4202,28 +4203,36 @@ const Race = (() => {
       const z = -v.z;
       if (!(z > 0.5)) continue;
       const far = Math.max(0, Math.min(1, (z - 25) / 55)), k = 1 - 0.35 * far;
-      L.push({ tg, z, k, a: 1 - 0.45 * far, x: v.x / (z * tv * asp), y: v.y / (z * tv), hw: (TAG.w * k) / (2 * z * tv * asp), hh: (TAG.h * k) / (2 * z * tv), st: (TAG.h * k + 0.12) / (z * tv) });
+      L.push({ tg, z, k, a: 1 - 0.45 * far, x: v.x / (z * tv * asp), y: v.y / (z * tv), hw: (TAG.w * k) / (2 * z * tv * asp), hh: (TAG.h * k) / (2 * z * tv), gp: 0.12 / (z * tv) });
     }
     L.sort((a, b) => a.z - b.z);
     let np = 0;
     for (const t of L) {
-      let n = 0, hit = true;
-      for (; n < 4 && hit; n++) {
+      let y = t.y, hit = true;
+      for (let k = 0; k < 6 && hit; k++) {
         hit = false;
-        const cy = t.y + n * t.st;
-        for (let i = 0; i < np && !hit; i++) {
+        for (let i = 0; i < np; i++) {
           const q = P[i];
-          hit = Math.abs(t.x - q.x) < (t.hw + q.hw) * 0.94 && Math.abs(cy - q.y) < (t.hh + q.hh) * 0.96;
+          // すきま q.gp: 下の名札の上には、ガッツのバーが乗る(drawGuts)
+          if (Math.abs(t.x - q.x) < (t.hw + q.hw) * 0.94 && Math.abs(y - q.y) < (t.hh + q.hh) * 0.96) (y = Math.max(y, q.y + q.hh + q.gp + t.hh)), (hit = true);
         }
       }
-      n = hit ? 0 : n - 1; // 3段ずらしても重なるときは、ずらさずに、うすくする
-      if (!P[np]) P[np] = {};
-      Object.assign(P[np++], { x: t.x, y: t.y + n * t.st, hw: t.hw, hh: t.hh });
-      const u = t.tg.userData, lift = n * (TAG.h * t.k + 0.12);
-      u.lift = u.lift == null ? lift : u.lift + (lift - u.lift) * Math.min(1, real * 8);
+      // 置けない名札(上げすぎ = 画面の高さの1/5より上・画面の上のアイテムの箱の高さ(上から約19%)まで上がる)は、なめらかに消す。
+      // 前は うすくして その場に残していたので、近くの読みたい名札の上に重なっていた。消した名札は、あとの名札の じゃまにしない
+      const crowd = hit || y - t.y > 0.4 || (y > t.y && y + t.hh > 0.62);
+      if (!crowd) {
+        if (!P[np]) P[np] = {};
+        Object.assign(P[np++], { x: t.x, y, hw: t.hw, hh: t.hh, gp: t.gp });
+      }
+      const u = t.tg.userData, lift = (y - t.y) * t.z * tv; // 画面の上でずらす高さを、その選手の遠さでの高さ(m)に直す
+      // 消えていく間は、いまの高さのまま(下へもどりながら消えると、ほかの名札の上を横切る)
+      if (u.lift == null) u.lift = crowd ? 0 : lift;
+      else if (!crowd) u.lift += (lift - u.lift) * Math.min(1, real * 8);
       t.tg.position.y = TAG.y + u.lift;
       t.tg.scale.set(TAG.w * t.k, TAG.h * t.k, 1);
-      t.tg.material.opacity = t.a * (hit ? 0.55 : 1);
+      const op = crowd ? 0 : t.a;
+      u.op = u.op == null ? op : Math.abs(u.op - op) < 0.01 ? op : u.op + (op - u.op) * Math.min(1, real * 8);
+      t.tg.material.opacity = u.op;
     }
   }
   // 速さのぶれ(js/post.js。きれいな絵づくりが入のときだけ働く): 速いほど画面のはしが流れる。ダッシュ・峠おろし・アシスト列車でさらに強く。
@@ -5167,6 +5176,8 @@ const Race = (() => {
     sp.material.map.needsUpdate = true;
   }
   // ガッツのバー(名札のすぐ上)。近くの選手だけ。自分は計器に出す。下地・減った分(白)・残り(緑 → 黄 → 赤。当たった瞬間は白く光る)
+  // 名札が重なりをよけて上がったときも、いっしょに上がる(前は 2.45m のままで、上がった名札の名前の上にかぶっていた)。名札の大きさにも合わせる。
+  // 名札を置いたあと(tagFx のあと)に呼ぶ
   function drawGuts() {
     let n = 0;
     const q = C.camera.quaternion, s = C.sim;
@@ -5179,19 +5190,28 @@ const Race = (() => {
       if (r.gut >= GUT0 && r.gutLag >= GUT0 - 0.5) continue; // 満タンの人には出さない(減った人だけ)
       const b = bikeOf(r);
       if (!b || !b.g.visible) continue;
-      const p = b.g.position, W = 2.3, y = p.y + 2.45, f = Math.max(0, r.gut / GUT0), lg = Math.max(f, r.gutLag / GUT0);
-      G.s3.set(W + 0.07, 0.13, 1);
-      G.v3.set(p.x, y, p.z);
+      const tg = r.kind === "rival" ? G.rtag : r.tag, f = Math.max(0, r.gut / GUT0), lg = Math.max(f, r.gutLag / GUT0);
+      let px = b.g.position.x, pz = b.g.position.z, y = b.g.position.y + 2.45, kb = 1;
+      if (tg && tg.isSprite) {
+        if (!tg.visible || tg.material.opacity < 0.3) continue; // バーは名札につくもの: 名札が出ていない・消えかけのときは出さない(バーだけ宙に浮かないように)
+        // 名札の札(絵の上下の透明な所を除く)の上のふちの、すぐ上
+        tg.getWorldPosition(G.v3);
+        kb = tg.scale.x / TAG.w;
+        (px = G.v3.x), (pz = G.v3.z), (y = G.v3.y + tg.scale.y * 0.375 + 0.075 * kb);
+      }
+      const W = 2.3 * kb;
+      G.s3.set(W + 0.07 * kb, 0.13 * kb, 1);
+      G.v3.set(px, y, pz);
       G.m4.compose(G.v3, q, G.s3);
       G.gbBg.setMatrixAt(n, G.m4);
       let off = (-W * (1 - lg)) / 2;
-      G.s3.set(Math.max(0.001, W * lg), 0.075, 1);
-      G.v3.set(p.x + rx * off, y + ry * off, p.z + rz * off);
+      G.s3.set(Math.max(0.001, W * lg), 0.075 * kb, 1);
+      G.v3.set(px + rx * off, y + ry * off, pz + rz * off);
       G.m4.compose(G.v3, q, G.s3);
       G.gbLag.setMatrixAt(n, G.m4);
       off = (-W * (1 - f)) / 2;
-      G.s3.set(Math.max(0.001, W * f), 0.075, 1);
-      G.v3.set(p.x + rx * off, y + ry * off, p.z + rz * off);
+      G.s3.set(Math.max(0.001, W * f), 0.075 * kb, 1);
+      G.v3.set(px + rx * off, y + ry * off, pz + rz * off);
       G.m4.compose(G.v3, q, G.s3);
       G.gbFill.setMatrixAt(n, G.m4);
       if (r.gutHold > 0.38) G.col.setRGB(1.8, 1.8, 1.8);
