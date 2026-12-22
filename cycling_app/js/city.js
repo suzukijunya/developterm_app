@@ -12959,7 +12959,10 @@ const City = (() => {
       const bones = sk.skeleton.bones.map((b) => b.name || "");
       // 2通りの向き(テクスチャの上下)で塗って、ジャージの所がテクスチャの黒い生地に重なる方を使う
       // ジャージの胴の部分(テクスチャの上でつながった1つの島)の下の方は、腰の骨が強いのでパンツに分かれてしまう。
-      // つながった島ごとに、ジャージが多い島は、島じゅうをジャージにする(すそがギザギザに黒く残らないように)
+      // つながった島ごとに、ジャージが多い島は、島じゅうをジャージにする(すそがギザギザに黒く残らないように)。
+      // 太ももの島(パンツが9割より多い島)の上のふちにも、背骨の骨が強い三角形が1列まじっていて、ジャージの色の歯が
+      // 腰のまわりにギザギザに並んでいた。そういう島のジャージの三角形は、パンツにする(すそは、胴の島と太ももの島の
+      // つなぎ目になる。腰をひとまわりする、なめらかな線)
       const islands = (mi, names) => {
         const par = new Int32Array(uv.count).map((_, i) => i);
         const find = (x) => {
@@ -12980,14 +12983,16 @@ const City = (() => {
           }
         const sum = new Map();
         for (const [a, k, ar] of tri) {
-          const rt = find(a), e = sum.get(rt) || [0, 0];
+          const rt = find(a), e = sum.get(rt) || [0, 0, 0];
           e[0] += ar;
           if (k === 1) e[1] += ar;
+          if (k === 2) e[2] += ar;
           sum.set(rt, e);
         }
+        // 1 = ジャージの島・2 = パンツの島・0 = どちらでもない(腕の島は、ジャージの袖と素肌と手で、そのまま)
         return (v) => {
           const e = sum.get(find(v));
-          return !!e && e[1] > e[0] * 0.5;
+          return !e ? 0 : e[1] > e[0] * 0.5 ? 1 : e[2] > 0 && e[2] > (e[1] + e[2]) * 0.9 ? 2 : 0;
         };
       };
       // 顔の絵に描いた襟(首のまわりのジャージ)は、首や顔の骨の三角形にもかかる。体の上の高さ(モデルの寸法: cm・上が+z)が
@@ -13005,7 +13010,7 @@ const City = (() => {
         return z < h + 0.4 && z < 157;
       };
       const paint = (mi, kind, flip) => {
-        const names = bones.map(kind), jerseyIsland = islands(mi, names);
+        const names = bones.map(kind), island = islands(mi, names);
         const cv = document.createElement("canvas");
         cv.width = cv.height = S;
         const c = cv.getContext("2d");
@@ -13023,7 +13028,7 @@ const City = (() => {
             const wv = [sw.getX(a), sw.getY(a), sw.getZ(a), sw.getW(a)], iv = [si.getX(a), si.getY(a), si.getZ(a), si.getW(a)];
             for (let k = 0; k < 4; k++) if (wv[k] > bw) (bw = wv[k]), (best = iv[k]);
             let kd = names[best] || 0;
-            if (kd === 2 && jerseyIsland(a)) kd = 1;
+            if (kd === 1 || kd === 2) kd = island(a) || kd; // ジャージの島はジャージ、パンツの島はパンツ
             if (!kd && mi === headMi && collar(a, b, d)) kd = 1;
             if (!kd) continue;
             c.fillStyle = c.strokeStyle = col[kd];

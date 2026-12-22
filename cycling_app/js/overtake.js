@@ -201,11 +201,25 @@ const Overtake = (() => {
     ctx.scene.add(grp);
     return { grp, bands, mat, scene: ctx.scene };
   }
+  // 帯は、後ろから見るための形(進む向きにのびる細い筋)。横から見る視点(ジャンプ台で飛ぶ間・ぶつかったときの横からの視点)では
+  // 長い帯になって、ほかの選手の顔や車輪の上を横切っていた。カメラの向きが、進む向きから横へそれるほど、うすくして消す
+  let fwV = null;
+  function viewK(ctx, p) {
+    const cam = ctx.camera, tl = Math.hypot(p.tx, p.tz);
+    if (!cam || !(tl > 0) || !ctx.THREE) return 1;
+    fwV = fwV || new ctx.THREE.Vector3();
+    cam.getWorldDirection(fwV);
+    const fl = Math.hypot(fwV.x, fwV.z);
+    if (fl < 0.2) return 1; // 真上から見下ろす視点は、そのまま
+    const u = Math.max(0, Math.min(1, ((fwV.x * p.tx + fwV.z * p.tz) / (fl * tl) - 0.45) / 0.35)); // 向きの差が約37°までは、もとの濃さ。約63°で消える
+    return u * u * (3 - 2 * u);
+  }
   function updTrail(ctx, p, k) {
     if (!trail || trail.scene !== ctx.scene) trail = makeTrail(ctx);
     const on = !!st && st.side === "you" && !st.lite;
     trail.grp.visible = on;
     if (!on) return;
+    k *= viewK(ctx, p);
     const n = Math.min(hist.length, TRAIL_N), cp = ctx.camera ? ctx.camera.position : null;
     const col = [0.45, 0.9, 1.0]; // 明るい道の上でも見える、白みがかった水色
     for (const b of trail.bands) {
