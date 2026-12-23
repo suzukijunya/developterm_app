@@ -4140,7 +4140,6 @@ const Race = (() => {
     drawCones(s, t);
     drawShots(s);
     drawShields(s, t);
-    drawDuel();
     // 止まっている間(見せ場の演出など)は、粒や画面の効果も止めておく
     const fr = s.paused ? 0 : real;
     drawCarry(t, fr);
@@ -4168,6 +4167,7 @@ const Race = (() => {
       shakeT = Math.max(0, shakeT - fr);
     }
     blurFx(real, s, M);
+    drawDuel(); // 競り合いのメーターも、カメラを決めたあと(ジャンプの横からの視点・ゆれのあと)
     tagFx(real);
     drawGuts(); // ガッツのバーは、名札を置いたあと(上がった名札に合わせる)
     trail(p, bk, t);
@@ -5299,24 +5299,46 @@ const Race = (() => {
       if (r.gustT > 0 && rnd() < fr * 18) emit(p.x + (rnd() - 0.5) * 0.9, p.y + 0.5 + rnd() * 1.3, p.z + (rnd() - 0.5) * 0.9, "gust", 0, 0);
     }
   }
-  // 競り合いのメーター(カメラの方を向く板)。緑 → 黄 → 赤。押された瞬間は白く光って少し大きくなる
+  // 乗り手の頭の骨(人体モデル。体の大きさ・前かがみ・立ちこぎで高さが変わる)。モデルを読みこむ前や作り直したあとは、30コマごとに探し直す
+  function headOf(b) {
+    let h = b.hdBone, o = h;
+    while (o && o !== b.g) o = o.parent;
+    if (o) return h;
+    if ((b.hdT = (b.hdT || 0) - 1) > 0) return null;
+    b.hdT = 30;
+    h = null;
+    b.g.traverse((x) => !h && x.isBone && /Head$/.test(x.name) && (h = x));
+    return (b.hdBone = h);
+  }
+  // 競り合いのメーター(カメラの方を向く板)。緑 → 黄 → 赤。押された瞬間は白く光って少し大きくなる。
+  // 頭のすぐ上(ヘルメットの少し上。名札より下)に、小さく出す。前は自転車の位置から 2.02m の高さに幅 0.95m で出していたので、
+  // カメラの近くの選手(自分も)では大きな棒が頭から離れて空に浮いて見え(名札のないガッツのバーのように見えた)、
+  // 横にならんだ2人の棒は1本につながって見えた。近い選手ほど小さく(画面の上で、8m 先のときの大きさより大きくしない)。
+  // 一人称・ハンドルの視点の自分と、カメラと自分の間(自分の後ろ)にいる選手には出さない。カメラを決めたあと(ジャンプの横からの視点・ゆれのあと)に呼ぶ
   function drawDuel() {
     let n = 0;
-    const q = C.camera.quaternion;
+    const cam = C.camera, q = cam.quaternion, cp = cam.position, mp = C.me.g.position;
     G.v3.set(1, 0, 0).applyQuaternion(q);
-    const rx = G.v3.x, ry = G.v3.y, rz = G.v3.z;
+    const rx = G.v3.x, ry = G.v3.y, rz = G.v3.z, dMe = Math.hypot(mp.x - cp.x, mp.y + 1.2 - cp.y, mp.z - cp.z);
     for (const r of R) {
       if (!(r.duelT > 0) || !near(r) || n >= 8) continue;
+      if (fpOn && isMe(r)) continue; // 自分のスタミナは計器に出ている(頭の上の棒は、カメラにかぶる)
       const b = bikeOf(r);
       if (!b || !b.g.visible) continue;
-      const p = b.g.position, y = p.y + 2.02, st = Math.max(0.03, r.st), k = (r.duelHit > 0 ? 1.25 : 1) * Math.min(1, r.duelT * 4), w = 0.95 * k;
-      G.s3.set(w + 0.08, 0.17 * k, 1);
-      G.v3.set(p.x, y, p.z);
+      const p = b.g.position, h = headOf(b);
+      let x = p.x, y = p.y + 1.8, z = p.z; // 頭の骨がまだないとき(モデルを読みこむ前)
+      if (h) h.getWorldPosition(G.v3), (x = G.v3.x), (y = G.v3.y + 0.31), (z = G.v3.z); // 頭の骨は頭の付け根。ヘルメットのてっぺんは約0.25m 上
+      const dc = Math.hypot(x - cp.x, y - cp.y, z - cp.z);
+      if (dc < 1.2 || (!fpOn && !isMe(r) && dc < dMe - 2)) continue;
+      const st = Math.max(0.03, r.st), k = (r.duelHit > 0 ? 1.25 : 1) * Math.min(1, r.duelT * 4) * Math.min(1, dc / 8), w = 0.7 * k;
+      y += 0.065 * k; // 下のふちを、頭の上に
+      G.s3.set(w + 0.06 * k, 0.13 * k, 1);
+      G.v3.set(x, y, z);
       G.m4.compose(G.v3, q, G.s3);
       G.dmBg.setMatrixAt(n, G.m4);
       const off = (-w * (1 - st)) / 2;
-      G.s3.set(w * st, 0.1 * k, 1);
-      G.v3.set(p.x + rx * off, y + ry * off, p.z + rz * off);
+      G.s3.set(w * st, 0.08 * k, 1);
+      G.v3.set(x + rx * off, y + ry * off, z + rz * off);
       G.m4.compose(G.v3, q, G.s3);
       G.dmFill.setMatrixAt(n, G.m4);
       if (r.duelHit > 0) G.col.setRGB(1.6, 1.6, 1.6);
