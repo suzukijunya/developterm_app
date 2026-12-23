@@ -2536,24 +2536,27 @@ const View3D = (() => {
     rig.model.scale.setScalar(sc);
     rig.root.updateMatrixWorld(true);
     const rootQ = root.getWorldQuaternion(new THREE.Quaternion());
-    // 向きの基準: (主軸 a, 目印 h) から直交する3軸を作る
-    const basis = (a, h) => {
-      const x = a.clone().normalize();
-      const z = new THREE.Vector3().crossVectors(x, h);
-      if (z.lengthSq() < 1e-8) z.crossVectors(x, new THREE.Vector3(0, 1, 0.01));
+    // 計算の途中の入れ物(毎コマ骨の数だけ作って捨てると、掃除でコマが落ちることがあるので、使い回す)
+    const W = rig.work || (rig.work = { x: new THREE.Vector3(), y: new THREE.Vector3(), z: new THREE.Vector3(), u: new THREE.Vector3(0, 1, 0.01), p: new THREE.Vector3(), m: new THREE.Matrix4(), a: new THREE.Quaternion(), b: new THREE.Quaternion(), w: new THREE.Quaternion(), q: new THREE.Quaternion() });
+    // 向きの基準: (主軸 a, 目印 h) から直交する3軸を作って、o に入れる
+    const basis = (a, h, o) => {
+      const { x, y, z } = W;
+      x.copy(a).normalize();
+      z.crossVectors(x, h);
+      if (z.lengthSq() < 1e-8) z.crossVectors(x, W.u);
       z.normalize();
-      const y = new THREE.Vector3().crossVectors(z, x);
-      return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+      y.crossVectors(z, x);
+      return o.setFromRotationMatrix(W.m.makeBasis(x, y, z));
     };
     const Z = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(1, 0, 0);
     // name の骨: 位置 p、主軸 restDir→dir、目印 restHint→hint
     const set = (name, p, restDir, restHint, dir, hint) => {
       const b = bones[name];
-      const R = basis(dir, hint).multiply(basis(restDir, restHint).invert());
-      const worldQ = rootQ.clone().multiply(R).multiply(rest[name].q);
-      const pq = b.parent.getWorldQuaternion(new THREE.Quaternion());
+      const R = basis(dir, hint, W.a).multiply(basis(restDir, restHint, W.b).invert());
+      const worldQ = W.w.copy(rootQ).multiply(R).multiply(rest[name].q);
+      const pq = b.parent.getWorldQuaternion(W.q);
       b.quaternion.copy(pq.invert().multiply(worldQ));
-      if (p) b.position.copy(b.parent.worldToLocal(root.localToWorld(p.clone())));
+      if (p) b.position.copy(b.parent.worldToLocal(root.localToWorld(W.p.copy(p))));
       b.updateMatrixWorld(true);
     };
     // 腰の骨はお尻の肉より前にあるので、そのままだとサドルの前のほうに座って見える。

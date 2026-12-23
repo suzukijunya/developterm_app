@@ -19,7 +19,7 @@ const City = (() => {
   const NEAR = 420; // ルートからこれより遠い建物・道は作らない(m)。数を減らして軽くする
   const CLEAR = 3.5; // 走る線から、これより近い建物は建てない(m)
 
-  let renderer, scene, camera, clock;
+  let renderer, scene, camera;
   let route = null; // { xy: [[x,z]...], cum: [], length, lat0, lon0, kx, kz }
   let me, rival, routeStrip, ground;
   let tiles = new Map(); // "ix:iy" → { state, group }
@@ -41,6 +41,9 @@ const City = (() => {
   function project(lat, lon) {
     return [(lon - route.lon0) * route.kx, -(lat - route.lat0) * route.kz];
   }
+  const gk = (x, z) => x * 65536 + z; // マス目の番号(整数2つ)を、1つの数に(文字にするより速く、使い捨てのメモリも出ない)
+  const segM = new Map(); // segsNear が覚えておく一覧
+  let segX = NaN, segZ = NaN, segL = null;
   function makeRoute(points) {
     const lat0 = points[0][0], lon0 = points[0][1];
     route = { lat0, lon0, kx: Math.cos((lat0 * Math.PI) / 180) * 111320, kz: 110540 };
@@ -51,13 +54,14 @@ const City = (() => {
     route.sm = SM_R.map((r) => smoothRoute(r)); // 曲がり角を丸めた、走るための線(角の半径ごと)
     // ルートの線を、50mのマス目に入れておく(建物がルートに重なっていないか、すばやく調べるため)
     const grid = new Map();
+    segM.clear(), (segX = NaN);
     for (let i = 0; i < xy.length - 1; i++) {
       const a = xy[i], b = xy[i + 1];
       const x0 = Math.floor((Math.min(a[0], b[0]) - CLEAR) / 50), x1 = Math.floor((Math.max(a[0], b[0]) + CLEAR) / 50);
       const z0 = Math.floor((Math.min(a[1], b[1]) - CLEAR) / 50), z1 = Math.floor((Math.max(a[1], b[1]) + CLEAR) / 50);
       for (let x = x0; x <= x1; x++)
         for (let z = z0; z <= z1; z++) {
-          const k = x + ":" + z;
+          const k = gk(x, z);
           if (!grid.has(k)) grid.set(k, []);
           grid.get(k).push(i);
         }
@@ -68,11 +72,25 @@ const City = (() => {
     const R = Math.ceil(NEAR / 100);
     for (let d = 0; d <= route.length; d += 60) {
       const p = at(d), cx = Math.floor(p.x / 100), cz = Math.floor(p.z / 100);
-      for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) if (x * x + z * z <= R * R) near.add(cx + x + ":" + (cz + z));
+      for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) if (x * x + z * z <= R * R) near.add(gk(cx + x, cz + z));
     }
     route.near = near;
   }
-  const isNear = (p) => route.near.has(Math.floor(p[0] / 100) + ":" + Math.floor(p[1] / 100));
+  const isNear = (p) => route.near.has(gk(Math.floor(p[0] / 100), Math.floor(p[1] / 100)));
+  // (x, z) のまわり3×3マス(50m)にある、ルートの線の番号の一覧。同じ所を何度も調べるので、マスごとに覚えておく
+  function segsNear(x, z) {
+    const cx = Math.floor(x / 50), cz = Math.floor(z / 50);
+    if (cx === segX && cz === segZ) return segL;
+    const k = gk(cx, cz);
+    let l = segM.get(k);
+    if (!l) {
+      l = [];
+      for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) for (const s of route.grid.get(gk(i, j)) || []) if (!l.includes(s)) l.push(s);
+      segM.set(k, l);
+    }
+    (segX = cx), (segZ = cz);
+    return (segL = l);
+  }
   // 2本の線分のいちばん近い距離
   function segDist(a, b, c, d) {
     const pd = (p, q, r) => {
@@ -91,7 +109,7 @@ const City = (() => {
     const done = new Set();
     for (let x = Math.floor(x0 / 50); x <= Math.floor(x1 / 50); x++)
       for (let z = Math.floor(z0 / 50); z <= Math.floor(z1 / 50); z++)
-        for (const i of route.grid.get(x + ":" + z) || []) {
+        for (const i of route.grid.get(gk(x, z)) || []) {
           if (done.has(i)) continue;
           done.add(i);
           const a = route.xy[i], b = route.xy[i + 1];
@@ -121,17 +139,15 @@ const City = (() => {
   const nearStat = { ok: 0, no: 0, nodata: 0 };
   // 点を走る道(中心線)に投げる: { d: 線からの距離, al: ルート上の位置, lat: 横のずれ(左が正) }。近くに線がなければ null
   function routeProj(x, z) {
-    let best = null;
-    const cx = Math.floor(x / 50), cz = Math.floor(z / 50);
-    for (let i = cx - 1; i <= cx + 1; i++)
-      for (let j = cz - 1; j <= cz + 1; j++)
-        for (const s of route.grid.get(i + ":" + j) || []) {
-          const a = route.xy[s], b = route.xy[s + 1], ex = b[0] - a[0], ez = b[1] - a[1], L = Math.hypot(ex, ez);
-          if (!L) continue;
-          const t = Math.max(0, Math.min(L, ((x - a[0]) * ex + (z - a[1]) * ez) / L)), d = Math.hypot(x - a[0] - (ex * t) / L, z - a[1] - (ez * t) / L);
-          if (!best || d < best.d) best = { d, al: route.cum[s] + t, lat: ((x - a[0]) * ez - (z - a[1]) * ex) / L };
-        }
-    return best;
+    const l = segsNear(x, z), xy = route.xy;
+    let bd = 1e18, bs = -1, bt = 0, bl = 0;
+    for (let q = 0; q < l.length; q++) {
+      const s = l[q], a = xy[s], b = xy[s + 1], ex = b[0] - a[0], ez = b[1] - a[1], L = Math.sqrt(ex * ex + ez * ez);
+      if (!L) continue;
+      const t = Math.max(0, Math.min(L, ((x - a[0]) * ex + (z - a[1]) * ez) / L)), dx = x - a[0] - (ex * t) / L, dz = z - a[1] - (ez * t) / L, d = Math.sqrt(dx * dx + dz * dz);
+      if (d < bd) (bd = d), (bs = s), (bt = t), (bl = ((x - a[0]) * ez - (z - a[1]) * ex) / L);
+    }
+    return bs < 0 ? null : { d: bd, al: route.cum[bs] + bt, lat: bl };
   }
   // 点と多角形(輪郭 [[x, z], …])の距離。中なら 0
   function polyDist(r, x, z) {
@@ -207,7 +223,7 @@ const City = (() => {
   }
   // PLATEAU の建物の near(ワーカーが残した、走る線に近い建物)のうち、建ててはいけない物の形と細部を取り除く。
   // 道の形が読みこみ中なら、そろうまで待つ(最大 約15秒。道の形は先読みしてあるので、ふつうはすぐそろう)。そろわなかった建物は、前と同じく外す
-  async function nearFilter(d) {
+  async function nearFilter(d, rest) {
     const nr = d.near, list = [];
     for (let o = 0; o + 2 < nr.length; o += 3 + nr[o + 2] * 2) {
       const r = [];
@@ -220,6 +236,7 @@ const City = (() => {
     const keep = []; // 建てる建物の輪郭: [種類 0, 足もとy, 選びの値, 点の数 n, x0, z0, … ](foot と同じ形)
     let nb = 0, nd = 0;
     for (const b of list) {
+      if (rest.due()) await rest();
       const rd = nearReady(b.r);
       if (rd === 1 && nearOK(b.r)) {
         keep.push(0, 0, 0, b.r.length);
@@ -249,29 +266,41 @@ const City = (() => {
     for (const g of d.groups) {
       const anc = g.anc, nv = anc ? anc.length / 3 : 0;
       let w = 0;
-      for (let v = 0; v < nv; v += 3) {
-        if (isBad(anc[v * 3], anc[v * 3 + 2])) continue;
-        if (w !== v) {
-          g.pos.copyWithin(w * 3, v * 3, v * 3 + 9);
-          g.nor.copyWithin(w * 3, v * 3, v * 3 + 9);
-          g.uv.copyWithin(w * 2, v * 2, v * 2 + 6);
-          g.col.copyWithin(w * 3, v * 3, v * 3 + 9);
-          anc.copyWithin(w * 3, v * 3, v * 3 + 9);
+      // 残す三角形を、続いている分はまとめて前へ詰める
+      const put = (v0, v1) => {
+        if (w !== v0) {
+          g.pos.copyWithin(w * 3, v0 * 3, v1 * 3);
+          g.nor.copyWithin(w * 3, v0 * 3, v1 * 3);
+          g.uv.copyWithin(w * 2, v0 * 2, v1 * 2);
+          g.col.copyWithin(w * 3, v0 * 3, v1 * 3);
+          anc.copyWithin(w * 3, v0 * 3, v1 * 3);
         }
-        w += 3;
-      }
+        w += v1 - v0;
+      };
+      const part = (v0, v1) => {
+        let s = -1; // 続きの始まり
+        for (let v = v0; v < v1; v += 3) {
+          if (isBad(anc[v * 3], anc[v * 3 + 2])) s >= 0 && (put(s, v), (s = -1));
+          else if (s < 0) s = v;
+        }
+        if (s >= 0) put(s, v1);
+      };
+      for (let v = 0; v < nv; v += 6000) part(v, Math.min(nv, v + 6000)), rest.due() && (await rest());
       if (w < nv) Object.assign(g, { pos: g.pos.slice(0, w * 3), nor: g.nor.slice(0, w * 3), uv: g.uv.slice(0, w * 2), col: g.col.slice(0, w * 3), anc: anc.slice(0, w * 3) });
     }
     // 細部(窓枠・ベランダ・室外機など): 1つぶん KIT_STRIDE 個の数。11・13番目がその建物の中心
     if (d.inst && d.inst.length) {
       const a = d.inst, n = Math.floor(a.length / KIT_STRIDE);
       let w = 0;
-      for (let i = 0; i < n; i++) {
-        const o = i * KIT_STRIDE;
-        if (isBad(a[o + 11], a[o + 13])) continue;
-        if (w !== i) a.copyWithin(w * KIT_STRIDE, o, o + KIT_STRIDE);
-        w++;
-      }
+      const part = (i0, i1) => {
+        for (let i = i0; i < i1; i++) {
+          const o = i * KIT_STRIDE;
+          if (isBad(a[o + 11], a[o + 13])) continue;
+          if (w !== i) a.copyWithin(w * KIT_STRIDE, o, o + KIT_STRIDE);
+          w++;
+        }
+      };
+      for (let i = 0; i < n; i += 3000) part(i, Math.min(n, i + 3000)), rest.due() && (await rest());
       if (w < n) d.inst = a.slice(0, w * KIT_STRIDE);
     }
   }
@@ -632,7 +661,7 @@ const City = (() => {
   const tileLat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / NT))) * 180) / Math.PI;
 
   // 地図タイル(Mapbox Vector Tile)を読む。必要な層(building / transportation)だけ取り出す
-  function readTile(buf, x, y) {
+  async function readTile(buf, x, y) {
     const u8 = new Uint8Array(buf), dv = new DataView(buf);
     let pos = 0;
     const varint = () => {
@@ -658,13 +687,15 @@ const City = (() => {
         else return;
       }
     };
-    const str = (a, b) => new TextDecoder().decode(u8.subarray(a, b));
+    const dec = new TextDecoder(), str = (a, b) => dec.decode(u8.subarray(a, b));
     const out = { b: [], r: [], n: [], pl: [], poi: [], a: [], w: [], pk: [] }; // w: 川・水路の線 pk: 駐車場の点
+    const layers = [], rest = slicer(4, 40);
     let n = 0;
-    each(u8.length, (f, w, a, b) => {
-      if (f !== 3 || w !== 2) return;
-      // 層
-      const save = pos;
+    // 層の場所だけ先に集めて、1つずつ読む
+    const at0 = [];
+    each(u8.length, (f, w, a, b) => f === 3 && w === 2 && at0.push([a, b]));
+    for (const [a, b] of at0) {
+      if (rest.due()) await rest();
       pos = a;
       let name = "", extent = 4096;
       const keys = [], vals = [], feats = [];
@@ -688,9 +719,13 @@ const City = (() => {
           pos = sv;
         } else if (f2 === 5) extent = a2;
       });
-      if (WANT.has(name)) {
+      if (WANT.has(name)) layers.push({ name, extent, keys, vals, feats });
+    }
+    // 図形は1区画に1万個ほどあるので、何コマかに分けて読む
+    for (const { name, extent, keys, vals, feats } of layers) {
         const toLL = (px, py) => [+tileLat(y + py / extent).toFixed(6), +tileLon(x + px / extent).toFixed(6)];
         for (const [fa, fb] of feats) {
+          if (rest.due()) await rest();
           pos = fa;
           let type = 0, tags = null, geom = null;
           each(fb, (f3, w3, a3, b3) => {
@@ -800,9 +835,8 @@ const City = (() => {
             }
           }
         }
-      }
-      pos = save;
-    });
+    }
+    rest.end();
     return out;
   }
   let tmpl = null;
@@ -839,7 +873,7 @@ const City = (() => {
       }
       clearTimeout(to);
       if (!res.ok) throw new Error(res.status);
-      const data = readTile(await res.arrayBuffer(), ix, iy);
+      const data = await readTile(await res.arrayBuffer(), ix, iy);
       cachePut(key, data);
       lastErr = "";
       return data;
@@ -2226,18 +2260,23 @@ const City = (() => {
   // 数の多い部品は、160m のます目ごとに分けて、画面に入らないます目は描かない(見た目は変わらない)
   const KIT_CELL = 160;
   // now: すぐに出す(立ち上がる動きなし。置き直し・地図の建物)。cell: ます目の大きさ(地図の建物はタイルが大きいので 500m)
-  function kitMeshes(a, now, cell = KIT_CELL) {
+  const kitMeshes = (a, now, cell) => whole(kitParts(a, now, cell));
+  // 途中で区切れる形(数万個になることがあるので、1000個ずつ)
+  function* kitParts(a, now, cell = KIT_CELL) {
     const THREE = T(), K = kitGeos(), n = Math.floor(a.length / KIT_STRIDE), cnt = new Array(K.length).fill(0);
     for (let i = 0; i < n; i++) cnt[a[i * KIT_STRIDE]]++;
     // 組: 部品(+ます目) → その部品の番号の並び
     const sets = new Map();
-    for (let i = 0; i < n; i++) {
-      const o = i * KIT_STRIDE, k = a[o];
-      const key = cnt[k] > 1200 ? k + ":" + Math.floor(a[o + 1] / cell) + ":" + Math.floor(a[o + 3] / cell) : String(k);
-      let l = sets.get(key);
-      if (!l) sets.set(key, (l = { k, list: [] }));
-      l.list.push(o);
-    }
+    const sort = (i0, i1) => {
+      for (let i = i0; i < i1; i++) {
+        const o = i * KIT_STRIDE, k = a[o];
+        const key = cnt[k] > 1200 ? (k + 1) * 16777216 + (Math.floor(a[o + 1] / cell) + 2048) * 4096 + Math.floor(a[o + 3] / cell) + 2048 : k;
+        let l = sets.get(key);
+        if (!l) sets.set(key, (l = { k, list: [] }));
+        l.list.push(o);
+      }
+    };
+    for (let i = 0; i < n; i += 2000, yield) sort(i, Math.min(n, i + 2000));
     const out = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
     const t0 = now ? -100 : popU.uPopT.value + 0.05;
     for (const { k, list } of sets.values()) {
@@ -2245,20 +2284,23 @@ const City = (() => {
       const anc = new Float32Array(N * 4), kfl = new Float32Array(N);
       const mesh = new THREE.InstancedMesh(g, kitMat(), N);
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9, big = 0;
-      for (let j = 0; j < N; j++) {
-        const o = list[j], x = a[o + 1], y = a[o + 2], z = a[o + 3];
-        m4.compose(v.set(x, y, z), q.setFromAxisAngle(up, a[o + 4]), sc.set(a[o + 5], a[o + 6], a[o + 7]));
-        mesh.setMatrixAt(j, m4);
-        mesh.setColorAt(j, col.setRGB(a[o + 8], a[o + 9], a[o + 10]));
-        const ax = a[o + 11], az = a[o + 13], hsh = Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453;
-        anc[j * 4] = ax;
-        anc[j * 4 + 1] = a[o + 12];
-        anc[j * 4 + 2] = az;
-        anc[j * 4 + 3] = t0 + (hsh - Math.floor(hsh)) * 0.9;
-        kfl[j] = a[o + 14];
-        (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (y0 = Math.min(y0, y)), (y1 = Math.max(y1, y)), (z0 = Math.min(z0, z)), (z1 = Math.max(z1, z));
-        big = Math.max(big, a[o + 5], a[o + 6], a[o + 7]);
-      }
+      const put = (j0, j1) => {
+        for (let j = j0; j < j1; j++) {
+          const o = list[j], x = a[o + 1], y = a[o + 2], z = a[o + 3];
+          m4.compose(v.set(x, y, z), q.setFromAxisAngle(up, a[o + 4]), sc.set(a[o + 5], a[o + 6], a[o + 7]));
+          mesh.setMatrixAt(j, m4);
+          mesh.setColorAt(j, col.setRGB(a[o + 8], a[o + 9], a[o + 10]));
+          const ax = a[o + 11], az = a[o + 13], hsh = Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453;
+          anc[j * 4] = ax;
+          anc[j * 4 + 1] = a[o + 12];
+          anc[j * 4 + 2] = az;
+          anc[j * 4 + 3] = t0 + (hsh - Math.floor(hsh)) * 0.9;
+          kfl[j] = a[o + 14];
+          (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (y0 = Math.min(y0, y)), (y1 = Math.max(y1, y)), (z0 = Math.min(z0, z)), (z1 = Math.max(z1, z));
+          big = Math.max(big, a[o + 5], a[o + 6], a[o + 7]);
+        }
+      };
+      for (let j = 0; j < N; j += 1000, yield) put(j, Math.min(N, j + 1000));
       g.setAttribute("anc", new THREE.InstancedBufferAttribute(anc, 4));
       g.setAttribute("kfl", new THREE.InstancedBufferAttribute(kfl, 1));
       // 見えない所を描かないための球(この組の部品を全部囲む)
@@ -2283,11 +2325,27 @@ const City = (() => {
     }
     geo.setAttribute("anc", new (T().BufferAttribute)(a, 4));
   }
-  // 街のタイルを作る。1コマで使う時間を決めて、何コマかに分けて作る(作っている間に画面が止まらないように)
-  const slicer = (ms) => {
+  // 街や道を作る仕事は、1コマで使う時間を決めて、何コマかに分けて進める(作っている間に画面が止まらないように)
+  // 1コマで使ってよい長さ。60Hz のときの長さを、速い画面では短くする(120Hz なら半分。1コマが 8.3ミリ秒しかないので、同じ長さだとコマ落ちする。
+  // コマの数が倍あるので、できあがるまでの時間は同じ)。コマ数がとても少ない端末では、1コマの2割まで(間に合わなくならないように)。
+  // 走り出す前は、早く街を出すために短くしない
+  // held: スタートの列で、合図が動き出すのを待っている間。だれも走っていないので、街を作る仕事を多めに進めて、早く始める
+  const held = () => !!sim && !sim.paused && raceOn() && Race.held();
+  const riding = () => !!sim && !sim.paused && !held();
+  const share = (ms) => (riding() ? Math.max(ms * Math.min(1, 60 / Rate.hz()), Perf.usual > 30 ? Math.min(100, Perf.usual * 0.2) : 0) : ms);
+  // ms: 走っている間に、1コマで使ってよい長さ。load: 走り出す前に、1コマで使ってよい長さ。
+  // 走っている間は、ほかの仕事が同じコマで使った分と合わせて 6ms(120Hz なら 3ms)をこえたら、続きを次のコマへ回す。
+  // rest() = 使いすぎていたら次のコマまで待つ / rest.due() = 待つときか
+  const slicer = (ms, load = ms) => {
     let t0 = performance.now();
-    return async () => {
-      if (performance.now() - t0 < ms) return;
+    const due = () => {
+      const d = performance.now() - t0;
+      if (riding()) return d >= share(ms) || Perf.busy + d >= share(6);
+      return d >= load || (held() && Perf.busy + d >= 40);
+    };
+    const rest = async () => {
+      if (!due()) return;
+      Perf.busy += performance.now() - t0;
       await new Promise((res) => {
         let done = false;
         const go = () => done || ((done = true), res());
@@ -2296,6 +2354,38 @@ const City = (() => {
       });
       t0 = performance.now();
     };
+    rest.due = due;
+    rest.end = () => ((Perf.busy += performance.now() - t0), (t0 = performance.now())); // 終わったとき: 使った長さを数えに入れる
+    return rest;
+  };
+  // 途中で区切れる仕事(ジェネレーター)を、最後まで進める。grow = 少しずつ / whole = 一度に
+  async function grow(g, rest) {
+    for (;;) {
+      const r = g.next();
+      if (r.done) return r.value;
+      if (rest.due()) await rest();
+    }
+  }
+  function whole(g) {
+    for (;;) {
+      const r = g.next();
+      if (r.done) return r.value;
+    }
+  }
+  // 大きな絵を、細い帯に分けて描画の装置へ送る道具。1枚まとめて送ると、送り終わるまで画面が止まる(建物の写真は1枚 64MB ある)
+  const Rows = {
+    // 場所だけを用意したテクスチャ(中身は、あとから send で入れる)
+    empty(w, h) {
+      const tx = new (T().Texture)({ width: w, height: h });
+      tx.isFramebufferTexture = true; // three.js に「絵は無い。場所だけ用意する」と伝える
+      tx.needsUpdate = true;
+      return tx;
+    },
+    // src(ImageBitmap か ImageData)を、上から y 行目へ入れる。mip: 最後の帯で、縮めた絵(ミップマップ)も作る
+    send(tx, src, y, mip) {
+      tx.generateMipmaps = !!mip;
+      renderer.copyTextureToTexture({ x: 0, y }, { image: src }, tx);
+    },
   };
   // 地図の建物を、PLATEAU と同じワーカー(plateau-worker.js の "osm")で仕上げる。ワーカーは地図の建物だけの別のもの(高さは本当の高さのまま)
   let osmW = null;
@@ -2438,13 +2528,14 @@ const City = (() => {
   async function buildTile(data, ix, iy) {
     const THREE = T();
     const group = new THREE.Group();
-    const rest = slicer(5);
-    Curb.addOsm(ix + ":" + iy, data); // 道ばたの物を置くときの「車道の上か」の判定に、この区画の道の線も使う
+    const rest = slicer(5, 40);
+    await Curb.addOsm(ix + ":" + iy, data, rest); // 道ばたの物を置くときの「車道の上か」の判定に、この区画の道の線も使う
     // 高架(橋の線)は、桁や橋脚のある形にする。地面の道としては描かない
     let xp = null;
     try {
       xp = Xing.plan(data, ix, iy, false, 0);
-      const xm = Xing.build(xp);
+      await rest();
+      const xm = await Xing.build(xp, rest);
       if (xm) group.add(xm);
     } catch (e) {
       console.error(e);
@@ -2646,6 +2737,7 @@ const City = (() => {
     // いまどこを走っているかを出すための名前(道・町)と、目印になる施設
     const info = { names: [], places: [], lms: [] };
     for (const [nm, ll] of data.n || []) {
+      if (rest.due()) await rest();
       const pts = [];
       for (let i = 0; i < ll.length; i += 2) pts.push(project(ll[i], ll[i + 1]));
       if (pts.some(isNear)) info.names.push({ name: nm, pts });
@@ -2658,6 +2750,7 @@ const City = (() => {
     for (const [nm0, cls, sub, la, lo] of data.poi || []) {
       const kind = Shops.kindOf(cls, sub);
       if (!kind) continue;
+      if (rest.due()) await rest();
       const q = project(la, lo), d = routeDist(q);
       if (d > 45) continue;
       const key = kind + ":" + Math.round(q[0] / 12) + ":" + Math.round(q[1] / 12);
@@ -2721,7 +2814,7 @@ const City = (() => {
     const done = new Set();
     for (let x = cx - R; x <= cx + R; x++)
       for (let z = cz - R; z <= cz + R; z++)
-        for (const i of route.grid.get(x + ":" + z) || []) {
+        for (const i of route.grid.get(gk(x, z)) || []) {
           if (done.has(i)) continue;
           done.add(i);
           const a = route.xy[i], b = route.xy[i + 1];
@@ -3283,7 +3376,7 @@ const City = (() => {
                     const rect = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
                     // ルートから離れた区画は使わない
                     let near = false;
-                    for (let x = Math.floor(rect[0] / 100); x <= Math.floor(rect[2] / 100) && !near; x++) for (let z = Math.floor(rect[1] / 100); z <= Math.floor(rect[3] / 100); z++) if (route.near.has(x + ":" + z)) (near = true);
+                    for (let x = Math.floor(rect[0] / 100); x <= Math.floor(rect[2] / 100) && !near; x++) for (let z = Math.floor(rect[1] / 100); z <= Math.floor(rect[3] / 100); z++) if (route.near.has(gk(x, z))) (near = true);
                     if (near) out.push({ key: c[0] + "/" + uri, url: c[3] + uri, rect });
                   }
                 }
@@ -3310,7 +3403,8 @@ const City = (() => {
       const cfg = { clear: CLEAR, texMax: innerWidth < 900 ? 2048 : 4096, terrain: Terrain.ok() };
       // 形はこの設定でも変わるので、保存のキーに入れる
       keyBase = ["b", Saved.routeSig(), cfg.clear, cfg.texMax, cfg.terrain ? 1 : 0].join("|");
-      worker.postMessage(Object.assign({ type: "init", route: { xy: route.xy, lat0: route.lat0, lon0: route.lon0, kx: route.kx, kz: route.kz } }, cfg));
+      const strip = renderer.capabilities.isWebGL2 && renderer.copyTextureToTexture ? 128 : 0; // 大きな写真を切る帯の高さ(点)
+      worker.postMessage(Object.assign({ type: "init", strip, route: { xy: route.xy, lat0: route.lat0, lon0: route.lon0, kx: route.kx, kz: route.kz } }, cfg));
       worker.onmessage = (e) => {
         const d = e.data, w = waiting.get(d.id);
         waiting.delete(d.id);
@@ -3384,16 +3478,28 @@ const City = (() => {
             busy--, nearWait++;
             pump();
             try {
-              await nearFilter(d);
+              await nearFilter(d, slicer(4, 40));
             } finally {
               busy++, nearWait--;
             }
           }
           // 写真(壁や屋根のテクスチャ)
           const texs = await Promise.all((d.images || []).map(toTexture));
-          // 写真を描画の装置へ送るのは、1コマに1枚ずつ(まとめて送ると、その瞬間に画面が止まる)
+          const rest = slicer(4, 40);
+          // 写真を描画の装置へ送るのは、少しずつ(まとめて送ると、その瞬間に画面が止まる)。大きな写真は帯に分けて、小さな写真は1コマに1枚
           for (const tx of texs) {
             if (!tx || !renderer.initTexture) continue;
+            const st = tx.userData.strips;
+            if (st) {
+              for (let y = 0; st.length && loaded.get(L.key) === t; ) {
+                if (rest.due()) await rest();
+                const b = st.shift();
+                Rows.send(tx, b, y, !st.length);
+                y += b.height; // (close したあとは、高さが 0 になる)
+                b.close();
+              }
+              continue;
+            }
             try {
               renderer.initTexture(tx);
             } catch (e) {}
@@ -3405,15 +3511,14 @@ const City = (() => {
             });
           }
           if (loaded.get(L.key) !== t || !plateauOn) {
-            for (const tx of texs) tx && tx.dispose();
+            for (const tx of texs) freeTex(tx);
             loaded.delete(L.key);
             busy--;
             return pump();
           }
-          const pt0 = performance.now();
-          t.mesh = new THREE.Group();
-          t.texs = texs.filter(Boolean);
+          const mesh = new THREE.Group();
           for (const g of d.groups) {
+            if (rest.due()) await rest();
             if (!g.pos || !g.pos.length) continue; // near を取り除いて空になった組
             if (g.kind === "p" && g.style != null) {
               // 写真のない建物: 外壁の種類ごと
@@ -3426,7 +3531,7 @@ const City = (() => {
               geo.computeBoundingSphere();
               const fm = CamHit.mark(new THREE.Mesh(geo, mats.fac[g.style] || mats.bld));
               fm.castShadow = fm.receiveShadow = true;
-              t.mesh.add(fm);
+              mesh.add(fm);
               continue;
             }
             const geo = new THREE.BufferGeometry();
@@ -3442,13 +3547,26 @@ const City = (() => {
               // 写真は光の当たり方まで写っているので、ライトでは照らさず写真の色のまま見せる(太陽の影だけ落とす。photoWallMat)
               mat = tx ? photoWallMat(tx) : mats.pcol;
             } else if (g.kind === "c") mat = mats.pcol;
-            const mesh = CamHit.mark(new THREE.Mesh(geo, mat));
-            mesh.castShadow = true;
-            if (g.kind === "t") (mesh.userData.photo = true), (mesh.receiveShadow = true);
-            t.mesh.add(mesh);
+            const m = CamHit.mark(new THREE.Mesh(geo, mat));
+            m.castShadow = true;
+            if (g.kind === "t") (m.userData.photo = true), (m.receiveShadow = true);
+            mesh.add(m);
           }
           // 建物の細部(窓枠・ベランダ・室外機・看板など)。部品ごとに1つのインスタンス描画
-          if (d.inst && d.inst.length) for (const km of kitMeshes(d.inst)) t.mesh.add(km);
+          if (d.inst && d.inst.length) for (const km of await grow(kitParts(d.inst), rest)) mesh.add(km);
+          rest.end();
+          // 少しずつ作っている間に、いらなくなった区画(通り過ぎた・実物の建物を切った)は捨てる
+          if (loaded.get(L.key) !== t || !plateauOn) {
+            mesh.traverse((o) => (o.isInstancedMesh && o.dispose(), o.geometry && o.geometry.dispose()));
+            for (const tx of texs) freeTex(tx);
+            loaded.delete(L.key);
+            busy--;
+            return pump();
+          }
+          const pt0 = performance.now();
+          t.mesh = mesh;
+          t.rect = L.rect;
+          t.texs = texs.filter(Boolean);
           // 戸建ての前の塀・門(道の形を見て、あとから少しずつ置く)
           if (d.foot && d.foot.length) Yard.attach((t.yk = "p:" + L.key), d.foot, t.mesh, false);
           // 建物の輪郭(地面の航空写真のうち、屋根が写っている所を舗装に見せるため。Land の印の絵に描く)
@@ -3462,11 +3580,11 @@ const City = (() => {
           }
           t.state = "ok";
           t.names = d.names;
-          Land.touch();
+          Land.touch(L.rect);
           // 形のデータも、1コマに2つずつ見せていく(初めて描くときに装置へ送られるため)
           for (const ch of t.mesh.children) (ch.visible = false), reveal.push(ch);
           scene.add(t.mesh);
-          Perf.span("実物の建物を置く", performance.now() - pt0);
+          Perf.span("実物の建物を置く", performance.now() - pt0, true);
           syncPlaceholders();
         } else loaded.delete(L.key);
       } catch (e) {
@@ -3478,12 +3596,19 @@ const City = (() => {
       pump();
       pump();
     }
-    // 写真(ImageBitmap か、取り出せなかったときは画像のバイト列)からテクスチャを作る
+    // 写真のテクスチャと、もとの絵のメモリを空ける
+    function freeTex(tx) {
+      if (!tx) return;
+      for (const b of tx.userData.strips || []) b.close();
+      if (tx.image && tx.image.close) tx.image.close();
+      tx.dispose();
+    }
+    // 写真(帯に切った ImageBitmap・1枚の ImageBitmap・取り出せなかったときは画像のバイト列)からテクスチャを作る
     async function toTexture(im) {
       const THREE = T();
       try {
         let src = im.bitmap;
-        if (!src) {
+        if (!src && !im.strips) {
           const url = URL.createObjectURL(new Blob([im.bytes], { type: im.mime }));
           src = await new Promise((res, rej) => {
             const i = new Image();
@@ -3501,7 +3626,8 @@ const City = (() => {
             src = cv;
           }
         }
-        const tx = new THREE.Texture(src);
+        const tx = im.strips ? Rows.empty(im.w, im.h) : new THREE.Texture(src);
+        if (im.strips) tx.userData.strips = im.strips; // (帯は pump が、少しずつ描画の装置へ送る)
         tx.flipY = false; // glTF の写真の座標は上が0
         tx.encoding = THREE.sRGBEncoding;
         tx.anisotropy = 8;
@@ -3515,17 +3641,14 @@ const City = (() => {
     function drop(t) {
       if (!t.mesh) return;
       if (t.yk) Yard.detach(t.yk);
-      if (t.foot || t.cut) (t.foot = t.cut = null), Land.touch();
+      if (t.foot || t.cut) (t.foot = t.cut = null), Land.touch(t.rect);
       scene.remove(t.mesh);
       t.mesh.traverse((o) => {
         if (o.isInstancedMesh) o.dispose();
         if (o.geometry) o.geometry.dispose();
         if (o.material && o.material.map && o.material !== mats.bld) o.material.dispose();
       });
-      for (const tx of t.texs || []) {
-        if (tx.image && tx.image.close) tx.image.close();
-        tx.dispose();
-      }
+      for (const tx of t.texs || []) freeTex(tx);
     }
     function clear() {
       queue = [];
@@ -3538,6 +3661,16 @@ const City = (() => {
       hasAt,
       // (x, z) が、実物の建物を読む区画の中か(区画の一覧がまだ無いときは、中とみなす)
       leafAt: (x, z) => !broken && (!leaves || leaves.some((L) => x >= L.rect[0] && x <= L.rect[2] && z >= L.rect[1] && z <= L.rect[3])),
+      // (x, z) を含む区画の建物が、街に出たか(読まない所・読めなかった所は、待っても出ないので true)
+      shown(x, z) {
+        if (!plateauOn || broken) return true;
+        if (!leaves) return false;
+        for (const L of leaves) if (x >= L.rect[0] && x <= L.rect[2] && z >= L.rect[1] && z <= L.rect[3]) {
+          const t = loaded.get(L.key);
+          if (!t || t.state === "load" || (t.mesh && unseen(t.mesh))) return false;
+        }
+        return true;
+      },
       setVisible: (v) => {
         for (const [, t] of loaded) if (t.mesh) t.mesh.visible = v;
       },
@@ -3616,20 +3749,25 @@ const City = (() => {
           for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) a[j * 256 + i] = b[(oy + (j >> 1)) * 256 + ox + (i >> 1)];
         }
       }
-      if (a) tiles.set(x + ":" + y, a);
+      if (a) tiles.set(x + ":" + y, a), (ltx = NaN);
+    }
+    // 標高の1点。続けて同じタイルを調べることが多いので、前に使ったタイルを覚えておく
+    let ltx = NaN, lty = NaN, lt = null;
+    function dot(X, Y) {
+      const kx = X >> 8, ky = Y >> 8;
+      if (kx !== ltx || ky !== lty) (ltx = kx), (lty = ky), (lt = tiles.get(kx + ":" + ky));
+      return lt ? lt[(Y & 255) * 256 + (X & 255)] : NaN;
     }
     function abs(lat, lon) {
       const [fx, fy] = px(lat, lon);
       const sx = fx - 0.5, sy = fy - 0.5;
       const x0 = Math.floor(sx), y0 = Math.floor(sy), tx = sx - x0, ty = sy - y0;
-      const g = (X, Y) => {
-        const t = tiles.get((X >> 8) + ":" + (Y >> 8));
-        return t ? t[(Y & 255) * 256 + (X & 255)] : NaN;
-      };
-      const a = g(x0, y0), b = g(x0 + 1, y0), c = g(x0, y0 + 1), d = g(x0 + 1, y0 + 1);
+      const a = dot(x0, y0), b = dot(x0 + 1, y0), c = dot(x0, y0 + 1), d = dot(x0 + 1, y0 + 1);
+      const r = a * (1 - tx) * (1 - ty) + b * tx * (1 - ty) + c * (1 - tx) * ty + d * tx * ty;
+      if (r === r) return r;
+      // 値の無い点がある: ある点だけの平均
       const v = [a, b, c, d].filter((q) => !isNaN(q));
-      if (v.length < 4) return v.length ? v.reduce((p, q) => p + q, 0) / v.length : NaN;
-      return a * (1 - tx) * (1 - ty) + b * tx * (1 - ty) + c * (1 - tx) * ty + d * tx * ty;
+      return v.length ? v.reduce((p, q) => p + q, 0) / v.length : NaN;
     }
     // ルートのまわり(地面の網が届く左右900m)の標高タイルを全部読む
     async function prepare() {
@@ -3669,6 +3807,8 @@ const City = (() => {
       // ルートの点を、48mのマス目に入れておく(近くの点をすぐ探せるように)
       pts = [];
       grid = new Map();
+      around.clear();
+      acx = NaN;
       for (let i = 0; i < n; i++) {
         const p = at(i * 10);
         pts.push(p.x, p.z);
@@ -3683,20 +3823,36 @@ const City = (() => {
     // 戻り値: [ルートからの距離, 高さ]。45mより遠ければ null
     const CELL = 48;
     let pts = [], grid = null;
+    // マスごとの、まわり9マスに入っている点(無ければ null)。マス目は1回しか作らないので、調べたマスは覚えておく
+    // (とても多く呼ばれる所なので、名前の文字を9回作って探すのをやめる)
+    const around = new Map();
+    let acx = NaN, acz = NaN, acl = null;
+    function nearPts(cx, cz) {
+      if (cx === acx && cz === acz) return acl;
+      const key = cx * 65536 + cz;
+      let l = around.get(key);
+      if (l === undefined) {
+        l = [];
+        for (let dx = -1; dx <= 1; dx++)
+          for (let dz = -1; dz <= 1; dz++) {
+            const a = grid.get(cx + dx + ":" + (cz + dz));
+            if (a) for (let k = 0; k < a.length; k++) l.push(a[k]);
+          }
+        around.set(key, l.length ? l : (l = null));
+      }
+      (acx = cx), (acz = cz), (acl = l);
+      return l;
+    }
     const seg = [0, 0, 0, 0]; // [距離, 高さ, 道のり, 横の位置(左が正)]
     function corridor(x, z) {
       if (!grid) return null;
-      const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+      const near = nearPts(Math.floor(x / CELL), Math.floor(z / CELL));
+      if (!near) return null;
       let best = 2025, bi = -1;
-      for (let dx = -1; dx <= 1; dx++)
-        for (let dz = -1; dz <= 1; dz++) {
-          const a = grid.get(cx + dx + ":" + (cz + dz));
-          if (!a) continue;
-          for (let k = 0; k < a.length; k++) {
-            const i = a[k], d = (pts[i * 2] - x) ** 2 + (pts[i * 2 + 1] - z) ** 2;
-            if (d < best) (best = d), (bi = i);
-          }
-        }
+      for (let k = 0; k < near.length; k++) {
+        const i = near[k], d = (pts[i * 2] - x) ** 2 + (pts[i * 2 + 1] - z) ** 2;
+        if (d < best) (best = d), (bi = i);
+      }
       if (bi < 0) return null;
       // いちばん近い点の前後の線分に下ろして、距離と高さを細かく出す
       let bd = best, bh = prof[bi], ba = bi * 10, bl = 0;
@@ -3718,7 +3874,7 @@ const City = (() => {
       if (!prof) return 0;
       let best = 1e18, bi = 0;
       for (let i = 0; i < prof.length; i += 3) {
-        const p = at(i * 10), d = (p.x - x) ** 2 + (p.z - z) ** 2;
+        const dx = pts[i * 2] - x, dz = pts[i * 2 + 1] - z, d = dx * dx + dz * dz;
         if (d < best) (best = d), (bi = i);
       }
       return prof[bi];
@@ -3726,12 +3882,12 @@ const City = (() => {
     // 掘り下げる前の高さ(もとの地面)
     let hc = null;
     function h0(x, z) {
-      hc = null;
-      if (!ok) return (hc = corridor(x, z)), 0;
-      const v = abs(route.lat0 - z / route.kz, route.lon0 + x / route.kx);
       const c = (hc = corridor(x, z));
+      if (!ok) return 0;
+      if (c && c[0] <= 14) return c[1]; // 道から14mまでは、道の坂そのまま
+      const v = abs(route.lat0 - z / route.kz, route.lon0 + x / route.kx);
       if (!c) return isNaN(v) ? nearRoute(x, z) : v - base;
-      if (isNaN(v) || c[0] <= 14) return c[1]; // 道から14mまでは、道の坂そのまま
+      if (isNaN(v)) return c[1];
       // 14〜45m: 道の坂から、まわりの地形へなだらかにつなぐ
       const w = 1 - (c[0] - 14) / 31, sm = w * w * (3 - 2 * w);
       return v - base + (c[1] - (v - base)) * sm;
@@ -3773,7 +3929,7 @@ const City = (() => {
     const holeU = { uHoleA: { value: null }, uHoleB: { value: null }, uHoleN: { value: 0 } };
     function reset() {
       for (const d of dips) if (d.mesh) dispose(d.mesh);
-      dips = [];
+      if (dips.length) (dips = []), rideChanged(-1e9, 1e9);
       plans.clear();
       holeU.uHoleN.value = 0;
     }
@@ -3805,12 +3961,14 @@ const City = (() => {
     // 掘り下げる区間を足す(近くの区間とは1つにまとめる)。a0〜a1 がいちばん深い所(地面から D m下)で、その前後が坂
     function addDip(n) {
       const reachM = n.D / SLOPE + 60;
+      let c0 = 1e9, c1 = -1e9; // 1つにまとめて消した区間
       let d = { a0: n.a0, a1: n.a1, lo: n.lo, hi: n.hi, D: n.D, lids: n.lid ? [[n.a0, n.a1]] : [], parts: [[n.a0, n.a1, n.D]] };
       for (let k = dips.length - 1; k >= 0; k--) {
         const o = dips[k];
         if (o.s1 < n.a0 - reachM || o.s0 > n.a1 + reachM) continue;
         d = { a0: Math.min(d.a0, o.a0), a1: Math.max(d.a1, o.a1), lo: Math.min(d.lo, o.lo), hi: Math.max(d.hi, o.hi), D: Math.max(d.D, o.D), lids: d.lids.concat(o.lids), parts: d.parts.concat(o.parts) };
         if (o.mesh) dispose(o.mesh);
+        (c0 = Math.min(c0, o.s0)), (c1 = Math.max(c1, o.s1));
         dips.splice(k, 1);
       }
       // 近い深い所どうし(80m まで)は、間も深いままつなぐ(間で道が盛り上がらないように)
@@ -3854,6 +4012,7 @@ const City = (() => {
       }
       d.arr[0] = d.arr[m - 1] = d.arr[m - 2] = 0;
       dips.push(d);
+      rideChanged(Math.min(c0, d.s0), Math.max(c1, d.s1));
     }
     // 線を、区画の四角で切る(となりの区画と同じ物を二重に作らないため)。cut: 端が区画のふちで切れた
     function clip(ll, la0, la1, lo0, lo1) {
@@ -4253,7 +4412,7 @@ const City = (() => {
         if (!P.length) return null;
         const THREE = T(), geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
-        if (!shadeMat) shadeMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+        if (!shadeMat) shadeMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
         const m = new THREE.Mesh(geo, shadeMat);
         m.renderOrder = 2;
         return m;
@@ -4262,7 +4421,7 @@ const City = (() => {
     }
     const CONC = [0.7, 0.69, 0.66], CONC2 = [0.6, 0.59, 0.57], UNDER = [0.17, 0.17, 0.18], ASPH = [0.2, 0.2, 0.21], BALLAST = [0.4, 0.36, 0.32], STEEL = [0.3, 0.31, 0.32], PANEL = [0.62, 0.68, 0.67], LID = [0.43, 0.43, 0.44];
     // 区画の高架の形を作る(1つのメッシュにまとめる)
-    function build(P) {
+    async function build(P, rest) {
       if (!P.list.length && !P.own.length) return null;
       const B = buf(), SH = shader();
       for (const A of P.list) {
@@ -4277,6 +4436,7 @@ const City = (() => {
         let prev = null;
         const cols = [topCol, CONC, CONC2, UNDER, CONC2, CONC];
         for (let i = 0; i < n; i++) {
+          if (rest.due()) await rest();
           const S = sec(i);
           if (prev && !A.skip[i] && !A.skip[i - 1]) {
             // 走る道の近くでは、桁の下の地面を暗く
@@ -4330,6 +4490,7 @@ const City = (() => {
         if (rail)
           for (const tr of A.tracks)
             for (let k = 1; k < tr.length; k++) {
+              if (rest.due()) await rest();
               const a = tr[k - 1], b = tr[k];
               if (A.skip[a[2]] || A.skip[b[2]]) continue;
               const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);
@@ -4347,6 +4508,7 @@ const City = (() => {
       for (const [a0, a1, , kind] of P.own) {
         const half = (ROAD_W[kind] || 6) / 2 + 3.5;
         for (let al = a0; al < a1; al += 2) {
+          if (rest.due()) await rest();
           const p = at(al), q = at(Math.min(a1, al + 2));
           const r = Roads.ride(al), L = r ? Math.max(half, r.off + 0.9 + 3.2) : half, R = r ? Math.min(-half, r.off + 0.9 - r.W - 3.2) : -half;
           for (const lat of [L, R]) {
@@ -4517,20 +4679,42 @@ const City = (() => {
     const tl = new Map(); // "x:y" → { state("wait"/"load"/"data"=形だけ読んだ/"ok"/"fail"), group, rect, polys, pre=先読み }
     const grid = new Map(); // 20m のマス → 多角形の一覧
     const raw = []; // ルートの STEP m ごとの { L, R, cross } (測れたところだけ)
-    let queue = [], busy = 0, worker = null, fails = 0, visible = true, stripDirty = false, stripT = 0;
+    let queue = [], worker = null, fails = 0, visible = true, paintT = 0;
     const preQ = [], preFail = new Map(); // 先読み(道の形だけ)を待つ区画 / 読めなかった区画 → もう一度読んでよい時刻
     const refurn = new Set(); // 道ばたの物を置き直す区画
-    function refurnish(key) {
-      const t = tl.get(key);
-      if (!t || t.state !== "ok" || !t.group || !t.polys) return;
-      const t0 = performance.now(), old = t.group.userData.furn, ng = buildTile(t.polys, t.rect, true), fg = ng.userData.furn;
-      if (old) {
-        t.group.remove(old);
-        old.traverse((o) => (o.geometry && o.geometry.dispose(), o.isInstancedMesh && o.dispose())); // 並べた物の位置の表も、GPU から消す
-      }
-      t.group.add(fg);
-      t.group.userData.furn = fg;
-      Perf.span("道ばたの物を置き直す", performance.now() - t0);
+    let refurnT = 0; // はじめの1つを足した時刻
+    const redo = (key) => (refurn.size || (refurnT = performance.now()), refurn.add(key));
+    // 並べた物の位置の表も、GPU から消す
+    const toss = (g) => g.traverse((o) => (o.geometry && o.geometry.dispose(), o.isInstancedMesh && o.dispose()));
+    let rj = null; // 置き直している途中の仕事 { t 区画, g その時の見た目, gen }
+    // 1コマに ms ミリ秒まで進める。できあがったら、前の物と入れかえる
+    function refurnStep(ms) {
+      if (!rj && !refurn.size) return;
+      const t0 = performance.now();
+      // これから作る区画が残っている間は待つ(となりができるたびに置き直すと、同じ区画を何度も作り直す)。長くても8秒
+      if (!rj && (making || queue.length) && t0 - refurnT < 8000) return;
+      do {
+        if (!rj) {
+          const key = refurn.values().next().value;
+          if (key === undefined) break;
+          refurn.delete(key);
+          const t = tl.get(key);
+          if (t && t.state === "ok" && t.group && t.polys) rj = { t, g: t.group, gen: buildTile(t.polys, t.rect, true) };
+          continue;
+        }
+        const r = rj.gen.next();
+        if (!r.done) continue;
+        const { t, g } = rj, fg = r.value.userData.furn, old = g.userData.furn;
+        rj = null;
+        if (t.group !== g) {
+          toss(fg); // 作っている間に、通り過ぎて片づけられた区画
+          continue;
+        }
+        if (old) g.remove(old), toss(old);
+        g.add(fg);
+        g.userData.furn = fg;
+      } while (performance.now() - t0 < ms);
+      Perf.span("道ばたの物を置き直す", performance.now() - t0, true);
     }
     const waiting = new Map();
     const lonOf = (v) => (v / NT) * 360 - 180, latOf = (v) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * v) / NT))) * 180) / Math.PI;
@@ -4546,10 +4730,11 @@ const City = (() => {
       p.box = [x0, z0, x1, z1];
       for (let x = Math.floor(x0 / CELL); x <= Math.floor(x1 / CELL); x++)
         for (let z = Math.floor(z0 / CELL); z <= Math.floor(z1 / CELL); z++) {
-          const k = x + ":" + z;
+          const k = gk(x, z);
           if (!grid.has(k)) grid.set(k, []);
           grid.get(k).push(p);
         }
+      kcx = NaN;
     }
     function inPoly(p, x, z) {
       if (x < p.box[0] || x > p.box[2] || z < p.box[1] || z > p.box[3]) return false;
@@ -4562,8 +4747,11 @@ const City = (() => {
       return c;
     }
     // その場所の種類: 0=車道 1=交差点 2=歩道 3=島 4=道路(区別なし) -1=道路の外
+    let kcx = NaN, kcz = NaN, kcl = null; // 前に調べたマスと、その多角形の一覧(続けて同じマスを調べることが多い)
     function kindAt(x, z) {
-      const list = grid.get(Math.floor(x / CELL) + ":" + Math.floor(z / CELL));
+      const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+      if (cx !== kcx || cz !== kcz) (kcx = cx), (kcz = cz), (kcl = grid.get(gk(cx, cz)));
+      const list = kcl;
       if (!list) return -1;
       let l1 = false;
       for (const p of list)
@@ -4601,24 +4789,38 @@ const City = (() => {
         L = Math.max(1.5, L - sw);
         R = Math.max(1.5, R - sw);
       }
-      raw[i] = { L, R, cross: k === 1, capL };
-      stripDirty = true;
+      const o = raw[i], cross = k === 1;
+      if (o && o.L === L && o.R === R && o.cross === cross && o.capL === capL) return;
+      raw[i] = { L, R, cross, capL };
+      (chg0 = Math.min(chg0, i)), (chg1 = Math.max(chg1, i));
     }
-    function measureRect(r) {
+    let chg0 = 1e9, chg1 = -1; // 測った値が変わった範囲(raw の番号)
+    async function measureRect(r, rest) {
       const n = Math.ceil(route.length / STEP);
       for (let i = 0; i <= n; i++) {
         const p = at(i * STEP);
-        if (p.x >= r[0] - 20 && p.x <= r[2] + 20 && p.z >= r[1] - 20 && p.z <= r[3] + 20) measure(i);
+        if (p.x >= r[0] - 20 && p.x <= r[2] + 20 && p.z >= r[1] - 20 && p.z <= r[3] + 20) measure(i), rest.due() && (tell(), await rest());
       }
+      tell();
+    }
+    // 変わった範囲を、走る線を使う計算へ知らせる(覚えておいた古い値を捨てる)
+    function tell() {
+      if (chg1 >= chg0) rideChanged(chg0 * STEP, chg1 * STEP);
+      (chg0 = 1e9), (chg1 = -1);
     }
     // 走る位置: センターラインから左へ何m(交差点の中や測れない所は、前後の値で埋める)
     // 走る位置: 交差点や曲がり角では、横の道のぶんまで「道幅」に入って左端が外へ飛び、角の建物に突っ込んでしまう。
     // 前後24mの中でいちばん内側(道のまん中寄り)の値を使い、道が急に広がる所でも手前の道の端の線を保つ
+    // 値は、4mごとに覚えておく。もとの値(測った道幅・掘り下げ)が変わったら、その範囲だけ捨てる(rideChanged → forget)
     const rideMemo = new Map();
+    function forget(a0, a1) {
+      const k0 = Math.floor(a0 / STEP), k1 = Math.ceil(a1 / STEP);
+      for (const k of rideMemo.keys()) if (k >= k0 && k <= k1) rideMemo.delete(k);
+    }
     function ride(along) {
-      const k = Math.round(along / STEP), now = performance.now();
+      const k = Math.round(along / STEP);
       const hit = rideMemo.get(k);
-      if (hit && now - hit.t < 2000) return hit.v;
+      if (hit !== undefined) return hit;
       const c = ride1(along);
       let v = c;
       if (c) {
@@ -4635,8 +4837,8 @@ const City = (() => {
           v.W = Math.max(2.5, Math.min(v.W, v.off + 0.9 - (d.lo + 1.5)));
         }
       }
-      if (rideMemo.size > 4000) rideMemo.clear();
-      rideMemo.set(k, { t: now, v });
+      if (rideMemo.size > 50000) rideMemo.clear();
+      rideMemo.set(k, v);
       return v;
     }
     function ride1(along) {
@@ -5001,7 +5203,7 @@ const City = (() => {
         soil: new THREE.MeshLambertMaterial({ color: 0x4a3c2c }),
         grate: new THREE.MeshLambertMaterial({ color: 0x8c8a84 }),
         rail: new THREE.MeshLambertMaterial({ color: 0xf4f4f0, side: THREE.DoubleSide }),
-        stripe: new THREE.MeshBasicMaterial({ color: 0x35d6ff, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }),
+        stripe: new THREE.MeshBasicMaterial({ color: 0x35d6ff, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
       };
       // ガードパイプは細いので、写真の街の写真は貼らない(写真では後ろの景色が写っていて、宙に浮いた帯に見える)
       M.rail.userData.noPv = true;
@@ -5383,20 +5585,24 @@ const City = (() => {
     // ---- 路面の高さ: 路面の三角形を4mのマスに分けて覚えておき、標示をのせる点の高さを「面」から求める ----
     // (地面の高さをじかに使うと、大きな三角形の途中で標示が路面より浮いたり埋まったりする)
     const SC = 4, surf = new Map(); // "x:z" → { a: [頂点の配列…], o: [三角形の先頭…] }
-    function surfAdd(arr) {
+    function* surfAdd(arr) {
       const keys = new Set();
-      for (let o = 0; o + 8 < arr.length; o += 9) {
+      for (let o = 0; o < arr.length; o += 1800, yield) surfPart(arr, o, Math.min(arr.length, o + 1800), keys); // 200枚ずつ
+      return keys;
+    }
+    function surfPart(arr, o0, o1, keys) {
+      for (let o = o0; o + 8 < o1; o += 9) {
         const x0 = Math.floor(Math.min(arr[o], arr[o + 3], arr[o + 6]) / SC), x1 = Math.floor(Math.max(arr[o], arr[o + 3], arr[o + 6]) / SC);
         const z0 = Math.floor(Math.min(arr[o + 2], arr[o + 5], arr[o + 8]) / SC), z1 = Math.floor(Math.max(arr[o + 2], arr[o + 5], arr[o + 8]) / SC);
         for (let x = x0; x <= x1; x++)
           for (let z = z0; z <= z1; z++) {
-            const k = x + ":" + z;
+            const k = gk(x, z);
             let c = surf.get(k);
             if (!c) surf.set(k, (c = { a: [], o: [] }));
             c.a.push(arr), c.o.push(o), keys.add(k);
           }
       }
-      return keys;
+      scx = NaN;
     }
     function surfDrop(arr, keys) {
       for (const k of keys) {
@@ -5407,9 +5613,13 @@ const City = (() => {
         if (a.length) (c.a = a), (c.o = o);
         else surf.delete(k);
       }
+      scx = NaN;
     }
+    let scx = NaN, scz = NaN, scc = null; // 前に調べたマス
     function surfY(x, z) {
-      const c = surf.get(Math.floor(x / SC) + ":" + Math.floor(z / SC));
+      const cx = Math.floor(x / SC), cz = Math.floor(z / SC);
+      if (cx !== scx || cz !== scz) (scx = cx), (scz = cz), (scc = surf.get(gk(cx, cz)));
+      const c = scc;
       let best = -1e9;
       if (c)
         for (let i = 0; i < c.o.length; i++) {
@@ -5426,23 +5636,41 @@ const City = (() => {
     // ---- 薄い絵をためて、1つのメッシュにする(区画ごと・ルートの区間ごとに1つ) ----
     function batch() {
       const THREE = T(), decalMat = mats().decal; // (絵と CELLS は mats() が1回だけ作る)
-      const pos = [], uv = [], col = [];
+      let pos = new Float32Array(9000), uv = new Float32Array(6000), col = new Float32Array(9000), nv0 = 0; // nv0: 点の数
+      let P = new Float64Array(5 * 64);
+      const room = (k) => {
+        if ((nv0 + k) * 3 <= pos.length) return;
+        const m = Math.max(nv0 + k, nv0 * 2), g = (a, s) => {
+          const b = new Float32Array(m * s);
+          b.set(a.subarray(0, nv0 * s));
+          return b;
+        };
+        (pos = g(pos, 3)), (uv = g(uv, 2)), (col = g(col, 3));
+      };
+      const put = (k, sh) => {
+        const o = nv0 * 3, q = nv0 * 2, i = k * 5;
+        (pos[o] = P[i]), (pos[o + 1] = P[i + 1]), (pos[o + 2] = P[i + 2]);
+        (uv[q] = P[i + 3]), (uv[q + 1] = P[i + 4]);
+        col[o] = col[o + 1] = col[o + 2] = sh;
+        nv0++;
+      };
       // 四角い絵: 中心(cx,cz)、絵の上の向き(fx,fz)、幅 w(横)・長さ l(たて)。1.4m以下のマスに割って路面にそわせる
       const quad = (name, cx, cz, fx, fz, w, l, sh = 1, ua = 0, ub = 1) => {
         const cl = CELLS[name];
         if (!cl) return;
         const rx = -fz, rz = fx, nu = Math.max(1, Math.ceil(w / 1.4)), nv = Math.max(1, Math.ceil(l / 1.4));
-        const U0 = cl[0] + (cl[2] - cl[0]) * ua, U1 = cl[0] + (cl[2] - cl[0]) * ub, P = [];
-        for (let j = 0; j <= nv; j++)
-          for (let i = 0; i <= nu; i++) {
+        const U0 = cl[0] + (cl[2] - cl[0]) * ua, U1 = cl[0] + (cl[2] - cl[0]) * ub;
+        if (P.length < 5 * (nu + 1) * (nv + 1)) P = new Float64Array(5 * (nu + 1) * (nv + 1) * 2);
+        for (let j = 0, o = 0; j <= nv; j++)
+          for (let i = 0; i <= nu; i++, o += 5) {
             const a = i / nu - 0.5, b = j / nv - 0.5, x = cx + rx * a * w + fx * b * l, z = cz + rz * a * w + fz * b * l;
-            P.push(x, surfY(x, z) + 0.006, z, U0 + ((U1 - U0) * i) / nu, cl[3] + ((cl[1] - cl[3]) * j) / nv);
+            (P[o] = x), (P[o + 1] = surfY(x, z) + 0.006), (P[o + 2] = z), (P[o + 3] = U0 + ((U1 - U0) * i) / nu), (P[o + 4] = cl[3] + ((cl[1] - cl[3]) * j) / nv);
           }
-        const put = (k) => (pos.push(P[k * 5], P[k * 5 + 1], P[k * 5 + 2]), uv.push(P[k * 5 + 3], P[k * 5 + 4]), col.push(sh, sh, sh));
+        room(nu * nv * 6);
         for (let j = 0; j < nv; j++)
           for (let i = 0; i < nu; i++) {
             const a = j * (nu + 1) + i, b = a + 1, d = a + nu + 1, c = d + 1;
-            put(a), put(b), put(c), put(a), put(c), put(d);
+            put(a, sh), put(b, sh), put(c, sh), put(a, sh), put(c, sh), put(d, sh);
           }
       };
       // 帯: a → b を幅 w で。絵の横の長さが per m にあたる。絵の上は、進む向きの左側。seed を渡すと、絵の使う場所を区切りごとに変える
@@ -5455,14 +5683,17 @@ const City = (() => {
           quad(name, ax + dx * t, az + dz * t, dz, -dx, len, w, sh, ua, ua + sp);
         }
       };
-      const mesh = (order) => {
-        if (!pos.length) return null;
-        const geo = new THREE.BufferGeometry(), nor = new Float32Array(pos.length);
+      const mesh = function* (order) {
+        if (!nv0) return null;
+        const geo = new THREE.BufferGeometry(), nor = new Float32Array(nv0 * 3);
         for (let i = 1; i < nor.length; i += 3) nor[i] = 1;
-        geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute("position", new THREE.BufferAttribute(pos.slice(0, nv0 * 3), 3));
         geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
-        geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-        geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+        yield;
+        geo.setAttribute("uv", new THREE.BufferAttribute(uv.slice(0, nv0 * 2), 2));
+        geo.setAttribute("color", new THREE.BufferAttribute(col.slice(0, nv0 * 3), 3));
+        yield;
+        geo.computeBoundingSphere();
         const m = new THREE.Mesh(geo, decalMat);
         m.receiveShadow = true;
         m.renderOrder = order;
@@ -5485,7 +5716,7 @@ const City = (() => {
         t.anisotropy = 4;
         return t;
       };
-      const sign = (draw) => new THREE.MeshBasicMaterial({ map: cvs(128, 128, draw), transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
+      const sign = (draw) => new THREE.MeshBasicMaterial({ map: cvs(128, 128, draw), transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, forceSinglePass: true });
       PM = {
         // 自販機の正面
         vend: new THREE.MeshBasicMaterial({
@@ -5691,7 +5922,8 @@ const City = (() => {
     }
     // furnOnly: 道ばたの物(電柱・街灯・標識・自販機・木・柵など)だけを作り直す(路面は作らない)。
     // 道ばたの物は g.userData.furn の組に入れる(あとから届いたとなりの区画の道の形で、置き場所を調べ直すため)
-    function buildTile(polys, rect, furnOnly) {
+    // 大きい区画では、全部で1秒ほどかかることがある。途中(yield の所)で区切って、何コマかに分けて進める
+    function* buildTile(polys, rect, furnOnly) {
       const THREE = T();
       const m = mats();
       const g = new THREE.Group(), fg = new THREE.Group();
@@ -5706,6 +5938,7 @@ const City = (() => {
       const hs = (x, z, n) => hash(Math.round(x * 7) * 13 + Math.round(z * 5) * 29 + n * 101);
       // 道のふちに沿う帯(ふちから inset m 内側。絵の上が外側になる向きで)
       const along = (list, name, ax, az, bx, bz, ox, oz, inset, w, per, seed) => {
+        if (furnOnly) return;
         const x0 = ax - ox * inset, z0 = az - oz * inset, x1 = bx - ox * inset, z1 = bz - oz * inset;
         const fwd = (bx - ax) * -oz + (bz - az) * ox > 0;
         list.push(() => (fwd ? B.band(name, x0, z0, x1, z1, w, per, 1, seed) : B.band(name, x1, z1, x0, z0, w, per, 1, seed)));
@@ -5713,6 +5946,7 @@ const City = (() => {
       // 路面の小物(17mごとに、場所から決まる確率で): マンホール・小さなふた・掘り返した跡・補修跡・ひび
       let litRun = 0, grRun = 0;
       const litter = (ax, az, ex, ez, ox, oz, L) => {
+        if (furnOnly) return;
         for (let t = (17 - litRun) % 17; t < L; t += 17) {
           const px = ax + ex * t, pz = az + ez * t, h0 = hs(px, pz, 1), h1 = hs(px, pz, 2), h2 = hs(px, pz, 3);
           const d = 0.9 + h1 * 2.0, x = px - ox * d, z = pz - oz * d;
@@ -5738,6 +5972,7 @@ const City = (() => {
       };
       // ふちのグレーチング(per mごと)
       const grates = (ax, az, ex, ez, ox, oz, L, per, inset, l) => {
+        if (furnOnly) return;
         for (let t = (per - grRun) % per; t < L - 0.3; t += per) {
           const x = ax + ex * t - ox * inset, z = az + ez * t - oz * inset;
           dC.push(() => B.quad("grate", x, z, -ox, -oz, 0.5, l, 0.95));
@@ -5745,7 +5980,8 @@ const City = (() => {
         grRun = (grRun + L) % per;
       };
       const q = (key, pts, uvs) => furnOnly || (A[key][0].push(...pts), A[key][1].push(...uvs));
-      const flat = (p, y, key, sc) => {
+      let made = 0; // 前の区切りから作った三角形の数
+      const flat = function* (p, y, key, sc) {
         if (furnOnly) return;
         const V = (r) => {
           const a = [];
@@ -5773,6 +6009,7 @@ const City = (() => {
             // アンダーパスの中: 地上の歩道や島(データでは同じ場所に重なっている)は作らない
             if (key !== "asph" && Xing.any() && Xing.zone((ax + bx + cx) / 3, (az + bz + cz) / 3)) return;
             q(key, [ax, y + H(ax, az), az, bx, y + H(bx, bz), bz, cx, y + H(cx, cz), cz], [ax / sc, az / sc, bx / sc, bz / sc, cx / sc, cz / sc]);
+            made++;
             return;
           }
           if (mx === ab) {
@@ -5789,18 +6026,21 @@ const City = (() => {
         for (const t of tri) {
           const a = all[t[0]], b = all[t[2]], c = all[t[1]];
           emit(a.x, a.y, b.x, b.y, c.x, c.y, 0);
+          if (made > 60) (made = 0), yield;
         }
       };
       // 縁石: 多角形のふちに、低い壁
-      const walls = (p, y0, y1) => {
+      const walls = function* (p, y0, y1) {
         if (furnOnly) return;
         for (const r of p.rings)
           for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+            if (made > 60) (made = 0), yield;
             const ax = r[j], az = r[j + 1], bx = r[i], bz = r[i + 1];
             const L0 = Math.hypot(bx - ax, bz - az);
             if (L0 < 0.05) continue;
             // 長い辺は4.5mごとに区切って、地面の高さにそわせる
             const nS = Math.max(1, Math.ceil(L0 / 4.5));
+            made += nS * 2;
             for (let k = 0; k < nS; k++) {
               const x0 = ax + ((bx - ax) * k) / nS, z0 = az + ((bz - az) * k) / nS, x1 = ax + ((bx - ax) * (k + 1)) / nS, z1 = az + ((bz - az) * (k + 1)) / nS, L = L0 / nS;
               if (Xing.any() && Xing.zone((x0 + x1) / 2, (z0 + z1) / 2)) continue;
@@ -5815,6 +6055,7 @@ const City = (() => {
       // 道の外側のふち(建物の側)に、幅1.4mの土間コンクリートの帯。道と建物のあいだの、何もない平らな地面を埋める
       // (帯の先が道や区画の外・掘り下げた所にかかる所は作らない。建物の下に入った分は見えない)
       const front = (ax, az, ex, ez, ox, oz, L) => {
+        if (furnOnly) return;
         const nS = Math.max(1, Math.ceil(L / 3));
         for (let k = 0; k < nS; k++) {
           const s0 = (L * k) / nS, s1 = (L * (k + 1)) / nS;
@@ -5832,9 +6073,11 @@ const City = (() => {
       };
       let slampRun = 0;
       let propRun = 0;
-      const edges = (p, fn) => {
+      let ran = 0; // 前の区切りから進んだ長さ(m)
+      const edges = function* (p, fn) {
         for (const r of p.rings)
           for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+            if (ran > 24) (ran = 0), yield;
             const ax = r[j], az = r[j + 1], bx = r[i], bz = r[i + 1];
             const L = Math.hypot(bx - ax, bz - az);
             if (L < 0.4) continue;
@@ -5842,6 +6085,7 @@ const City = (() => {
             let ox = -ez, oz = ex; // 外向き(多角形の外側)
             const mx = (ax + bx) / 2, mz = (az + bz) / 2;
             if (inPoly(p, mx + ox * 0.05, mz + oz * 0.05)) (ox = -ox), (oz = -oz);
+            ran += L + 2;
             if (Xing.any() && Xing.zone(mx, mz)) continue; // アンダーパスの中には、地上の交差点の飾り(横断歩道・縁石まわり)を置かない
             fn(ax, az, bx, bz, L, ex, ez, ox, oz, kindAt(mx + ox * 0.6, mz + oz * 0.6));
           }
@@ -5855,10 +6099,11 @@ const City = (() => {
       const spot = (x, z, ox, oz, ex, ez, r, out) => (inR(x, z) ? Curb.spot(x, z, ox, oz, ex, ez, r, out) : null);
       for (const p of polys) {
         if (!near(p)) continue;
+        yield;
         if (p.f === 4) {
-          flat(p, 0.055, "asph", 3);
+          yield* flat(p, 0.055, "asph", 3);
           // 歩道のない道: ふちに路側帯の白線、その外側に電柱
-          edges(p, (ax, az, bx, bz, L, ex, ez, ox, oz, out) => {
+          yield* edges(p, (ax, az, bx, bz, L, ex, ez, ox, oz, out) => {
             const mx = (ax + bx) / 2, mz = (az + bz) / 2;
             if (out === 4 || out === 0 || out === 1) return; // となりも道路(つなぎ目)
             if (hasL2 && kindAt(mx - ox * 0.6, mz - oz * 0.6) !== 4) return; // 詳しいデータ(歩道あり)の所
@@ -5890,9 +6135,9 @@ const City = (() => {
             propRun = (propRun + L) % 19;
           });
         } else if (p.f === 0 || p.f === 1) {
-          flat(p, p.f === 1 ? 0.065 : 0.06, "asph", 3);
+          yield* flat(p, p.f === 1 ? 0.065 : 0.06, "asph", 3);
           if (p.f === 0)
-            edges(p, (ax, az, bx, bz, L, ex, ez, ox, oz, out) => {
+            yield* edges(p, (ax, az, bx, bz, L, ex, ez, ox, oz, out) => {
               if (out === 1) {
                 // 交差点の入口: 横断歩道(しま模様。白い帯は道に沿う向き、幅0.45m・間隔0.45m、長さ4m)
                 if (L < 3 || L > 34) return;
@@ -5913,9 +6158,9 @@ const City = (() => {
               litter(ax, az, ex, ez, ox, oz, L);
             });
         } else if (p.f === 2) {
-          flat(p, 0.17, "walk", 1.2);
-          walls(p, 0.0, 0.17);
-          edges(p, (ax, az, bx, bz, L, ex, ez, ox, oz, out) => {
+          yield* flat(p, 0.17, "walk", 1.2);
+          yield* walls(p, 0.0, 0.17);
+          yield* edges(p, (ax, az, bx, bz, L, ex, ez, ox, oz, out) => {
             if (isCar(out)) {
               // 車道に面したふち: 縁石の上の面(幅15cm。歩道の面よりわずかに上)
               const nS = Math.max(1, Math.ceil(L / 4.5)), up = ez * -ox - ex * -oz > 0;
@@ -5949,18 +6194,20 @@ const City = (() => {
             }
           });
         } else if (p.f === 3) {
-          flat(p, 0.2, "isl", 2);
-          walls(p, 0.0, 0.2);
+          yield* flat(p, 0.2, "isl", 2);
+          yield* walls(p, 0.0, 0.2);
           // 島・植樹帯には、低い植え込みを植える(1.5mおき。ふちから0.45m内側まで。走る所と区画の外には植えない)
           const b = p.box;
           if ((b[2] - b[0]) * (b[3] - b[1]) < 6000)
-            for (let x = Math.ceil(b[0] / 1.5) * 1.5; x < b[2]; x += 1.5)
+            for (let x = Math.ceil(b[0] / 1.5) * 1.5; x < b[2]; x += 1.5) {
+              yield;
               for (let z = Math.ceil(b[1] / 1.5) * 1.5; z < b[3]; z += 1.5) {
                 const jx = x + (hash(Math.round(x * 3) * 7 + Math.round(z * 5)) - 0.5) * 0.6, jz = z + (hash(Math.round(x * 5) + Math.round(z * 3) * 11) - 0.5) * 0.6;
                 if (!inR(jx, jz) || !inPoly(p, jx, jz) || [[0.45, 0], [-0.45, 0], [0, 0.45], [0, -0.45]].some(([dx, dz]) => !inPoly(p, jx + dx, jz + dz))) continue;
                 if ((Xing.any() && Xing.zone(jx, jz)) || Curb.routeCar(jx, jz, 0.8)) continue;
                 shrubs.push([jx, jz]);
               }
+            }
         }
       }
       for (const [key, mat] of [["asph", m.asph], ["walk", m.walk], ["curb", m.curb], ["isl", m.isl], ["front", m.front]]) {
@@ -5968,21 +6215,25 @@ const City = (() => {
         if (furnOnly || !pos.length) continue;
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        yield;
         geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-        geo.computeVertexNormals();
+        yield* flatNormals(geo);
+        geo.computeBoundingSphere();
+        yield;
         const mesh = new THREE.Mesh(geo, mat);
         mesh.receiveShadow = true;
         g.add(mesh);
         // 路面の三角形を覚えておく(標示の高さを引くため。区画を片づけるときに忘れる)
-        if (key === "asph") g.userData.surf = { arr: geo.attributes.position.array, keys: surfAdd(geo.attributes.position.array) };
+        if (key === "asph") g.userData.surf = { arr: geo.attributes.position.array, keys: yield* surfAdd(geo.attributes.position.array) };
       }
       // 路面に貼る薄い絵(区画ごとに1つのメッシュ)
       if (!furnOnly) {
-        for (const list of [dP, dC, dL]) for (const f of list) f();
-        const dm = B.mesh(1);
+        for (const list of [dP, dC, dL]) for (const f of list) f(), yield;
+        const dm = yield* B.mesh(1);
         if (dm) g.add(dm);
       }
       g.add(fg);
+      yield;
       // 掘り下げた所(アンダーパス)には、地上の柵・木・電柱を置かない
       if (Xing.any()) {
         const keep = (a) => {
@@ -6010,9 +6261,10 @@ const City = (() => {
         rg.setAttribute("position", new THREE.Float32BufferAttribute(rp, 3));
         rg.computeVertexNormals();
         fg.add(new THREE.Mesh(rg, m.rail));
+        yield;
       }
       // 街路樹: 幹と、葉のかたまり(大きさ・位置・色を少しずつ変えて、こんもりした形にする)と、根もとの植え込み
-      if (trees.length) plantTrees(fg, trees, true);
+      if (trees.length) plantTrees(fg, trees, true), yield;
       // 島の植え込み: 葉むらの板を3枚ずつ十字に(大きさ・色を少しずつ変える)
       if (shrubs.length) {
         const bush = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 0.75), m.leafCard, shrubs.length * 3);
@@ -6025,9 +6277,10 @@ const City = (() => {
           }
         });
         fg.add(bush);
+        yield;
       }
       // 道ばたの物
-      if (props.length) streetProps(fg, props, poles);
+      if (props.length) streetProps(fg, props, poles), yield;
       // 歩道の街灯の柱(細い鋼管)
       if (slamps.length) {
         const mt0 = new THREE.Matrix4();
@@ -6038,6 +6291,7 @@ const City = (() => {
         });
         sh.castShadow = true;
         fg.add(sh);
+        yield;
       }
       // 電柱と電線
       if (poles.length || slamps.length) {
@@ -6071,6 +6325,7 @@ const City = (() => {
             }
           }
         }
+        yield;
         // 街灯: 電柱の半分ほどに、道の上へ張り出した腕とLEDの灯具。夕方・夜は灯具が光り、足もとの道を丸く照らす
         const lit = poles.filter((p) => p.rx != null && hash(Math.round(p.x * 7) * 13 + Math.round(p.z * 5)) < 0.55).concat(slamps);
         if (lit.length) {
@@ -6115,6 +6370,22 @@ const City = (() => {
       }
       return g;
     }
+    // 面ごとの向き(法線)。three.js の computeVertexNormals と同じ計算を、三角形500枚ずつ(点を共有しない形なので、3点とも面の向き)
+    function* flatNormals(geo) {
+      const P = geo.attributes.position.array, N = new Float32Array(P.length);
+      for (let o = 0; o < P.length; o += 4500, yield) facePart(P, N, o, Math.min(P.length, o + 4500));
+      geo.setAttribute("normal", new (T().BufferAttribute)(N, 3));
+    }
+    function facePart(P, N, o0, o1) {
+      for (let o = o0; o + 8 < o1; o += 9) {
+        const bx = P[o + 3], by = P[o + 4], bz = P[o + 5];
+        const cx = P[o + 6] - bx, cy = P[o + 7] - by, cz = P[o + 8] - bz, ax = P[o] - bx, ay = P[o + 1] - by, az = P[o + 2] - bz;
+        const x = cy * az - cz * ay, y = cz * ax - cx * az, z = cx * ay - cy * ax, k = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+        N[o] = N[o + 3] = N[o + 6] = x * k;
+        N[o + 1] = N[o + 4] = N[o + 7] = y * k;
+        N[o + 2] = N[o + 5] = N[o + 8] = z * k;
+      }
+    }
     // ---- ルート上の標示(走っている道だけ。測った道幅から) ----
     // センターライン・車線の線・停止線・横断歩道・「止まれ」・進行方向の矢印・制限速度の数字・自転車ナビマーク(青い矢羽根)。
     // ルートを120mごとの区間に分け、区間ごとに1つのメッシュにまとめて1回だけ作る(道幅の測定や信号が増えたときだけ作り直す)
@@ -6146,7 +6417,13 @@ const City = (() => {
       let n = 0, s = 0, g = 0;
       for (let i = i0; i <= i1; i++) if (raw[i]) n++, (s += raw[i].L + raw[i].R + (raw[i].cross ? 100 : 0));
       for (const sg of Signals.list()) if (sg.along > c * CH - 60 && sg.along < (c + 1) * CH + 60) g += Math.round(sg.along);
-      return n + ":" + Math.round(s * 4) + ":" + g;
+      // この区間の下の路面ができているか(標示は路面の高さにのせるので、できたら作り直す)
+      let r = 0;
+      for (let k = 0; k <= 2; k++) {
+        const p = at(Math.min(route.length, (c + k / 2) * CH)), t = tl.get(keyAt(p.x, p.z));
+        if (t && t.state === "ok") r |= 1 << k;
+      }
+      return n + ":" + Math.round(s * 4) + ":" + g + ":" + r;
     }
     function buildChunk(c) {
       const B = batch(), a0 = c * CH, a1 = a0 + CH;
@@ -6242,7 +6519,7 @@ const City = (() => {
         if (big) B.quad("bike", P[0], P[1], P[2], P[3], 0.9, 3.2, 1);
         else B.quad("chev" + (hash(al * 3 + 1) < 0.6 ? 0 : 1), P[0], P[1], P[2], P[3], 0.75, 1.5, 1);
       }
-      return B.mesh(2);
+      return whole(B.mesh(2));
     }
     function paintRoute(along) {
       const c0 = Math.max(0, Math.floor((along - 80) / CH)), c1 = Math.floor(Math.min(route.length, along + 460) / CH);
@@ -6315,13 +6592,25 @@ const City = (() => {
       for (const key of need.keys()) {
         const t = tl.get(key);
         if (!t) tl.set(key, { state: "wait" }), queue.push(key);
-        else if (t.state === "data" || (t.pre && t.state === "wait")) {
-          // 先読み(道の形だけ)の区画: 形を読み終えていれば、見た目だけ作る。まだなら、ふつうに読む
+        else if (t.state === "data" || (t.pre && (t.state === "wait" || t.state === "load"))) {
+          // 先読み(道の形だけ)の区画: 形を読み終えていれば、見た目だけ作る。まだなら、先に読む
           t.pre = false;
+          if (!queue.includes(key)) queue.push(key);
+        } else if (t.state === "ok" && !t.group) {
+          // 通り過ぎて片づけた区画に戻ってきた(遠くまで走ってからの「もう一度」など): 形は残してあるので、見た目だけ作り直す
+          t.state = "data";
+          t.t = performance.now();
           if (!queue.includes(key)) queue.push(key);
         }
       }
-      queue = queue.filter((k) => need.has(k) && (tl.get(k).state === "wait" || tl.get(k).state === "data"));
+      queue = queue.filter((k) => {
+        const t = tl.get(k);
+        if (!need.has(k)) {
+          if (t && t.state === "wait") tl.delete(k); // まだ読んでいない区画は、また要るときに読み直せるように忘れる
+          return false;
+        }
+        return t && (t.state === "wait" || t.state === "data" || (t.state === "load" && !t.polys));
+      });
       queue.sort((a, b) => need.get(a) - need.get(b));
       // 通り過ぎた区画の見た目は片づける(道幅の値は残す)
       const p0 = at(along);
@@ -6346,7 +6635,6 @@ const City = (() => {
         }
       }
       pump();
-      pumpPre();
     }
     // (x, z) を含む区画(z16)の名前
     function keyAt(x, z) {
@@ -6358,63 +6646,92 @@ const City = (() => {
       const t = tl.get(keyAt(x, z));
       return !t ? undefined : t.polys ? "ok" : t.state;
     }
-    async function pump() {
-      if (busy >= 2 || !queue.length) return;
-      const key = queue.shift();
+    const touching = (a, b) => !!a && a[0] <= b[2] + 40 && a[2] >= b[0] - 40 && a[1] <= b[3] + 40 && a[3] >= b[1] - 40; // となりどうし
+    let born = 0; // 道の形を読み終えた順の番号
+    // 読みこみは2つの係に分ける。形を読む係は通信を待つことが多く、見た目を作る係は計算が長いので、別々に進める。
+    // となりの区画の形が先にそろうほど、ふちの縁石や道ばたの物が1回で正しく決まり、建物を建ててよいか(nearReady)も早く決まる
+    let reading = 0, making = false, againT = 0;
+    function pump() {
+      read(), read(), make();
+    }
+    // 形を読む係: 走る道に近い区画から2つずつ。そのあと、先読みの区画
+    async function read() {
+      if (reading >= 2) return;
+      let key = queue.find((k) => tl.get(k).state === "wait");
+      while (key === undefined && preQ.length) {
+        const k = preQ.shift(), t = tl.get(k);
+        if (t && t.pre && t.state === "wait") key = k;
+      }
+      if (key === undefined) return;
       const t = tl.get(key);
-      if (!t || (t.state !== "wait" && t.state !== "data")) return pump();
-      const had = t.state === "data"; // 先読みで、道の形はもう読んである。見た目だけ作る
       t.state = "load";
-      busy++;
+      reading++;
       try {
-        if (!had) await readPolys(key, t);
-        const rt0 = performance.now();
-        t.group = buildTile(t.polys, t.rect);
-        Perf.span("道を作る", performance.now() - rt0);
-        t.group.visible = visible;
-        scene.add(t.group);
+        await readPolys(key, t, slicer(3, 60));
+        t.state = "data";
+        t.t = performance.now();
+      } catch (e) {
+        if (t.pre) {
+          // 先読みで読めなかった区画: 見た目を作るときに、もう一度読む。先読みは30秒あけてから
+          tl.delete(key);
+          preFail.set(key, performance.now() + 30000);
+        } else {
+          console.error("道を読めませんでした", e);
+          fails++;
+          t.state = "fail";
+        }
+      }
+      reading--;
+      pump();
+    }
+    // まわり8区画に、これから形を読む区画が残っていないか
+    function around8(key) {
+      const [x, y] = key.split(":").map(Number);
+      for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++) {
+          const t = tl.get(x + i + ":" + (y + j));
+          if (t && !t.polys && (t.state === "wait" || t.state === "load")) return false;
+        }
+      return true;
+    }
+    // 見た目を作る係: 1区画ずつ、近い順に。まわりの形を読み終えた区画から作る(待つのは3秒まで)
+    async function make() {
+      if (making) return;
+      const now = performance.now(), data = queue.filter((k) => tl.get(k).state === "data");
+      const key = data.find((k) => now - tl.get(k).t > 3000 || around8(k));
+      if (key === undefined) {
+        if (data.length && !againT) againT = setTimeout(() => ((againT = 0), pump()), 500);
+        return;
+      }
+      queue.splice(queue.indexOf(key), 1);
+      const t = tl.get(key);
+      t.state = "load";
+      making = true;
+      try {
+        const rest = slicer(4, 60), b0 = born, g = await grow(buildTile(t.polys, t.rect), rest);
+        rest.end();
+        t.group = g;
+        g.visible = visible;
+        // 遠くの区画なので、GPU へは少しずつ送る(1コマにまとめて送ると、そのコマが遅れる)
+        for (const ch of g.children) (ch.visible = false), reveal.push(ch);
+        scene.add(g);
         t.state = "ok";
+        // 作っている間に、となりの区画の道の形が届いていたら、この区画の道ばたの物も置き直す
+        for (const t2 of tl.values()) if (t2 !== t && t2.born > b0 && touching(t2.rect, t.rect)) redo(key);
         Yard.dirty(t.rect); // 塀・門も、この区画の道の形を見て置き直す
         // となりの区画の道ばたの物は、この区画の道の形を知らずに置かれている(区画のふちの交差点・横切る道の上に
         // 立っていることがある)。この区画にかかる所の物を、あとで1区画ずつ置き直す
-        for (const [k2, t2] of tl) {
-          const r2 = t2.rect, r = t.rect;
-          if (t2 === t || t2.state !== "ok" || !t2.group || !r2 || r2[0] > r[2] + 40 || r2[2] < r[0] - 40 || r2[1] > r[3] + 40 || r2[3] < r[1] - 40) continue;
-          refurn.add(k2);
-        }
+        for (const [k2, t2] of tl) if (t2 !== t && t2.state === "ok" && t2.group && touching(t2.rect, t.rect)) redo(k2);
       } catch (e) {
         console.error("道を作れませんでした", e);
         fails++;
         t.state = "fail";
       }
-      busy--;
+      making = false;
       pump();
-      pumpPre();
-    }
-    // 先読み(道の形だけ)。ふつうの読みこみが空いているときに、1区画ずつ
-    let preBusy = false;
-    async function pumpPre() {
-      if (preBusy || busy || queue.length) return;
-      const key = preQ.shift();
-      if (key === undefined) return;
-      const t = tl.get(key);
-      if (!t || !t.pre || t.state !== "wait") return pumpPre();
-      t.state = "load";
-      preBusy = true;
-      try {
-        await readPolys(key, t);
-        t.state = "data";
-      } catch (e) {
-        // 読めなかった区画: 見た目を作るときに、もう一度読む。先読みは30秒あけてから
-        tl.delete(key);
-        preFail.set(key, performance.now() + 30000);
-      }
-      preBusy = false;
-      pump();
-      pumpPre();
     }
     // 区画(z16)の道の形を読む(保存した形があればそれを、なければ元データから)。道路の面を足して、道幅を測り直す
-    async function readPolys(key, t) {
+    async function readPolys(key, t, rest) {
       const [x, y] = key.split(":").map(Number);
       const lat = latOf(y + 0.5), lon = lonOf(x + 0.5);
       const srcs = [];
@@ -6449,37 +6766,34 @@ const City = (() => {
         d.saved ? Saved.stat.rHit++ : Saved.stat.rNew++;
         polys = d.polys;
       }
-      for (const p of polys) addPoly(p);
+      for (const p of polys) addPoly(p), rest.due() && (await rest());
       t.rect = tileRect(x, y);
-      t.polys = polys;
-      measureRect(t.rect);
-      rideMemo.clear(); // 測り直した道幅を、すぐ使う(覚えておいた古い値を使わない)
+      await measureRect(t.rect, rest);
+      t.polys = polys; // (道幅を測り終えてから。stateAt が "ok" になる)
+      t.born = ++born;
     }
     function update(along, dt) {
-      // 置き直しは1コマに1区画まで
-      if (refurn.size) {
-        const k = refurn.values().next().value;
-        refurn.delete(k);
-        refurnish(k);
-      }
-      if ((stripT += dt) > 1.2) {
-        stripT = 0;
-        paintRoute(along);
-        if (stripDirty) (stripDirty = false), rebuildStrip();
-      }
+      refurnStep(riding() ? share(2) : 30);
+      if ((paintT += dt) > 1.2) (paintT = 0), paintRoute(along);
     }
     return {
       want,
       update,
       ride,
+      forget,
       plantTrees,
       kindAt,
       mats,
       // ルート上の交差点の区間 [始まり, 終わり](m)
       crossings,
       stateAt,
-      left: () => queue.length + busy,
-      refurnLeft: () => refurn.size,
+      // (x, z) の道が街に出たか(読む予定のない所・読めなかった所は、待っても出ないので true)
+      shown(x, z) {
+        const t = visible && tl.get(keyAt(x, z));
+        return !t || (t.group ? !unseen(t.group) : t.state === "fail");
+      },
+      left: () => queue.length + (making ? 1 : 0),
+      refurnLeft: () => refurn.size + (rj ? 1 : 0),
       fails: () => fails,
       setVisible(v) {
         visible = v;
@@ -6504,9 +6818,10 @@ const City = (() => {
   const Curb = (() => {
     const osm = new Map(); // 地図タイルの区画 → 車の通る道の線のマス目(16m)
     const C = 16;
-    function addOsm(key, data) {
+    async function addOsm(key, data, rest) {
       const g = new Map(), bb = [1e9, 1e9, -1e9, -1e9];
       for (const e of (data && data.r) || []) {
+        if (rest.due()) await rest();
         const [, kind, ll, tunnel, lv] = e;
         const w = ROAD_W[kind];
         if (tunnel || lv > 0 || kind === "rail" || !w || w <= 3 || kind === "pedestrian" || kind === "track") continue;
@@ -6517,7 +6832,7 @@ const City = (() => {
           const a = pts[i], b = pts[i + 1], s = [a[0], a[1], b[0], b[1], w / 2], m = w / 2 + 3;
           for (let x = Math.floor((Math.min(a[0], b[0]) - m) / C); x <= Math.floor((Math.max(a[0], b[0]) + m) / C); x++)
             for (let z = Math.floor((Math.min(a[1], b[1]) - m) / C); z <= Math.floor((Math.max(a[1], b[1]) + m) / C); z++) {
-              const k = x + ":" + z;
+              const k = gk(x, z);
               let l = g.get(k);
               if (!l) g.set(k, (l = []));
               l.push(s);
@@ -6530,49 +6845,44 @@ const City = (() => {
     const dropOsm = (key) => osm.delete(key);
     const segD = (x, z, ax, az, bx, bz) => {
       const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz, t = L ? Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)) : 0;
-      return Math.hypot(x - ax - vx * t, z - az - vz * t);
+      const dx = x - ax - vx * t, dz = z - az - vz * t;
+      return Math.sqrt(dx * dx + dz * dz);
     };
     // 地図タイルの道の線から: 車道の半分の幅 × k + r より近いか
     function osmCar(x, z, r, k) {
-      const ck = Math.floor(x / C) + ":" + Math.floor(z / C);
+      const ck = gk(Math.floor(x / C), Math.floor(z / C));
       for (const g of osm.values()) {
         const l = g.get(ck);
-        if (l) for (const s of l) if (segD(x, z, s[0], s[1], s[2], s[3]) < s[4] * k + r) return true;
+        if (!l) continue;
+        for (let i = 0; i < l.length; i++) {
+          const s = l[i];
+          if (segD(x, z, s[0], s[1], s[2], s[3]) < s[4] * k + r) return true;
+        }
       }
       return false;
     }
     // ルートの車道(測った幅。左が+)の上か
     function routeCar(x, z, r) {
       if (!route || !route.grid) return false;
-      const cx = Math.floor(x / 50), cz = Math.floor(z / 50);
-      let best = null;
-      for (let i = cx - 1; i <= cx + 1; i++)
-        for (let j = cz - 1; j <= cz + 1; j++)
-          for (const s of route.grid.get(i + ":" + j) || []) {
-            const a = route.xy[s], b = route.xy[s + 1], ex = b[0] - a[0], ez = b[1] - a[1], L = Math.hypot(ex, ez) || 1;
-            const t = Math.max(0, Math.min(L, ((x - a[0]) * ex + (z - a[1]) * ez) / L)), d = Math.hypot(x - a[0] - (ex * t) / L, z - a[1] - (ez * t) / L);
-            if (!best || d < best.d) best = { d, al: route.cum[s] + t, lat: ((x - a[0]) * ez - (z - a[1]) * ex) / L };
-          }
+      const best = routeProj(x, z);
       if (!best || best.d > 25) return false;
       const w = Roads.ride(best.al);
       const lo = w ? w.off + 0.9 - Math.min(w.W, 14) : -3, hi = w ? w.off + 0.9 : 3; // (交差点で測った幅が広すぎる所は、14mまで)
       return best.lat > lo - r && best.lat < hi + r;
     }
     const isCarK = (k) => k === 0 || k === 1 || k === 4;
-    const DIR = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.707, 0.707], [-0.707, 0.707], [0.707, -0.707], [-0.707, -0.707]];
+    const DX = [1, -1, 0, 0, 0.707, -0.707, 0.707, -0.707], DZ = [0, 0, 1, -1, 0.707, 0.707, -0.707, -0.707]; // まわり8方向(2つずつ、反対の向き)
+    const gapCar = (x, z, dx, dz, r) => isCarK(Roads.kindAt(x + dx * (r + 0.6), z + dz * (r + 0.6))) || isCarK(Roads.kindAt(x + dx * (r + 1.3), z + dz * (r + 1.3)));
     // (x, z) に半径 r の物を置くと、車道にかかるか
     function onCar(x, z, r = 0.3) {
-      const pl = Roads.covered(x, z), k0 = Roads.kindAt(x, z);
+      const k0 = Roads.kindAt(x, z);
       if (isCarK(k0)) return true;
-      for (const [dx, dz] of DIR) if (isCarK(Roads.kindAt(x + dx * r, z + dz * r))) return true;
+      if (r > 0) for (let i = 0; i < 8; i++) if (isCarK(Roads.kindAt(x + DX[i] * r, z + DZ[i] * r))) return true;
       // 道の形どうしのすき間(交差点のつなぎ目など): 反対どうしの両側に、すぐ車道がある
-      if (k0 === -1)
-        for (let i = 0; i < 8; i += 2) {
-          const [dx, dz] = DIR[i], hit = (s) => isCarK(Roads.kindAt(x + dx * s * (r + 0.6), z + dz * s * (r + 0.6))) || isCarK(Roads.kindAt(x + dx * s * (r + 1.3), z + dz * s * (r + 1.3)));
-          if (hit(1) && hit(-1)) return true;
-        }
+      if (k0 === -1) for (let i = 0; i < 8; i += 2) if (gapCar(x, z, DX[i], DZ[i], r) && gapCar(x, z, -DX[i], -DZ[i], r)) return true;
       // PLATEAU の形がある所では、それを正しいとする。地図の線(位置は数mずれることがあり、幅は道の種類からの見積もり)は、
       // PLATEAU に無い道を見つけるためだけに、線のすぐ近くだけを使う(歩道や道ばたの物まで動かさないように)
+      const pl = Roads.covered(x, z);
       if (k0 !== 2 && k0 !== 3 && osmCar(x, z, r, pl ? 0.2 : 1)) return true;
       // ルートの幅は PLATEAU の形から測った値(交差点や駅前では、横の道や広場まで入って広すぎることがある)。
       // 形がある所では上の判定で足りるので、形がまだ無い所だけ使う
@@ -6598,7 +6908,7 @@ const City = (() => {
   const Yard = (() => {
     const C = 20, grid = new Map(), owners = new Map(), queue = [], gates = [];
     let job = null;
-    const ck = (x, z) => Math.floor(x / C) + ":" + Math.floor(z / C);
+    const ck = (x, z) => gk(Math.floor(x / C), Math.floor(z / C));
     // 凸包の中か(r: 外へ r m まで中とみなす)
     function inHull(h, x, z, r) {
       const b = h.box;
@@ -6636,7 +6946,7 @@ const City = (() => {
       return list;
     }
     const cells = (h, fn) => {
-      for (let x = Math.floor((h.box[0] - 1) / C); x <= Math.floor((h.box[2] + 1) / C); x++) for (let z = Math.floor((h.box[1] - 1) / C); z <= Math.floor((h.box[3] + 1) / C); z++) fn(x + ":" + z);
+      for (let x = Math.floor((h.box[0] - 1) / C); x <= Math.floor((h.box[2] + 1) / C); x++) for (let z = Math.floor((h.box[1] - 1) / C); z <= Math.floor((h.box[3] + 1) / C); z++) fn(gk(x, z));
     };
     // parent: 置く先(見えないときは、その建物は無いものとする)。abs: 高さを地面から取る(地図の建物)
     function attach(key, foot, parent, abs) {
@@ -6686,8 +6996,14 @@ const City = (() => {
         if (o.rect[0] < r[2] + 20 && o.rect[2] > r[0] - 20 && o.rect[1] < r[3] + 20 && o.rect[3] > r[1] - 20) {
           // 作っている途中なら、作り終えてからもう一度
           if (job && job.o === o) o.redo = true;
-          else if (!queue.includes(o)) (o.again = !!o.group || o.again), queue.push(o);
+          else if (!queue.includes(o)) (o.again = !!o.group || o.again), (o.t = performance.now()), queue.push(o);
         }
+    }
+    // 次に作る物。置き直しは、これから作る道の区画が残っている間は待つ(道の区画ができるたびに置き直すと、何度も作り直すことになる)。長くても8秒
+    function nextJob() {
+      const busy = Roads.left() > 0, now = performance.now();
+      const i = queue.findIndex((o) => !busy || !o.again || now - o.t > 8000);
+      return i < 0 ? null : queue.splice(i, 1)[0];
     }
     const BLK = [[158, 156, 150], [178, 170, 156], [138, 136, 132], [196, 186, 166]], FEN = [[84, 70, 58], [176, 180, 184], [46, 46, 48]], HED = [[50, 82, 40], [62, 94, 46], [44, 72, 38]];
     // 1軒ぶん。out: 部品の15個の数の並び(ワーカーの inst と同じ)
@@ -6804,50 +7120,101 @@ const City = (() => {
     }
     // 1コマに ms ミリ秒まで進める
     function update(ms = 2.5) {
+      if (!job && !queue.length) return;
       const t0 = performance.now();
-      while (performance.now() - t0 < ms) {
+      ms = riding() ? Math.max(0.3, Math.min(share(ms), share(6) - Perf.busy)) : 12;
+      do {
         if (!job) {
-          const o = queue.shift();
-          if (!o) return;
+          const o = nextJob();
+          if (!o) break;
           job = { o, i: 0, out: [] };
         }
         const { o } = job;
         for (; job.i < o.list.length && performance.now() - t0 < ms; job.i++) if (o.list[job.i].yard) house(o.list[job.i], job.out);
-        if (job.i < o.list.length) return;
+        if (job.i < o.list.length) break;
+        // 部品を並べるのも少しずつ。できあがったら、前の塀と入れかえる
+        if (job.out.length && !job.km) {
+          if (!job.gen) job.gen = kitParts(new Float32Array(job.out), o.again);
+          const r = job.gen.next();
+          if (r.done) job.km = r.value;
+          continue;
+        }
         clearMesh(o);
         if (job.out.length) {
           const g = new (T().Group)();
           g.userData.yard = true;
           // 建物の形を1コマに少しずつ見せている途中なら、そのあとに見せる(建物より先に塀だけが出ないように)
           if (!o.again) (g.visible = false), reveal.push(g);
-          for (const km of kitMeshes(new Float32Array(job.out), o.again)) g.add(km);
+          for (const km of job.km) g.add(km);
           o.group = g;
           o.parent.add(g);
         }
         job = null;
-        if (o.redo) (o.redo = false), (o.again = true), queue.push(o);
-      }
+        if (o.redo) (o.redo = false), (o.again = true), (o.t = performance.now()), queue.push(o);
+      } while (performance.now() - t0 < ms);
+      Perf.span("塀を置く", performance.now() - t0, true);
     }
     return { attach, detach, dirty, update, left: () => queue.length + (job ? 1 : 0), gates: () => gates.filter((g) => owners.get(g[4].key) === g[4]) };
   })();
-  // ルートの帯(走る位置にそって細く)
-  function rebuildStrip() {
-    const THREE = T();
-    const pos = [];
-    const n = Math.ceil(route.length / 1.5); // 1.5mごと(角の丸みがなめらかに見えるように)
-    let prev = null;
-    for (let i = 0; i <= n; i++) {
-      const al = Math.min(route.length, i * 1.5), r = rideAt(al), p = lane(al, r ? r.off : 0); // 自分が走る線と同じ(角は丸める)
-      const x = p.x, z = p.z, y = H(x, z) + 0.072; // 路面(約+6.5cm)のすぐ上
-      if (prev) {
-        const dx = x - prev[0], dz = z - prev[2], L = Math.hypot(dx, dz) || 1, nx = (-dz / L) * 0.32, nz = (dx / L) * 0.32;
-        pos.push(prev[0] - nx, prev[1], prev[2] - nz, x - nx, y, z - nz, x + nx, y, z + nz, prev[0] - nx, prev[1], prev[2] - nz, x + nx, y, z + nz, prev[0] + nx, prev[1], prev[2] + nz);
-      }
-      prev = [x, y, z];
+  // ルートの帯(走る位置にそって細く)。もとの値(道幅・掘り下げ)が変わった所だけを、1コマに少しずつ作り直し、できたらまとめて差し替える。
+  // (前は 2.5秒ごとに、道の始まりから終わりまで全部を一度に作り直していて、そのたびに画面が止まった)
+  const Strip = (() => {
+    const SP = 1.5; // 1.5mごと(角の丸みがなめらかに見えるように)
+    let n = 0, pt = null, attr = null, i0 = 0, i1 = -1, w0 = 1e9, w1 = -1; // i0〜i1: これから計算する点 / w0〜w1: 計算が済んで、まだ絵に入れていない点
+    function init() {
+      const THREE = T(), geo = new THREE.BufferGeometry();
+      n = Math.ceil(route.length / SP);
+      pt = new Float64Array((n + 1) * 3);
+      attr = new THREE.BufferAttribute(new Float32Array(n * 18), 3);
+      geo.setAttribute("position", attr);
+      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9); // いつも描く(道の始まりから終わりまでの1本)
+      (i0 = 0), (i1 = n), (w0 = 1e9), (w1 = -1);
+      return geo;
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    if (routeStrip) routeStrip.geometry.dispose(), (routeStrip.geometry = geo);
+    // 道のり a0〜a1(m)の値が変わった
+    function dirty(a0, a1) {
+      if (!attr) return;
+      const k0 = Math.max(0, Math.floor(a0 / SP)), k1 = Math.min(n, Math.ceil(a1 / SP));
+      if (k1 >= k0) i1 < i0 ? ((i0 = k0), (i1 = k1)) : ((i0 = Math.min(i0, k0)), (i1 = Math.max(i1, k1)));
+    }
+    function step(ms) {
+      if (!attr || i1 < i0) return;
+      const t0 = performance.now();
+      w0 = Math.min(w0, i0);
+      while (i0 <= i1) {
+        const al = Math.min(route.length, i0 * SP), r = rideAt(al), p = lane(al, r ? r.off : 0), o = i0 * 3; // 自分が走る線と同じ(角は丸める)
+        pt[o] = p.x;
+        pt[o + 1] = H(p.x, p.z) + 0.072; // 路面(約+6.5cm)のすぐ上
+        pt[o + 2] = p.z;
+        w1 = Math.max(w1, i0++);
+        if (!(i0 & 7) && performance.now() - t0 > ms) return void (Perf.busy += performance.now() - t0);
+      }
+      // できた: 変わった点の、前後の面を書きかえる
+      const A = attr.array, k0 = Math.max(1, w0), k1 = Math.min(n, w1 + 1);
+      for (let k = k0; k <= k1; k++) {
+        const a = k * 3 - 3, x0 = pt[a], y0 = pt[a + 1], z0 = pt[a + 2], x = pt[a + 3], y = pt[a + 4], z = pt[a + 5];
+        const dx = x - x0, dz = z - z0, L = Math.hypot(dx, dz) || 1, nx = (-dz / L) * 0.32, nz = (dx / L) * 0.32;
+        let o = (k - 1) * 18;
+        const put = (X, Y, Z) => ((A[o++] = X), (A[o++] = Y), (A[o++] = Z));
+        put(x0 - nx, y0, z0 - nz), put(x - nx, y, z - nz), put(x + nx, y, z + nz), put(x0 - nx, y0, z0 - nz), put(x + nx, y, z + nz), put(x0 + nx, y0, z0 + nz);
+      }
+      // GPU へ送るのは、書きかえた所だけ。前の分がまだ送られていなければ(描いていない間に2回変わったとき)、合わせて送る
+      const u = attr.updateRange;
+      let e0 = (k0 - 1) * 18, e1 = k1 * 18;
+      if (u.count > 0) (e0 = Math.min(e0, u.offset)), (e1 = Math.max(e1, u.offset + u.count));
+      if (k1 >= k0) (u.offset = e0), (u.count = e1 - e0), (attr.needsUpdate = true);
+      (w0 = 1e9), (w1 = -1);
+      Perf.busy += performance.now() - t0;
+    }
+    return { init, dirty, step, left: () => Math.max(0, i1 - i0 + 1), arr: () => attr && attr.array };
+  })();
+  // 走る線のもとになる値(道幅・掘り下げ)が、道のり a0〜a1(m)の所で変わった: 覚えてある値のうち、影響が届く範囲だけを捨てる。
+  // 届く範囲: 走る線は前後64mまでのデータを見て(rideGap)、その1つずつが、前後24mの点の、そのまた前後24mの道幅から決まる
+  function rideChanged(a0, a1) {
+    Roads.forget(a0 - 52, a1 + 52);
+    (a0 -= 124), (a1 += 124);
+    cvForget(a0, a1);
+    Strip.dirty(a0, a1);
   }
   // 地面の高さ(出発地点=0)
   const H = (x, z) => Terrain.h(x, z);
@@ -6932,18 +7299,27 @@ const City = (() => {
     }
     // 1コマに使う時間(ms)を決めて、仕事を少しずつ進める
     function pump() {
-      if (pumping) return;
+      if (pumping || !jobs.length) return;
       pumping = true;
-      const t0 = performance.now();
+      const t0 = performance.now(), ms = riding() ? Math.min(share(4), share(6) - Perf.busy) : 4;
       try {
-        while (jobs.length && performance.now() - t0 < 4) jobs.shift()();
+        do jobs.shift()();
+        while (jobs.length && performance.now() - t0 < ms);
       } catch (e) {
         // 作れなければ、いままでの簡単な形のまま
         console.warn("crowd", e && e.message);
         jobs.length = 0;
       }
       pumping = false;
-      if (jobs.length && !pumpT) pumpT = setTimeout(() => ((pumpT = 0), pump()), 0);
+      Perf.busy += performance.now() - t0;
+      if (!jobs.length || pumpT) return;
+      const go = () => {
+        if (!pumpT) return;
+        clearTimeout(pumpT);
+        (pumpT = 0), pump();
+      };
+      pumpT = setTimeout(go, riding() ? 80 : 0);
+      if (riding()) requestAnimationFrame(go); // 走っている間は、1コマに1回だけ
     }
     let pumpT = 0;
     // ---- 骨組み ----
@@ -7461,7 +7837,13 @@ const City = (() => {
       recolor(D, S, (u, v) => (top(u, v) ? 1 : 0), o.jersey, 0.14, 0.8);
       return texOf(cv);
     }
+    // 人の絵は、できたらすぐ描画の装置へ送っておく(その人が初めて出てきた瞬間に送ると、引っかかる)。スマホはメモリが少ないので、出てきたときに送る
+    const sent = new WeakSet(), early = !matchMedia("(pointer: coarse)").matches;
+    function sendNow(...L) {
+      for (const t of L) if (early && t && !sent.has(t)) sent.add(t), jobs.unshift(() => renderer.initTexture(t));
+    }
     function material(map, normal, rough) {
+      sendNow(map, normal);
       const m = new THREE.MeshStandardMaterial({ map, normalMap: normal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: rough, metalness: 0, envMapIntensity: 0.4, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: nightK });
       allMats.push(m);
       return m;
@@ -7785,7 +8167,7 @@ const City = (() => {
     function paint(img, size, row, done) {
       let cv = null;
       jobs.push(() => (cv = canvasOf({ image: img }, size)));
-      for (let y0 = 0; y0 < size; y0 += 128) jobs.push(() => row(cv.d.data, size, y0, Math.min(size, y0 + 128)));
+      for (let y0 = 0; y0 < size; y0 += 64) jobs.push(() => row(cv.d.data, size, y0, Math.min(size, y0 + 64)));
       jobs.push(() => done(texOf(cv)));
     }
     const lumOf = (a, i) => (a[i] * 0.3 + a[i + 1] * 0.55 + a[i + 2] * 0.15) / 255;
@@ -7854,16 +8236,16 @@ const City = (() => {
           jobs.push(() => x.mats.body.push({ tag: lk.tag, m: material(T.body, T.bodyN, 0.8) }));
           continue;
         }
-        const ops = [[0, lk.top], [1, lk.bot], [2, lk.shoe]].filter((q) => q[1] != null);
+        const ops = [[0, lk.top], [1, lk.bot], [2, lk.shoe]].filter((q) => q[1] != null).map(([ch, col]) => [ch, rgbOf(col)]);
         paint(T.body.image, MS, (a, S, y0, y1) => {
             const sc = 512 / S;
             for (let y = y0; y < y1; y++)
               for (let xx = 0; xx < S; xx++) {
                 const i = (y * S + xx) * 4, j = (((y * sc) | 0) * 1024 + ((xx * sc) | 0)) * 4;
-                for (const [ch, col] of ops) {
-                  const kk = mk.d[j + ch] / 255;
+                for (let q = 0; q < ops.length; q++) {
+                  const ch = ops[q][0], kk = mk.d[j + ch] / 255;
                   if (kk < 0.02) continue;
-                  const L = lumOf(a, i), f = Math.min(1.9, Math.pow(L / mk.Lm[ch], ch === 2 ? 1 : 1.15)), t = rgbOf(col);
+                  const L = lumOf(a, i), f = Math.min(1.9, Math.pow(L / mk.Lm[ch], ch === 2 ? 1 : 1.15)), t = ops[q][1];
                   for (let c = 0; c < 3; c++) a[i + c] = Math.min(255, a[i + c] * (1 - kk) + t[c] * f * kk);
                 }
               }
@@ -7911,13 +8293,15 @@ const City = (() => {
     }
     // 髪の房: 透ける所は描かない(影も同じ形になる)。表と裏の両方
     function cardMaterial(map) {
+      sendNow(map);
       const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.6, metalness: 0, envMapIntensity: 0.3, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: nightK });
       allMats.push(m);
       return m;
     }
     // めがね(レンズは半分透ける)
     function glassMaterial(map) {
-      const m = new THREE.MeshStandardMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.25, metalness: 0.2 });
+      sendNow(map);
+      const m = new THREE.MeshStandardMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, roughness: 0.25, metalness: 0.2 });
       return m;
     }
     // 角の丸い箱(w, h, d: 大きさ、r: 角の丸み)
@@ -8261,7 +8645,16 @@ const City = (() => {
       nightK = k;
       for (const m of allMats) m.emissiveIntensity = k;
     }
-    return { load, ped, cyclist, setNight, ready: () => ready, _anims: anims, _X: X, _extra: () => Object.keys(X).filter((k) => X[k].ready), _jobs: () => jobs.length, _flush: () => { while (jobs.length) jobs.shift()(); ready = true; } };
+    // 走り出す前に描いておく見本(人のモデルは1体ずつあとから届くので、同じ描き方の物を先に1つずつ作る)
+    function samples() {
+      THREE = T();
+      const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+      t.needsUpdate = true;
+      const L = [material(t, t, 0.8), cardMaterial(t), glassMaterial(t), new THREE.MeshStandardMaterial({ vertexColors: true })];
+      allMats.length -= 2; // (見本は、夜の明るさの調整に入れない)
+      return L.map((m) => [m, "m"]);
+    }
+    return { load, ped, cyclist, setNight, samples, ready: () => ready, _anims: anims, _X: X, _extra: () => Object.keys(X).filter((k) => X[k].ready), _jobs: () => jobs.length, _flush: () => { while (jobs.length) jobs.shift()(); ready = true; } };
   })();
 
   // ---------- 地面の形: 川・池(護岸と水面)・公園(芝生・柵・植え込み・園路・木)・駐車場・地上の線路・校庭 ----------
@@ -8269,19 +8662,22 @@ const City = (() => {
   // 川や池の所は、航空写真の地面に穴をあける(水面は地面より低い)。穴の形は、自分のまわりの「地面の印」の絵に描き、シェーダーで読む。
   //   印の絵: 赤 = 水(地面を描かない) / 緑 = 車道(芝生や土を描かない)
   const Land = (() => {
+    const FR = 420; // 建物の輪郭を描く範囲(真ん中から縦横に m)
     const MS = 1600, MP = 2048; // 印の絵: 1600m 四方を 2048 点(1点 約0.8m)
     const U = { uLandM: { value: null }, uLandC: { value: null } };
-    let cv = null, cx2 = null, tex = null, ctr = null, dirty = true, M = null, nightK = -1, bcv = null, bcx = null;
+    // tex: いま使っている印。tex2: 裏の印(次の絵を cx に少しずつ描いて、帯に分けて送る)。送り終えたら入れかえる
+    let cx = null, tex = null, tex2 = null, ctr = null, dirty = true, M = null, nightK = -1, bcv = null, bcx = null, job = null, jobC = null;
     function maskTex() {
       if (tex) return tex;
       const THREE = T();
-      cv = document.createElement("canvas");
-      cv.width = cv.height = MP;
-      cx2 = cv.getContext("2d");
-      tex = new THREE.CanvasTexture(cv);
-      tex.flipY = false;
-      tex.generateMipmaps = false;
-      tex.minFilter = tex.magFilter = THREE.LinearFilter;
+      const mk = () => {
+        const t = Rows.empty(MP, MP);
+        t.flipY = false;
+        t.generateMipmaps = false;
+        t.minFilter = t.magFilter = THREE.LinearFilter;
+        return t;
+      };
+      (tex = mk()), (tex2 = mk());
       U.uLandM.value = tex;
       U.uLandC.value = new THREE.Vector4(0, 0, MS, 0); // 中心x・中心z・幅・使うか
       return tex;
@@ -8312,12 +8708,19 @@ const City = (() => {
       m.customProgramCacheKey = () => (pk ? pk.call(m) : "") + key;
       return m;
     }
-    // 印の絵を描き直す(区画ができたとき・250m 動いたとき)
-    function redraw(px, pz) {
+    // 印の絵を描き直す(区画ができたとき・250m 動いたとき)。途中(yield の所)で区切って、何コマかに分けて描く
+    function* redraw(px, pz) {
       maskTex();
-      const c = cx2, k = MP / MS;
-      ctr = [px, pz];
-      dirty = false;
+      // willReadFrequently: 描いた点の値を、帯に分けて読むため
+      const page = () => {
+        const q = document.createElement("canvas");
+        q.width = q.height = MP;
+        return q.getContext("2d", { willReadFrequently: true });
+      };
+      if (!cx) cx = page();
+      const c = cx, k = MP / MS;
+      const dry = (x) => void x.getImageData(0, 0, 1, 1); // ここまでの分を、いま塗り終える(あとでまとめて塗られると、使った時間を測れない)
+      let cnt = 0;
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalCompositeOperation = "source-over";
       c.clearRect(0, 0, MP, MP);
@@ -8331,7 +8734,11 @@ const City = (() => {
       };
       c.lineCap = c.lineJoin = "round";
       c.fillStyle = "#f00";
+      dry(c);
+      yield;
       for (const l of L) for (const pts of l.water) (path(pts), c.closePath(), c.fill());
+      dry(c);
+      yield;
       // 水の穴は、護岸の線より少し内側まで(穴のふちが、護岸の天端の下にかくれるように)
       c.globalCompositeOperation = "destination-out";
       c.lineWidth = 0.7;
@@ -8340,7 +8747,13 @@ const City = (() => {
       for (const l of L) for (const [pts, w] of l.bridge) ((c.lineWidth = w), path(pts), c.stroke());
       c.globalCompositeOperation = "source-over";
       c.strokeStyle = "#0f0";
-      for (const l of L) for (const [pts, w] of l.road) ((c.lineWidth = w), path(pts), c.stroke());
+      dry(c);
+      yield;
+      for (const l of L)
+        for (const [pts, w] of l.road) {
+          (c.lineWidth = w), path(pts), c.stroke();
+          if (++cnt % 24 === 0) dry(c), yield;
+        }
       // 走る道
       if (route) {
         c.lineWidth = 9;
@@ -8363,17 +8776,14 @@ const City = (() => {
       //    敷地ごとに、アスファルト(青 255: 駐車場のような所)かコンクリート(青 180)にする
       //  ・建てた建物: 写真の屋根が、ずれとひさしの分だけ建物の外へはみ出して地面に見える。輪郭の外へ 1.2m(青 110: コンクリート)
       // 別の絵に描いてから、青だけを足す(赤=水・緑=道の印はそのまま)。近く(写真の屋根が気になる範囲)の建物だけ描く
-      if (!bcv) {
-        bcv = document.createElement("canvas");
-        bcv.width = bcv.height = MP;
-        bcx = bcv.getContext("2d");
-      }
+      if (!bcv) (bcx = page()), (bcv = bcx.canvas);
+      dry(c);
+      yield;
       const b = bcx;
       b.setTransform(1, 0, 0, 1, 0, 0);
       b.clearRect(0, 0, MP, MP);
       b.setTransform(k, 0, 0, k, MP / 2 - px * k, MP / 2 - pz * k);
       b.lineJoin = "round";
-      const FR = 420;
       const far = (x, z) => Math.abs(x - px) > FR || Math.abs(z - pz) > FR;
       // 輪郭は1つずつ引く(1つの道筋にまとめて引くと、向きの逆な輪郭が重なった所に穴が空き、かえって遅い)
       const ring = (P, o, n) => {
@@ -8414,40 +8824,70 @@ const City = (() => {
         const X = Math.floor((x - gx0) / CS), Z = Math.floor((z - gz0) / CS);
         return X >= 0 && Z >= 0 && X < GN && Z < GN && nearM[Z * GN + X] === 1;
       };
+      yield;
       // 建てた建物のまわり(先に描く。外した建物の敷地が重なったら、そちらを上に)
       b.strokeStyle = "rgb(0,0,110)";
       b.lineWidth = 2.4;
       // foot: [種類, 足もとy, 選びの値, 点の数 n, x0, z0, …]
       for (const t of PL) {
         const foot = t.foot;
-        if (foot) for (let o = 0; o + 5 < foot.length; o += 4 + foot[o + 3] * 2) if (nearRoute(foot[o + 4], foot[o + 5])) (ring(foot, o + 4, foot[o + 3]), b.stroke());
+        if (foot)
+          for (let o = 0; o + 5 < foot.length; o += 4 + foot[o + 3] * 2) {
+            if (nearRoute(foot[o + 4], foot[o + 5])) (ring(foot, o + 4, foot[o + 3]), b.stroke());
+            if (++cnt % 40 === 0) dry(b), yield;
+          }
       }
       // 地図の建物は、見えている塊(PLATEAU の無い所)だけ
-      for (const t of tiles.values()) for (const ch of (t.group && t.group.userData.chunks) || []) if (ch.mesh.visible && !far(ch.cx, ch.cz)) for (const q of ch.fp || []) if (nearRoute(q[0][0], q[0][1])) (ringXZ(q), b.stroke());
+      for (const t of tiles.values())
+        for (const ch of (t.group && t.group.userData.chunks) || []) {
+          if (!ch.mesh.visible || far(ch.cx, ch.cz)) continue;
+          for (const q of ch.fp || []) {
+            if (nearRoute(q[0][0], q[0][1])) (ringXZ(q), b.stroke());
+            if (++cnt % 40 === 0) dry(b), yield;
+          }
+        }
       // 外した建物の敷地
       b.lineWidth = 5;
+      dry(b);
+      yield;
       const lot = (x, z) => (b.fillStyle = b.strokeStyle = hash(Math.round(x * 3) * 7 + Math.round(z * 3) * 131) < 0.6 ? "rgb(0,0,255)" : "rgb(0,0,180)");
       for (const t of PL) {
         const cut = t.cut;
-        if (cut) for (let o = 0; o + 2 < cut.length; o += 1 + cut[o] * 2) if (!far(cut[o + 1], cut[o + 2])) (lot(cut[o + 1], cut[o + 2]), ring(cut, o + 1, cut[o]), b.fill(), b.stroke());
+        if (cut)
+          for (let o = 0; o + 2 < cut.length; o += 1 + cut[o] * 2) {
+            if (!far(cut[o + 1], cut[o + 2])) (lot(cut[o + 1], cut[o + 2]), ring(cut, o + 1, cut[o]), b.fill(), b.stroke());
+            if (++cnt % 40 === 0) dry(b), yield;
+          }
       }
       for (const t of tiles.values()) for (const q of (t.group && t.group.userData.bcut) || []) if (!far(q[0][0], q[0][1])) (lot(q[0][0], q[0][1]), ringXZ(q), b.fill(), b.stroke());
+      dry(b);
+      yield;
+      // 青を足しながら、上から 64 行ずつ裏の印へ送る(1枚まとめて送ると、その瞬間に画面が止まる)
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalCompositeOperation = "lighter";
-      c.drawImage(bcv, 0, 0);
-      c.globalCompositeOperation = "source-over";
-      tex.needsUpdate = true;
+      for (let y = 0; y < MP; y += 64) {
+        c.drawImage(bcv, 0, y, MP, 64, 0, y, MP, 64);
+        Rows.send(tex2, c.getImageData(0, y, MP, 64), y);
+        yield;
+      }
+      // 送り終えた印と入れかえる
+      const q = tex;
+      (tex = tex2), (tex2 = q);
+      U.uLandM.value = tex;
       U.uLandC.value.set(px, pz, MS, 1);
+      ctr = [px, pz];
       drawnT = performance.now();
     }
     let drawnT = -1e9;
     function update(p) {
       if (!tex) return;
       // 区画ができた・消えたとき(dirty)は、続けて何度も描き直さないよう、1秒に1回まで(実物の建物の区画は次々に届くため)
-      if ((dirty && performance.now() - drawnT > 1000) || !ctr || Math.hypot(p.x - ctr[0], p.z - ctr[1]) > 250) {
-        const t0 = performance.now();
-        redraw(p.x, p.z);
-        Perf.span("地面の印を描く", performance.now() - t0);
+      const t0 = performance.now();
+      if (!job && ((dirty && t0 - drawnT > 1000) || !ctr || Math.hypot(p.x - ctr[0], p.z - ctr[1]) > 250)) (dirty = false), (jobC = [p.x, p.z]), (job = redraw(p.x, p.z));
+      if (job) {
+        const ms = riding() ? share(2) : 40;
+        while (job && performance.now() - t0 < ms) if (job.next().done) job = null;
+        Perf.span("地面の印を描く", performance.now() - t0, true);
       }
       U.uLandC.value.w = G3.on() ? 0 : 1;
       // 水面とレールの映り込み: まわりを撮った絵がまだ無い間は、昼の空のかんたんな絵が映る。
@@ -8471,7 +8911,11 @@ const City = (() => {
       }
     }
     // 区画ができた・消えた: 次のコマで印を描き直す
-    const touch = () => (dirty = true);
+    // r: 実物の建物の区画の四角。印に描くのは真ん中から FR m までの建物だけなので、そこにかからない区画なら描き直さない
+    const touch = (r) => {
+      const c = (job && jobC) || ctr; // 描いている途中なら、その絵の真ん中
+      if (!r || !c || (r[0] < c[0] + FR + 40 && r[2] > c[0] - FR - 40 && r[1] < c[1] + FR + 40 && r[3] > c[1] - FR - 40)) dirty = true;
+    };
 
     // ---- 材料の絵 ----
     function mats() {
@@ -8903,7 +9347,8 @@ const City = (() => {
     const segD = (x, z, ax, az, bx, bz) => {
       const vx = bx - ax, vz = bz - az, L = vx * vx + vz * vz;
       const t = L ? Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)) : 0;
-      return Math.hypot(x - ax - vx * t, z - az - vz * t);
+      const dx = x - ax - vx * t, dz = z - az - vz * t;
+      return Math.sqrt(dx * dx + dz * dz);
     };
     // 線分の検索(16m のマス目)。dist: いちばん近い線分のふちまでの距離(中なら負)
     function segIndex() {
@@ -8912,14 +9357,14 @@ const City = (() => {
         const s = [a[0], a[1], b[0], b[1], hw, tag], m = hw + 5;
         for (let x = Math.floor((Math.min(a[0], b[0]) - m) / C); x <= Math.floor((Math.max(a[0], b[0]) + m) / C); x++)
           for (let z = Math.floor((Math.min(a[1], b[1]) - m) / C); z <= Math.floor((Math.max(a[1], b[1]) + m) / C); z++) {
-            const k = x + ":" + z;
+            const k = gk(x, z);
             let l = g.get(k);
             if (!l) g.set(k, (l = []));
             l.push(s);
           }
       };
       const dist = (x, z, test, skip) => {
-        const l = g.get(Math.floor(x / C) + ":" + Math.floor(z / C));
+        const l = g.get(gk(Math.floor(x / C), Math.floor(z / C)));
         let best = 1e9;
         if (l)
           for (const s of l) {
@@ -8937,19 +9382,20 @@ const City = (() => {
       const add = (P) => {
         for (let x = Math.floor(P.box[0] / C); x <= Math.floor(P.box[2] / C); x++)
           for (let z = Math.floor(P.box[1] / C); z <= Math.floor(P.box[3] / C); z++) {
-            const k = x + ":" + z;
+            const k = gk(x, z);
             let l = g.get(k);
             if (!l) g.set(k, (l = []));
             l.push(P);
           }
       };
       const hit = (x, z, test) => {
-        for (const P of g.get(Math.floor(x / C) + ":" + Math.floor(z / C)) || []) if ((!test || test(P)) && inPoly(P, x, z)) return P;
+        const l = g.get(gk(Math.floor(x / C), Math.floor(z / C)));
+        if (l) for (let i = 0; i < l.length; i++) if ((!test || test(l[i])) && inPoly(l[i], x, z)) return l[i];
         return null;
       };
       const inBox = (x0, z0, x1, z1) => {
         const out = new Set();
-        for (let x = Math.floor(x0 / C); x <= Math.floor(x1 / C); x++) for (let z = Math.floor(z0 / C); z <= Math.floor(z1 / C); z++) for (const P of g.get(x + ":" + z) || []) out.add(P);
+        for (let x = Math.floor(x0 / C); x <= Math.floor(x1 / C); x++) for (let z = Math.floor(z0 / C); z <= Math.floor(z1 / C); z++) for (const P of g.get(gk(x, z)) || []) out.add(P);
         return out;
       };
       return { add, hit, inBox };
@@ -8966,13 +9412,11 @@ const City = (() => {
     };
     // ルートの線から r m 以内か(近くのマスだけ調べる)
     function routeNear(x, z, r) {
-      const cx = Math.floor(x / 50), cz = Math.floor(z / 50);
-      for (let i = cx - 1; i <= cx + 1; i++)
-        for (let j = cz - 1; j <= cz + 1; j++)
-          for (const s of route.grid.get(i + ":" + j) || []) {
-            const a = route.xy[s], b = route.xy[s + 1];
-            if (segD(x, z, a[0], a[1], b[0], b[1]) < r) return true;
-          }
+      const l = segsNear(x, z), xy = route.xy;
+      for (let i = 0; i < l.length; i++) {
+        const a = xy[l[i]], b = xy[l[i] + 1];
+        if (segD(x, z, a[0], a[1], b[0], b[1]) < r) return true;
+      }
       return false;
     }
     // 多角形を c m のマス目で切って、三角形を出す(地面の起伏にそわせるため)。ok(x, z): そのマスを使うか
@@ -8980,16 +9424,16 @@ const City = (() => {
       const edge = new Set(), r = P.pts;
       for (let i = 0; i < r.length; i++) {
         const a = r[i], b = r[(i + 1) % r.length], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (c / 3));
-        for (let k = 0; k <= n; k++) edge.add(Math.floor((a[0] + ((b[0] - a[0]) * k) / n) / c) + ":" + Math.floor((a[1] + ((b[1] - a[1]) * k) / n) / c));
+        for (let k = 0; k <= n; k++) edge.add(gk(Math.floor((a[0] + ((b[0] - a[0]) * k) / n) / c), Math.floor((a[1] + ((b[1] - a[1]) * k) / n) / c)));
       }
       const THREE = T();
       let cnt = 0;
       for (let ix = Math.floor(P.box[0] / c); ix <= Math.floor(P.box[2] / c); ix++) {
         for (let iz = Math.floor(P.box[1] / c); iz <= Math.floor(P.box[3] / c); iz++) {
           const x0 = ix * c, z0 = iz * c, x1 = x0 + c, z1 = z0 + c;
+          if ((++cnt & 31) === 0 && rest.due()) await rest();
           if (!ok(x0 + c / 2, z0 + c / 2)) continue;
-          if ((++cnt & 255) === 0) await rest();
-          if (!edge.has(ix + ":" + iz)) {
+          if (!edge.has(gk(ix, iz))) {
             if (inPoly(P, x0 + c / 2, z0 + c / 2)) emit([[x0, z0], [x0, z1], [x1, z1]]), emit([[x0, z0], [x1, z1], [x1, z0]]);
             continue;
           }
@@ -9076,6 +9520,7 @@ const City = (() => {
       for (let ri = 0; ri < data.r.length; ri++) {
         const [, kind, ll, tunnel, lv] = data.r[ri];
         if (tunnel || kind === "rail" || (xp && xp.elev.has(ri))) continue;
+        if (rest.due()) await rest();
         const pts = proj(ll);
         if (!pts.some(isNear)) continue;
         const w = ROAD_W[kind] || 4, foot = w <= 3 || kind === "pedestrian";
@@ -9088,6 +9533,7 @@ const City = (() => {
       // 建物(地図タイル)
       const blds = polyIndex();
       for (const [, , ll] of data.b) {
+        if (rest.due()) await rest();
         const pts = ring(ll);
         if (pts && near(pts[0][0], pts[0][1])) blds.add(mkPoly(pts));
       }
@@ -9140,6 +9586,7 @@ const City = (() => {
         for (let ri = 0; ri < data.r.length; ri++) {
           const [, kind, ll, tunnel, lv] = data.r[ri];
           if (tunnel || (xp && xp.elev.has(ri))) continue;
+          if (rest.due()) await rest();
           const pts = proj(ll);
           if (!pts.some(isNear)) continue;
           const w = kind === "rail" ? 4 : ROAD_W[kind] || 4, s = resample(pts, 1.5);
@@ -9158,6 +9605,7 @@ const City = (() => {
           const r = P.pts;
           for (let i = 0; i < r.length; i++) {
             const a = r[i], b = r[(i + 1) % r.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (rest.due()) await rest();
             if (L < 0.01) continue;
             const n = Math.max(1, Math.ceil(L / 2)), ox = (b[1] - a[1]) / L, oz = -(b[0] - a[0]) / L;
             for (let k = 0; k < n; k++) {
@@ -9197,7 +9645,7 @@ const City = (() => {
             const a = bank[i], b = bank[(i + 1) % bank.length];
             const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
             if (Math.hypot(b.x - a.x, b.z - a.z) > 3 || !wallOK(mx, mz)) continue;
-            await (i % 200 === 0 ? rest() : null);
+            if (rest.due()) await rest();
             const ta2 = a.g + 0.03, tb2 = b.g + 0.03, la = level(a.x, a.z) - 0.3, lb = level(b.x, b.z) - 0.3;
             const L = Math.hypot(b.x - a.x, b.z - a.z), u0 = i * 2, u1 = u0 + L;
             if (P.river) {
@@ -9233,6 +9681,7 @@ const City = (() => {
         const fas = mk();
         for (const [pts, w] of land.bridge) {
           const s = resample(pts, 1.5);
+          if (rest.due()) await rest();
           for (let i = 0; i + 1 < s.length; i++) {
             const a = s[i], b = s[i + 1], mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
             if (!inTile(mx, mz) || !waters.hit(mx, mz)) continue;
@@ -9304,6 +9753,7 @@ const City = (() => {
         for (const [kind, pts0, w0] of paths) {
           const s = resample(pts0, 2), w = Math.max(1.8, w0 + 0.4);
           for (let i = 0; i + 1 < s.length; i++) {
+            if (rest.due()) await rest();
             const a = s[i], b = s[i + 1], mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
             if (!inTile(mx, mz) || !greens.hit(mx, mz) || routeNear(mx, mz, 5) || zoneAt(mx, mz)) continue;
             pidx.add(a, b, w / 2, 0);
@@ -9324,6 +9774,7 @@ const City = (() => {
         for (let i = 0; i < r.length; i++) {
           const a = r[i], b = r[(i + 1) % r.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
           if (L < 1) continue;
+          if (rest.due()) await rest();
           const tx = (b[0] - a[0]) / L, tz = (b[1] - a[1]) / L, ox = tz, oz = -tx, hedge = hash(Math.round(a[0] * 3) + Math.round(a[1] * 7) * 31) < 0.45;
           const n = Math.ceil(L / 2);
           for (let k = 0; k < n; k++) {
@@ -9353,9 +9804,9 @@ const City = (() => {
           for (let gz = Math.floor(P.box[1] / sp); gz <= Math.floor(P.box[3] / sp); gz++) {
             const hs = (n) => hash(gx * 7919 + gz * 104729 + n * 31 + (P.wood ? 5 : 0));
             if (hs(0) > keep) continue;
+            if ((++cnt & 31) === 0 && rest.due()) await rest();
             const x = (gx + 0.15 + hs(1) * 0.7) * sp, z = (gz + 0.15 + hs(2) * 0.7) * sp;
             if (!inTile(x, z) || !near(x, z) || !inPoly(P, x, z)) continue;
-            if ((++cnt & 127) === 0) await rest();
             if (P.scrub) {
               if (!free(x, z, 0.8, 6) || waters.hit(x, z) || pidx.dist(x, z) < 0.6) continue;
               bushes.push([x, h0(x, z) + 0.03, z, hs(3) * 6.28, 0.8 + hs(4) * 0.7, 0.7 + hs(5) * 0.6, 1]);
@@ -9395,6 +9846,7 @@ const City = (() => {
           for (let ri = 0; ri < data.r.length; ri++) {
             const e = data.r[ri];
             if (e[3] || e[1] === "rail" || !(ROAD_W[e[1]] > 3)) continue;
+            if (rest.due()) await rest();
             const pts = proj(e[2]);
             for (let i = 0; i + 1 < pts.length; i++) {
               const a = pts[i], b = pts[i + 1], d = segD(q[0], q[1], a[0], a[1], b[0], b[1]);
@@ -9844,7 +10296,7 @@ const City = (() => {
           {
             const gx = Math.floor(cx / 50),
               gz = Math.floor(cz / 50);
-            for (let i = gx - 1; i <= gx + 1; i++) for (let j = gz - 1; j <= gz + 1; j++) for (const k of route.grid.get(i + ":" + j) || []) look(route.xy[k], route.xy[k + 1]);
+            for (let i = gx - 1; i <= gx + 1; i++) for (let j = gz - 1; j <= gz + 1; j++) for (const k of route.grid.get(gk(i, j)) || []) look(route.xy[k], route.xy[k + 1]);
           }
           if (best > 6) continue;
           // 線路の向き(そろえて平均)と、道の横向き
@@ -9992,7 +10444,12 @@ const City = (() => {
         land.stat.xings = posts.length;
       }
     }
-    return { build, maskMat, update, touch };
+    // 走り出す前に描いておく見本(踏切の部品。走る道に踏切が出てくるのは、ずっと先のことが多い)
+    const samples = () => {
+      const m = mats();
+      return [[m.xpole, "i"], [m.xboard, "i"], [m.xdark, "i"], [m.xarm, "i"], [m.xlens, "c"]];
+    };
+    return { build, maskMat, update, touch, samples };
   })();
 
   // ---------- 列車と踏切 ----------
@@ -10052,7 +10509,7 @@ const City = (() => {
       for (let i = 0; i + 1 < p.length; i++) {
         const a = p[i], b = p[i + 1], vx = b[0] - a[0], vz = b[2] - a[2], l2 = vx * vx + vz * vz;
         const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (z - a[2]) * vz) / l2)) : 0;
-        const d = Math.hypot(x - a[0] - vx * t, z - a[2] - vz * t);
+        const dx = x - a[0] - vx * t, dz = z - a[2] - vz * t, d = Math.sqrt(dx * dx + dz * dz);
         if (d < best) (best = d), (bd = L.cum[i] + t * (L.cum[i + 1] - L.cum[i]));
       }
       return [bd, best];
@@ -10124,7 +10581,7 @@ const City = (() => {
       const out = [], cx = Math.floor(xg.x / 50), cz = Math.floor(xg.z / 50), seen = new Set();
       for (let i = cx - 1; i <= cx + 1; i++)
         for (let j = cz - 1; j <= cz + 1; j++)
-          for (const s of route.grid.get(i + ":" + j) || []) {
+          for (const s of route.grid.get(gk(i, j)) || []) {
             if (seen.has(s)) continue;
             seen.add(s);
             const a = route.xy[s], b = route.xy[s + 1], vx = b[0] - a[0], vz = b[1] - a[1], l2 = vx * vx + vz * vz;
@@ -10168,9 +10625,9 @@ const City = (() => {
           for (let j = 0; j < ch.length && !merged; j++) {
             if (i === j) continue;
             for (let k = 0; k < 4 && !merged; k++) {
+              const e = k & 1 ? ch[i][0] : ch[i][ch[i].length - 1], s = k & 2 ? ch[j][ch[j].length - 1] : ch[j][0];
+              if (Math.abs(e[1] - s[1]) > 1.2 || (e[0] - s[0]) ** 2 + (e[2] - s[2]) ** 2 > 2.8 * 2.8) continue;
               const a = k & 1 ? ch[i].slice().reverse() : ch[i], b = k & 2 ? ch[j].slice().reverse() : ch[j];
-              const e = a[a.length - 1], s = b[0];
-              if (Math.hypot(e[0] - s[0], e[2] - s[2]) > 2.8 || Math.abs(e[1] - s[1]) > 1.2) continue;
               const ta = endT(a, true), tb = endT(b, false);
               if (ta[0] * -tb[0] + ta[1] * -tb[1] < 0.8) continue;
               ch[i] = a.concat(Math.hypot(e[0] - s[0], e[2] - s[2]) < 0.4 ? b.slice(1) : b);
@@ -10618,7 +11075,11 @@ const City = (() => {
       let best = null;
       const q = P3();
       for (const tr of trains) {
-        const L = tr.L, [J] = proj(L, px, pz), hd = tr.dir * tr.d;
+        const L = tr.L;
+        // 先頭が、聞こえる範囲(320m)に電車の長さを足した分より遠ければ、電車のどこも聞こえない
+        at(L, tr.d, q);
+        if (Math.hypot(q[0] - px, q[2] - pz) > 330 + tr.len) continue;
+        const [J] = proj(L, px, pz), hd = tr.dir * tr.d;
         // 電車の上で、自分にいちばん近い所
         const lo = Math.min(tr.d, tr.d - tr.dir * tr.len), hi = Math.max(tr.d, tr.d - tr.dir * tr.len);
         at(L, Math.max(lo, Math.min(hi, J)), q);
@@ -10661,6 +11122,7 @@ const City = (() => {
       limit,
       sound,
       stat,
+      prep: () => void build(), // 走り出す前に呼ぶ(電車の形を先に作っておく)
       list: () => trains,
       lines: () => lines,
       xings: () => xgs,
@@ -12044,11 +12506,34 @@ const City = (() => {
     mats.road.depthWrite = !photoOn;
     mats.area.visible = !photoOn;
   }
-  // これから見せる物(1コマに2つずつ)
+  // これから見せる物。初めて描くときに形が GPU へ送られるので、走っている間は1コマに2つまで・合わせて 3MB まで
   const reveal = [];
-  function revealStep() {
-    for (let i = 0; i < 2 && reveal.length; i++) reveal.shift().visible = true;
+  function gpuBytes(o) {
+    let n = 0;
+    o.traverse((m) => {
+      const g = m.geometry;
+      if (!g) return;
+      for (const k in g.attributes) n += g.attributes[k].array.byteLength;
+      if (g.index) n += g.index.array.byteLength;
+      if (m.isInstancedMesh) n += m.instanceMatrix.array.byteLength + (m.instanceColor ? m.instanceColor.array.byteLength : 0);
+    });
+    return n;
   }
+  function revealStep() {
+    const go = riding(), n = go ? 2 : held() ? 24 : 6;
+    for (let i = 0, b = 0; i < n && reveal.length; ) {
+      const o = reveal[0], live = inScene(o); // (もう片づけた区画の物は、数に入れずに飛ばす)
+      if (live && go && (b += gpuBytes(o)) > 3e6 && i) break;
+      reveal.shift();
+      o.visible = true;
+      if (live) i++;
+    }
+  }
+  const inScene = (o) => {
+    while (o.parent) o = o.parent;
+    return o === scene;
+  };
+  const unseen = (g) => g.children.some((c) => reveal.includes(c)); // まだ見せていない物が残っているか
   // 地面の航空写真は、近くで見るとぼやける。細かいざらつき(砂・アスファルトの粒)を重ねて、近くでも面に見えるようにする
   let detailTex = null;
   function groundDetail(mat, tileM) {
@@ -12152,18 +12637,22 @@ const City = (() => {
       // 坂にそわせるため、細かく分けて高さをつける(標高の目の細かさ=約4mに合わせる。
       // 粗いと、でこぼこした所で写真の地面が道や自転車より上に出て、埋もれて見える)
       const N = z === 18 ? 30 : 32, P = [], U = [];
-      const pt = (i, j) => {
-        const u = i / N, v = j / N;
-        const x = a[0] + (b[0] - a[0]) * u + (d[0] - a[0]) * v, z = a[1] + (b[1] - a[1]) * u + (d[1] - a[1]) * v;
-        return [x, h + Terrain.h0(x, z), z, u, 1 - v];
-      };
+      const Q = []; // 格子の点
+      for (let j = 0; j <= N; j++)
+        for (let i = 0; i <= N; i++) {
+          const u = i / N, v = j / N;
+          const x = a[0] + (b[0] - a[0]) * u + (d[0] - a[0]) * v, z = a[1] + (b[1] - a[1]) * u + (d[1] - a[1]) * v;
+          Q.push([x, h + Terrain.h0(x, z), z, u, 1 - v]);
+        }
       for (let j = 0; j < N; j++)
-        for (let i = 0; i < N; i++)
-          for (const [ii, jj] of [[i, j], [i, j + 1], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i + 1, j]]) {
-            const q = pt(ii, jj);
+        for (let i = 0; i < N; i++) {
+          const o = j * (N + 1) + i;
+          for (const k of [o, o + N + 1, o + N + 2, o, o + N + 2, o + 1]) {
+            const q = Q[k];
             P.push(q[0], q[1], q[2]);
             U.push(q[3], q[4]);
           }
+        }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
       geo.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
@@ -13225,7 +13714,7 @@ const City = (() => {
         // dc: クランクの進み(ラジアン)、dw: 車輪の回転(半径0.34mとしたときのラジアン)。
         // b2: レースの選手の見た目の入れ物(grip=下ハン・sp=スプリント・dyn.stand=立ちこぎ を読む)
         pose(dc, dw, b2) {
-          const now = performance.now(), dt = Math.min(0.1, Math.max(0, (now - st.t) / 1000));
+          const now = Pace.now(), dt = Math.min(0.1, Math.max(0, (now - st.t) / 1000));
           st.t = now;
           st.crank = (((st.crank + (dc * 180) / Math.PI) % 360) + 360) % 360;
           st.wheel = (st.wheel + (dw * 0.34) / (m.R * sc)) % (Math.PI * 2);
@@ -14092,27 +14581,50 @@ void main() {
   // 車の塗装・窓ガラス・カーブミラー・路面に、まわりの建物や空が実際に映る。重いので、1コマおきに1方向ずつ撮る
   // (6方向そろうのに12コマ=約0.2秒)。コマ数が足りない端末では自動でやめる。
   const Refl = (() => {
-    let rt = null, cube = null, face = 0, tick = 0, on = true, used = false;
+    let rt = null, cube = null, face = 0, due = false, on = true, used = false;
     try {
       on = localStorage.getItem("city_refl") !== "0";
     } catch (e) {}
-    function update(p) {
+    // n: 何コマめか(影の地図を作り直すコマは、n が Rate.every() で割り切れるとき)
+    function update(p, n) {
       if (!on || !renderer) return;
-      const THREE = T();
+      const THREE = T(), E = Rate.every();
       if (!rt) {
         rt = new THREE.WebGLCubeRenderTarget(256, { generateMipmaps: false });
         cube = new THREE.CubeCamera(1.8, 700, rt);
       }
-      // 1方向を撮るのは1秒に約30回(60Hzなら1コマおき、120Hzなら4コマに1回)。6方向そろう時間は画面の速さによらず同じ
-      if (tick++ % Rate.every()) return;
+      // 6方向そろったら、映り込み用にぼかした絵を作り直す。速い画面では、撮ったコマと重ならないよう次のコマで
+      if (due) (due = false), (rt.texture.needsPMREMUpdate = true);
+      // 最初の1回は、6方向を一度に撮る(走る前から本番の映り込みにする。あとから切りかえると、そのとき金属の描き方が全部作り直しになって引っかかる)
+      if (!used) {
+        const sm = renderer.shadowMap;
+        if (sm.enabled) (sm.autoUpdate = false), (sm.needsUpdate = true);
+        for (face = 0; face < 6; face++) shoot(p);
+        face = 0;
+        rt.texture.needsPMREMUpdate = true;
+        scene.environment = rt.texture;
+        used = true;
+        return;
+      }
+      // 1方向を撮るのは1秒に約30回(60Hzなら1コマおき、120Hzなら4コマに1回)。6方向そろう時間は画面の速さによらず同じ。
+      // 影の地図を作り直すコマとは、必ずずらす(同じコマに重なると、そのコマだけ重くなって、動きがガタつく)
+      if (n % E !== E >> 1) return;
+      shoot(p);
+      if (++face >= 6) {
+        face = 0;
+        if (E > 2) due = true;
+        else rt.texture.needsPMREMUpdate = true;
+      }
+    }
+    // 1方向(face)を撮る
+    function shoot(p) {
       if (face === 0) {
         cube.position.set(p.x, p.y + 2.3, p.z);
         cube.updateMatrixWorld(true);
       }
-      const tm = renderer.toneMapping, vis = me && me.g.visible;
-      renderer.toneMapping = THREE.NoToneMapping;
+      const tm = renderer.toneMapping, vis = me && me.g.visible, bg = scene.background;
+      renderer.toneMapping = T().NoToneMapping;
       if (me) me.g.visible = false; // 自分は映さない(撮る場所が自分の中なので)
-      const bg = scene.background;
       if (skyFlat) scene.background = skyFlat;
       renderer.setRenderTarget(rt, face);
       renderer.render(scene, cube.children[face]);
@@ -14120,11 +14632,6 @@ void main() {
       scene.background = bg;
       if (me) me.g.visible = vis;
       renderer.toneMapping = tm;
-      if (++face >= 6) {
-        face = 0;
-        rt.texture.needsPMREMUpdate = true;
-        if (!used) (scene.environment = rt.texture), (used = true);
-      }
     }
     return {
       update,
@@ -14138,6 +14645,154 @@ void main() {
             localStorage.setItem("city_refl", v ? "1" : "0");
           } catch (e) {}
       },
+    };
+  })();
+  // ---------- 描く準備を、走り出す前に済ませる ----------
+  // 物が初めて画面に出る瞬間に、ブラウザは、その物の描き方(シェーダー)を作り、絵を GPU へ送る。1つに数ミリ〜数十ミリ秒かかるので、
+  // 走っている途中だと、そこで画面が引っかかる(マグマの1レースで、走り出してから55個作っていた。1度に12個のこともあった)。
+  // 待っている間とスタートの合図の間に、まだ隠れている物・遠くの物も1回ずつ描いて、先に作っておく。
+  // 描く先は、本番と同じ形式の小さな絵(画面・映り込み・影の3つ)。見えている画面・影の地図・映り込みの絵には、触らない
+  const Warm = (() => {
+    const LAYER = 29; // 描く準備だけに使う層
+    const seen = new Set(), sigs = new WeakMap();
+    let queue = [], cam = null, cubeT = null, shT = null, size = 6, nextAt = 0, count = 0, fail = 0, spent = 0;
+    const kept = new WeakSet();
+    let nKept = 0, box = null, tri = null;
+    // 形の作り(点ごとの値の種類)。同じ材質でも、これが違うと描き方が別になる
+    function sigOf(g) {
+      let t = sigs.get(g);
+      if (t == null) {
+        t = Object.keys(g.morphAttributes || {}).join("+") + "|";
+        for (const k in g.attributes) {
+          const a = g.attributes[k], d = (a.data || a).array;
+          t += k + a.itemSize + (a.normalized ? "n" : "") + (d ? d.constructor.name[0] + d.BYTES_PER_ELEMENT : "") + ";";
+        }
+        sigs.set(g, t);
+      }
+      return t;
+    }
+    // まだ描いていない「材質 × 物の種類 × 形の作り」を探して、1つずつ列に入れる
+    function scan() {
+      scene.traverse((o) => {
+        const m = o.material, g = o.geometry, q = g && g.attributes && g.attributes.position;
+        if (!m || !q || !q.count || o.userData.noWarm) return;
+        const k = (Array.isArray(m) ? m.map((x) => x && x.uuid).join() : m.uuid) + o.type + (o.isSkinnedMesh ? "s" : o.isInstancedMesh ? (o.instanceColor ? "c" : "i") : "") + (o.castShadow ? "+" : "") + sigOf(g);
+        if (seen.has(k)) return;
+        seen.add(k);
+        queue.push(o);
+      });
+    }
+    function draw(list) {
+      const THREE = T(), back = [], sun = lights.sun, sh = sun.shadow, sm = renderer.shadowMap;
+      const set = (o, k, v) => o[k] !== v && (back.push(o, k, o[k]), (o[k] = v));
+      if (!cam) {
+        // 何もない所を向いたカメラ(描く先が小さいうえに、形は画面の外なので、塗る仕事はほとんどない)
+        cam = new THREE.PerspectiveCamera(20, 1, 0.1, 1);
+        cam.position.set(0, -9000, 0);
+        cam.lookAt(0, -9999, 1);
+        cam.layers.set(LAYER);
+        cubeT = new THREE.WebGLCubeRenderTarget(16, { generateMipmaps: false });
+        shT = new THREE.WebGLRenderTarget(16, 16, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+        lights.hemi.layers.enable(LAYER);
+        sun.layers.enable(LAYER);
+      }
+      for (const o of list) {
+        set(o.layers, "mask", o.layers.mask | (1 << LAYER));
+        set(o, "frustumCulled", false);
+        for (let a = o; a; a = a.parent) set(a, "visible", true);
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) m && set(m, "visible", true);
+        if (o.isInstancedMesh && !(o.count > 0) && o.instanceMatrix.count > 0) set(o, "count", 1);
+        const g = o.geometry;
+        if (!(g.drawRange.count > 0)) set(g.drawRange, "count", 3);
+        if (g.isInstancedBufferGeometry && !(g.instanceCount > 0)) set(g, "instanceCount", 1);
+      }
+      set(scene, "background", null);
+      set(scene, "matrixWorldAutoUpdate", false);
+      const tm = renderer.toneMapping, w = sh.mapSize.x, h = sh.mapSize.y, auto = sm.autoUpdate, need = sm.needsUpdate;
+      try {
+        // 影(影の地図は、小さな絵に取りかえて描く)と、本番の画面
+        const t = typeof Post !== "undefined" && Post.tiny ? Post.tiny() : null, big = sh.map;
+        if (t) renderer.toneMapping = THREE.NoToneMapping;
+        sm.autoUpdate = false;
+        sm.needsUpdate = sm.enabled && sun.castShadow;
+        (sh.map = shT), sh.mapSize.set(16, 16);
+        try {
+          renderer.setRenderTarget(t);
+          renderer.render(scene, cam);
+        } finally {
+          (sh.map = big), sh.mapSize.set(w, h);
+        }
+        // 映り込み
+        if (Refl.on()) {
+          renderer.toneMapping = THREE.NoToneMapping;
+          sm.needsUpdate = false;
+          renderer.setRenderTarget(cubeT, 0);
+          renderer.render(scene, cam);
+        }
+      } finally {
+        renderer.setRenderTarget(null);
+        renderer.toneMapping = tm;
+        (sm.autoUpdate = auto), (sm.needsUpdate = need);
+        for (let i = back.length - 3; i >= 0; i -= 3) back[i][back[i + 1]] = back[i + 2];
+      }
+    }
+    return {
+      // 走り出す前のコマで呼ぶ。ms: このコマで使ってよい長さ(いちばん初めの物は、長くかかっても必ず描く)
+      step(ms) {
+        const t0 = performance.now();
+        if (t0 > nextAt) scan(), (nextAt = performance.now() + 300);
+        while (queue.length) {
+          const t1 = performance.now(), n = queue.splice(0, size);
+          try {
+            draw(n);
+          } catch (e) {
+            // 描けない物(値がまだ入っていないなど)が混ざっていた: 1つずつ描いて、描けない物だけ飛ばす
+            for (const o of n.length > 1 ? n : []) {
+              try {
+                draw([o]);
+              } catch (e2) {
+                fail++;
+              }
+            }
+          }
+          count += n.length;
+          const d = performance.now() - t1;
+          size = d > 12 ? Math.max(4, size >> 1) : d < 4 ? Math.min(64, size * 2) : size;
+          if (performance.now() - t0 > ms) break;
+        }
+        spent += performance.now() - t0;
+      },
+      idle: () => !queue.length && nextAt > 0,
+      // やり直し(もう一度)のとき: 作り直した物を、すぐ探す
+      again: () => (nextAt = 0),
+      // あとから街に出てくる物の見本: 同じ材質の小さな三角(画面には出ない)を置いて、走り出す前に描いておく。
+      // L: [[材質, "m" ふつう / "i" まとめて描く物 / "c" まとめて描く物で色つき], …]
+      sample(L) {
+        const THREE = T();
+        if (!box) {
+          (box = new THREE.Group()).visible = false;
+          tri = new THREE.BufferGeometry();
+          for (const [k, n] of [["position", 3], ["normal", 3], ["uv", 2], ["color", 3]]) tri.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * n), n));
+        }
+        if (box.parent !== scene) scene.add(box);
+        for (const [m, k] of L) {
+          if (!m) continue;
+          const o = k === "m" ? new THREE.Mesh(tri, m) : new THREE.InstancedMesh(tri, m, 1);
+          if (k === "c") o.setColorAt(0, new THREE.Color(1, 1, 1));
+          o.castShadow = true;
+          box.add(o);
+        }
+        nextAt = 0;
+      },
+      // 毎コマ、描いたあとに呼ぶ: 一度作ったシェーダーは、使う物が街から無くなっても捨てない。
+      // three.js は使う物が0になると捨てるので、次にまた同じ物が出てきた瞬間に作り直しになって、画面が止まる(建物の壁で、6km に 12回起きていた)
+      keep() {
+        const L = renderer.info.programs;
+        if (!L || L.length === nKept) return;
+        for (const p of L) if (!kept.has(p)) kept.add(p), p.usedTimes++;
+        nKept = L.length;
+      },
+      info: () => ({ left: queue.length, count, fail, kinds: seen.size, ms: Math.round(spent), size }),
     };
   })();
   // ---------- 写真の街: 道で撮った写真(Google のストリートビューの画像)を、3Dの街の形に貼って走る ----------
@@ -14955,7 +15610,6 @@ void main() {
     for (const m of [mats.bld, mats.pcol]) popMat(m);
     for (const m of mats.fac) facMat(m);
     setTime(timeMode);
-    clock = new THREE.Clock();
     const resize = () => {
       const w = el.clientWidth, h = el.clientHeight;
       if (!w || !h) return;
@@ -15029,17 +15683,8 @@ void main() {
     goalG = g;
   }
   function buildRouteStrip() {
-    const THREE = T();
-    const pos = [];
-    const { xy } = route;
-    for (let i = 0; i < xy.length - 1; i++) {
-      const a = xy[i], b = xy[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1;
-      const nx = (dz / L) * 0.55, nz = (-dx / L) * 0.55;
-      pos.push(a[0] - nx, 0.09, a[1] - nz, a[0] + nx, 0.09, a[1] + nz, b[0] + nx, 0.09, b[1] + nz, a[0] - nx, 0.09, a[1] - nz, b[0] + nx, 0.09, b[1] + nz, b[0] - nx, 0.09, b[1] - nz);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    routeStrip = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x35d6ff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
+    const THREE = T(), geo = Strip.init();
+    routeStrip = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x35d6ff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
     scene.add(routeStrip);
     // ゴールの門
     const g = at(goalLen());
@@ -15072,11 +15717,13 @@ void main() {
     // レース・モード(js/race.js): ハンドル操作・ほかの選手・アイテム・ブーストレーン。オフなら何もしない
     runOut = opts.race && route.length > 600 ? RUN_OUT : 0;
     if (typeof Race !== "undefined") Race.start(raceCtx, !!opts.race);
+    if (typeof Post !== "undefined" && Post.motionReady) Post.motionReady(raceOn());
     if (typeof MonsterArt !== "undefined") MonsterArt.load();
     Battle.deal(sim.ride);
     if (WD) {
       // 異世界のコース: 地図・建物・写真は読まない。溶岩の海・道・岩を、ここで一度に作る
       ground.visible = false;
+      ground.userData.noWarm = true; // 使わないので、描く準備もしない
       World.build({ scene });
       // 遠くの火山まで描く(街は 1.4km まで。ここは物が少ないので、遠くまで描いても軽い)
       camera.far = 6000;
@@ -15091,7 +15738,8 @@ void main() {
       Roads.want(0);
     }
     buildGoal();
-    if (!WD) Traffic._tpl(); // 車と人の形は、待っている間に作っておく(走り出してから作ると、その瞬間に引っかかる)
+    // 車・人・電車の形と、あとから出てくる物の見本は、待っている間に作っておく(走り出してから作ると、その瞬間に引っかかる)
+    if (!WD) Traffic._tpl(), Trains.prep(), Warm.sample([...Crowd.samples(), ...Land.samples()]);
     hudDuel();
     // 最初の街が出るまで待つ(長くても40秒。出なければ道の線だけで走り出す)。異世界のコースは、もうできているので待たない
     sim.paused = true;
@@ -15116,7 +15764,8 @@ void main() {
       }
     }, 300);
     running = true;
-    clock.getDelta();
+    Pace.reset();
+    Res.start();
     loop();
   }
 
@@ -15663,7 +16312,7 @@ void main() {
     // 毎コマ: 選び直し(ときどき)と、マス目作り(少しずつ)
     function update(px, pz, dt) {
       if ((refT += dt) > 0.5 || Math.hypot(px - rx, pz - rz) > 20) refresh(px, pz);
-      let lim = 20000;
+      let lim = 20000 * Math.min(1, 60 / Rate.hz());
       for (let i = 0; i < nearN && lim > 0; i++) {
         const e = idx.get(near[i].g);
         if (e && e.done) continue;
@@ -15796,22 +16445,30 @@ void main() {
   // 曲がり具合は、実際に走る線(riderPos と同じ: 走る位置のずれも、ならした rideAt の値)から測る(laneTurn):
   // 半径から決めた速さ √(A_LAT × 半径) と、向きを変える速さが W_MAX をこえない速さ(W_MAX ÷ ka)の、遅い方。
   // 調べる点は along 2mごとのます目にそろえて、その点で出せる速さを覚えておく(rideAt は少し重いので、毎回は測らない)。
-  // 道の形(走る位置のずれ)はあとから届くので、覚えた値は2秒ごとに捨てる
-  const cvMemo = new Map();
-  let cvMemoT = 0;
+  // 道の形(走る位置のずれ)はあとから届くので、変わった所の値は捨てる(rideChanged → cvForget)。
+  // 多くなったら、しばらく使っていない値を捨てる(全部を一度に捨てると、次のコマで全員分を計算し直すことになり、そのコマが遅れる)
+  let cvMemo = new Map(), cvOld = new Map();
+  function cvForget(a0, a1) {
+    for (const m of [cvMemo, cvOld])
+      for (const k of m.keys()) {
+        const g = Math.round(k / 128);
+        if (g >= a0 && g <= a1) m.delete(k);
+      }
+  }
   function cornerVAt(g, side) {
     const key = g * 128 + Math.max(-60, Math.min(60, Math.round(side * 10)));
     let vc = cvMemo.get(key);
     if (vc !== undefined) return vc;
-    const ro = rideAt(g), t = laneTurn(g, (ro ? ro.off : 0) - side, true);
-    vc = t.kr < 0.004 && t.ka < 0.004 ? 99 : Math.min(Math.sqrt(A_LAT / Math.max(1e-3, t.kr)), W_MAX / Math.max(1e-3, t.ka));
-    if (cvMemo.size > 6000) cvMemo.clear();
+    vc = cvOld.get(key);
+    if (vc === undefined) {
+      const ro = rideAt(g), t = laneTurn(g, (ro ? ro.off : 0) - side, true);
+      vc = t.kr < 0.004 && t.ka < 0.004 ? 99 : Math.min(Math.sqrt(A_LAT / Math.max(1e-3, t.kr)), W_MAX / Math.max(1e-3, t.ka));
+    }
+    if (cvMemo.size > 4000) (cvOld = cvMemo), (cvMemo = new Map());
     cvMemo.set(key, vc);
     return vc;
   }
   function cornerV(along, side) {
-    const now = performance.now();
-    if (now - cvMemoT > 2000) (cvMemoT = now), cvMemo.clear();
     let vm = 99;
     for (let g = Math.ceil(along / 2); g * 2 <= along + 48; g++) {
       const vc = cornerVAt(g * 2, side);
@@ -15872,10 +16529,11 @@ void main() {
   }
 
   // 画面の書きかえの速さ(1秒に何回。60/90/120/144…)を、起動時に requestAnimationFrame の間隔から測る。
-  // 120Hz の画面なら120コマを目指す(下の autoRes の目標や、影・映り込みを作り直す間隔に使う)
+  // 120Hz の画面なら120コマを目指す(下の Res の判定や、影・映り込みを作り直す間隔に使う)
   const Rate = (() => {
     const KNOWN = [48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240];
-    let hz = 60, done = false;
+    let hz = 60, done = false, round = 0;
+    const near = (raw) => KNOWN.reduce((best, k) => (Math.abs(k - raw) < Math.abs(best - raw) ? k : best), 60);
     function measure() {
       if (typeof requestAnimationFrame !== "function") return;
       const ts = [];
@@ -15888,8 +16546,10 @@ void main() {
         gaps.sort((x, y) => x - y);
         const raw = 1000 / Math.max(1, gaps[gaps.length >> 1]);
         // 45より遅いのは、画面ではなく端末が重いだけ(測れていない)なので、60のままにする
-        if (raw >= 45) hz = KNOWN.reduce((best, k) => (Math.abs(k - raw) < Math.abs(best - raw) ? k : best), 60);
+        if (raw >= 45) hz = done ? Math.max(hz, near(raw)) : near(raw);
         done = true;
+        // 読み込みの間は遅めに測れることがあるので、少しあとでも測り直して、速いほうを使う
+        if (++round < 4) setTimeout(measure, 2500);
       };
       requestAnimationFrame(step);
     }
@@ -15897,63 +16557,228 @@ void main() {
       measure,
       hz: () => hz,
       done: () => done,
-      goal: () => Math.round(hz * 0.9), // 目標のコマ数(画面の速さの約9割)
+      near,
+      // 走っている間に、もっと速い書きかえが続けて見えたら、そちらに直す(起動のときは読み込みで重く、遅めに測れてしまうことがある)
+      seen(raw) {
+        const k = near(raw);
+        if (done && k > hz && Math.abs(raw - k) < k * 0.06) hz = k;
+      },
+      // どれだけ粗くしても、決まった遅い間隔のままのとき(窓を遅い画面へ移したなど): 画面の速さをそちらに直す(Res から)
+      slower(raw) {
+        const k = near(raw);
+        if (k < hz && k >= 48 && Math.abs(raw - k) < k * 0.02) hz = k;
+      },
+      goal: () => hz, // 目標のコマ数(画面の書きかえと同じ。120Hzなら120コマ)
       // 影と映り込みは1秒に約30回作り直す(60Hzで2コマに1回、120Hzで4コマに1回。見え方は60Hzのときと同じ)
       every: () => Math.max(2, Math.round(hz / 30)),
     };
   })();
 
-  // 画面の細かさを、端末の速さに合わせて上げ下げする(コマ数が落ちたら少し粗くして、なめらかさを優先)
-  // 目標は画面の速さの約9割(60Hzなら54、120Hzなら108コマ)。それを十分下回ると粗くし(約83%)、上回ると戻す(約95%)
-  const res = { t: 0, n: 0, slow: 0, cool: 0 };
-  function autoRes(dt) {
-    const max = Math.min(2, window.devicePixelRatio || 1);
-    const k = Rate.hz() / 60; // 60Hzのときの数字を、画面の速さに合わせてのばす
-    if (res.pr == null) res.pr = renderer.getPixelRatio();
-    (res.t += dt), res.n++;
-    if (dt > 0.034 / k) res.slow++;
-    res.cool -= dt;
-    if (res.t < 1.2) return;
-    const fps = res.n / res.t, slow = res.slow / res.n;
-    (res.t = 0), (res.n = 0), (res.slow = 0);
-    if (document.hidden || res.cool > 0) return;
-    let pr = res.pr;
-    // いちばん粗くしてもコマ数が足りないときは、影をやめる(見た目より、なめらかさを優先)
-    const floor = Math.min(1, max);
-    // まず本格的な映り込みをやめる(次に影)
-    // 映り込みと影をやめるのは見た目が変わるので、画面が120Hzでも「本当に遅いとき(42・45コマ未満)」だけのまま
-    if (pr <= floor + 0.01 && fps < 42 && Refl.on()) {
-      if ((res.lowR = (res.lowR || 0) + 1) >= 3) {
-        Refl.set(false, true);
-        if ($("ct-refl")) $("ct-refl").checked = false;
-        ticker("動きを優先して、映り込みを軽くしました", "opp");
+  // 1コマで進める時間。画面の書きかえの時刻(requestAnimationFrame が渡す時刻)から測る。
+  // 前は、処理が始まった時刻で測っていた。始まりは、画面の書きかえから 0〜数ミリ秒ずれるので、コマ数が足りていても1コマに進む量がばらつき、
+  // 道や縁石が細かくガタついて見えた(始まりが 0〜2ms ずれるだけで、カメラの進みは、真ん中で16%・大きいときは46%ばらついた)。
+  // さらに、ふだんの間隔のちょうど整数倍に合わせる(時刻が粗いブラウザでも、進む量がそろう)。合わせた分のずれは ためておいて、少しずつ返す(時計は遅れも進みもしない)
+  const Pace = (() => {
+    const N = 48, gaps = new Float64Array(N), buf = new Float64Array(N);
+    let last = null, n = 0, per = 0, gap = 0, err = 0, lost = 0, clk = null, lag = 0;
+    // 画面の書きかえ1回ぶんの長さ(per。ミリ秒)を、最近の48コマから求める。
+    // gap = ふだんの間隔(短いほうから4割の所の値)。重くて毎回2回ぶんかかっているときは per の2倍になるので、画面の速さ(Rate)の整数倍かどうかで見分ける
+    function learn() {
+      const m = Math.min(n, N);
+      buf.fill(1e9).set(m < N ? gaps.subarray(0, m) : gaps);
+      buf.sort();
+      gap = buf[Math.floor(m * 0.4)];
+      if (!(gap > 2 && gap < 60)) return void (per = gap = 0);
+      Rate.seen(1000 / gap);
+      const R = 1000 / Rate.hz(), P = Math.abs(gap - Math.max(1, Math.round(gap / R)) * R) < R * 0.1 ? R : gap;
+      // 画面の速さが決まった値(60・120など)から少しずれていても時計がずれないよう、かかった時間の合計 ÷ 書きかえの回数 で確かめる
+      let sum = 0, cnt = 0;
+      for (let i = 0; i < m; i++) {
+        const d = gaps[i], k = Math.max(1, Math.round(d / P));
+        if (Math.abs(d - k * P) < P * 0.3) (sum += d), (cnt += k);
       }
-      return;
+      per = cnt >= 12 && Math.abs(sum / cnt - P) > P * 0.005 ? sum / cnt : P;
     }
-    if (pr <= floor + 0.01 && fps < 45 && renderer.shadowMap.enabled) {
-      if ((res.low = (res.low || 0) + 1) >= 3) {
-        renderer.shadowMap.enabled = false;
-        lights.sun.castShadow = false;
-        scene.traverse((o) => o.material && (Array.isArray(o.material) ? o.material.forEach((m) => (m.needsUpdate = true)) : (o.material.needsUpdate = true)));
+    return {
+      // 走り始め・止めたあと。次のコマは、間隔を測らない
+      reset() {
+        (last = null), (err = 0), (lost = 0);
+      },
+      step(t) {
+        const t0 = performance.now();
+        if (!(t > 0)) t = t0;
+        const d = last == null ? 0 : t - last;
+        last = t;
+        lost = 0;
+        lag = Math.max(0, t0 - t);
+        if (!(d > 0.2)) return (clk = clk == null ? t : clk), 1 / Rate.hz();
+        // ほかの画面を見ていたあとなど。時間は、いちばん長くて0.1秒ぶんだけ進める
+        if (d > 250) return (clk = t), (err = 0), 0.1;
+        gaps[n++ % N] = d;
+        if (n >= 24 && n % 12 === 0) learn();
+        let out = d;
+        const k = Math.max(1, Math.round(d / (per || 1000 / Rate.hz())));
+        lost = k - 1;
+        if (per) {
+          const q = k * per;
+          if (Math.abs(d - q) < per * 0.3) {
+            err += d - q;
+            const c = Math.max(-0.04 * per, Math.min(0.04 * per, err * 0.1));
+            err -= c;
+            out = q + c;
+          }
+        }
+        clk += out;
+        return Math.min(0.1, out / 1000);
+      },
+      now: () => (clk == null ? performance.now() : clk), // いまのコマの時刻(ミリ秒。performance.now() と同じ数え方で、画面の書きかえにそろえてある)
+      lag: () => lag, // 画面の書きかえから、このコマの処理が始まるまでの遅れ(ミリ秒)。長いときは、ほかの仕事(街を作るなど)が割りこんでいた
+      lost: () => lost, // 直前のコマまでに、画面の書きかえに間に合わなかった回数(0 なら間に合った)
+      per: () => per || 1000 / Rate.hz(), // 画面の書きかえ1回ぶんの長さ(ミリ秒)
+      gap: () => gap || per || 1000 / Rate.hz(), // ふだんのコマの間隔(ミリ秒)
+    };
+  })();
+
+  // 画面の細かさ(画素の倍率)を、端末の速さに合わせて決める。画面の書きかえに間に合わないコマ(コマ落ち)が続いたら少し粗くして、なめらかさを優先する。
+  // 前は、目標の83%(120Hzなら100コマ)を下回るまで何もしなかったので、100〜114コマのまま止まると、1秒に6〜20回のコマ落ちがずっと続いた。
+  // さらに、余裕があると4秒ごとに7%ずつ細かくしては、落ちて12%粗く戻す、を繰り返していた(変えるたびに絵の置き場を作り直すので、そこでも引っかかる)。
+  // いまは、コマ落ちの割合で見る。落ちなくなる細かさまで一度に近づけて、そこで止める。細かくしてみるのは間をあけて1回ずつで、だめなら戻して、次はもっと長く待つ。
+  // 決まった細かさは この端末に覚えておき、次のレースはそこから始める
+  const Res = (() => {
+    const KEY = "city_pr", top = () => Math.min(2, window.devicePixelRatio || 1), low = () => Math.min(1, top()); // 等倍より粗くはしない(ぼやけて見えるため)
+    let pr = null, want = null, clk = 0, t = 0, n = 0, lost = 0, skip = 0;
+    let good = 0, bad = 0, avg = 1, nw = 0, up = null, upAt = 0, wait = 45, seq = null, offAt = 0, off = 90, other = 0, nShadow = 0, nRefl = 0, id = "";
+    const sizeId = () => (WD ? "world" : "city") + "|" + innerWidth + "x" + innerHeight + "|" + top();
+    const load = () => {
+      try {
+        return JSON.parse(localStorage.getItem(KEY) || "{}") || {};
+      } catch (e) {
+        return {};
       }
-    } else res.low = 0;
-    if (fps < 50 * k || slow > 0.15) pr = Math.max(Math.min(1, max), pr * (fps < 35 * k ? 0.78 : 0.88)); // 等倍より粗くはしない(ぼやけて見えるため)
-    else if (fps > 57 * k && slow < 0.03 && pr < max) pr = Math.min(max, pr * 1.07), (res.cool = 4);
-    if (Math.abs(pr - res.pr) < 0.01) return;
-    res.pr = pr;
-    renderer.setPixelRatio(pr);
-    const el = $("ct-view");
-    renderer.setSize(el.clientWidth, el.clientHeight);
-  }
+    };
+    function save() {
+      const m = load();
+      if (Math.abs((m[id] || 0) - pr) < 0.01) return;
+      delete m[id];
+      m[id] = +pr.toFixed(3);
+      for (const k of Object.keys(m).slice(0, -8)) delete m[k]; // 覚えるのは、最近の8通りまで
+      try {
+        localStorage.setItem(KEY, JSON.stringify(m));
+      } catch (e) {}
+    }
+    function go(v) {
+      v = Math.max(low(), Math.min(top(), v));
+      if (Math.abs(v - pr) < 0.01) return false;
+      pr = want = v;
+      skip = 0.5; // 変えた直後の乱れは数えない
+      good = bad = nw = 0;
+      return true;
+    }
+    // 1.2秒ごとの判定。r = 間に合った割合(1 = コマ落ちなし)、fps = 実際のコマ数
+    function judge(r, fps) {
+      const dn = low();
+      // いちばん粗くしてもコマ数が足りないときは、まず本格的な映り込みをやめ、次に影をやめる(見た目が変わるので、本当に遅いときだけ)
+      if (pr <= dn + 0.01 && fps < 42 && Refl.on()) {
+        if (++nRefl >= 3) {
+          Refl.set(false, true);
+          if ($("ct-refl")) $("ct-refl").checked = false;
+          ticker("動きを優先して、映り込みを軽くしました", "opp");
+        }
+        return;
+      }
+      if (pr <= dn + 0.01 && fps < 45 && renderer.shadowMap.enabled) {
+        if (++nShadow >= 3) {
+          renderer.shadowMap.enabled = false;
+          lights.sun.castShadow = false;
+          scene.traverse((o) => o.material && (Array.isArray(o.material) ? o.material.forEach((m) => (m.needsUpdate = true)) : (o.material.needsUpdate = true)));
+        }
+      } else nShadow = 0;
+      good = r > 0.993 ? good + 1 : 0;
+      bad = r < 0.96 ? bad + 1 : 0;
+      avg = nw++ ? avg + (r - avg) * 0.3 : r; // この細かさにしてからの、間に合った割合のならし(約4秒)
+      // 細かくしてみた直後: だめなら、すぐ前の細かさへ戻す。次に試すまでの間は、だめなたびに倍に(いちばん長くて6分)
+      if (up) {
+        if (r < 0.975 || (nw >= 3 && avg < 0.99)) {
+          const b = up.from;
+          (up = null), (wait = Math.min(360, wait * 2)), (upAt = clk + wait);
+          return void go(b);
+        }
+        if (nw >= 4) (up = null), save();
+        return;
+      }
+      // コマ落ちが、はっきり多い・2回続けて多い・少しだけれど長く続く(1秒に約1.5回より多い)
+      if ((r < 0.86 || bad >= 2 || (nw >= 4 && avg < 0.988)) && clk >= offAt) {
+        if (!seq) seq = { from: pr, r, fps, n: 0 };
+        // 3回粗くしても、コマ落ちがほとんど減らない: 細かさのせいではないので、元の細かさに戻して、しばらく変えない(次は、その倍の間)
+        if (seq.n >= 3 && r < seq.r + (1 - seq.r) * 0.3 && fps >= 48) {
+          const b = seq.from;
+          (seq = null), (offAt = upAt = clk + off), (off = Math.min(720, off * 2));
+          Rate.slower(1000 / Pace.gap());
+          return void go(b);
+        }
+        seq.n++;
+        upAt = clk + wait;
+        // 描く量は細かさの2乗。1コマの時間の92%に収まる細かさへ、一度に近づける
+        return void go(pr * Math.max(0.6, Math.min(0.97, Math.sqrt(0.92 * r))));
+      }
+      if (good >= 3) {
+        seq = null;
+        if (pr < top() - 0.005 && clk >= upAt) {
+          up = { from: pr };
+          upAt = clk + 4;
+          if (!go(pr * 1.05)) up = null;
+        } else if (good === 5) save();
+      }
+    }
+    return {
+      // 走り始めるとき: 前に決まった細かさから始める
+      start() {
+        id = sizeId();
+        pr = renderer.getPixelRatio();
+        const v = load()[id];
+        if (v > 0.5 && v < top() - 0.01) go(v);
+        (up = seq = null), (wait = 45), (upAt = clk + 45), (offAt = 0), (off = 90), (t = n = lost = other = 0);
+      },
+      // 描き始める前に呼ぶ。描いたあとに変えると、描いた絵が消えて、そのコマだけ何も映らない
+      apply() {
+        if (want == null) return;
+        renderer.setPixelRatio(want);
+        want = null;
+      },
+      // 毎コマの終わりに呼ぶ。hold = 走り出す前(準備で重いので数えない)
+      step(dt, hold) {
+        clk += dt;
+        if (pr == null) pr = renderer.getPixelRatio();
+        if ((skip -= dt) > 0 || hold || document.hidden) return void ((t = 0), (n = 0), (lost = 0));
+        (t += dt), n++;
+        // コマの外の仕事(街を作るなど)が長くて遅れたコマは、細かさを変えても直らないので数えない(遅れは、あとの2コマにも残る)
+        other = Perf.other > Pace.per() * 0.6 ? 3 : Math.max(0, other - 1);
+        if (!other) lost += Math.min(4, Pace.lost());
+        if (t < 1.2) return;
+        const r = n / (n + lost), fps = n / t;
+        t = n = lost = 0;
+        if (id !== sizeId()) return void this.start(); // 窓の大きさが変わった
+        judge(r, fps);
+      },
+      pr: () => pr,
+      info: () => ({ pr, up: !!up, wait, upAt: +(upAt - clk).toFixed(1), off: Math.max(0, +(offAt - clk).toFixed(1)) }),
+    };
+  })();
 
   // 性能の記録: 1コマの中の、どの部分にどれだけ時間がかかったか(引っかかりの原因を探すため)
   const Perf = {
     t: 0, sum: {}, max: {}, n: 0, gaps: [], last: 0,
+    usual: 0,
+    busy: 0, // コマの外で動いた仕事(街を作るなど)の長さ。1コマごとに other へ移す
+    other: 0,
     begin() {
+      (this.other = this.busy), (this.busy = 0);
       const now = performance.now();
       if (this.last) {
         const gap = now - this.last;
         this.gaps.push(gap), this.gaps.length > 600 && this.gaps.shift();
+        // ふだんの1コマの長さ: 短くなったらすぐ、長くなったら少しずつ合わせる(たまの遅いコマでは変わらない)
+        this.usual = gap < this.usual ? gap : this.usual + (Math.min(1000, gap) - this.usual) * 0.05;
         // このアプリの処理以外で待った時間(画面に出すまでの待ち・ほかの仕事)
         this.span("描画待ち・その他", gap - (this.loopMs || 0));
       }
@@ -15966,8 +16791,9 @@ void main() {
       this.sum[k] = (this.sum[k] || 0) + d;
       if (d > (this.max[k] || 0)) this.max[k] = d;
     },
-    // コマの外で動く仕事(街を作るなど)の長さ
-    span(k, ms) {
+    // コマの外で動く仕事(街を作るなど)の長さ。main = 画面と同じ所で動いた仕事(その間は、次のコマを始められない)
+    span(k, ms, main) {
+      if (main) this.busy += ms;
       if (ms > (this.max[k] || 0)) this.max[k] = ms;
     },
     report() {
@@ -15977,8 +16803,8 @@ void main() {
       const ms = g.length ? g.reduce((a, b) => a + b, 0) / g.length : 0; // 1コマの平均時間
       // work: そのうち、このアプリの処理(描く命令を出すまで)にかかった平均
       const work = Object.entries(this.sum).reduce((a, [k, v]) => a + (k === "描画待ち・その他" ? 0 : v), 0) / Math.max(1, this.n);
-      // 遅いコマ: 画面の書きかえ2回ぶんより長くかかったコマ(60Hzなら34ms)
-      const lim = 34 * (60 / Rate.hz());
+      // 遅いコマ: 画面の書きかえ1回に間に合わなかったコマ(1.5回ぶんより長くかかったコマ。120Hzなら12.5ms)
+      const lim = 1500 / Rate.hz();
       const r = { fps: ms ? 1000 / ms : 0, ms, work, p50: q(0.5), p99: q(0.99), worst: q(1), slow: g.filter((x) => x > lim).length, n: g.length, top, avg };
       return r;
     },
@@ -16081,7 +16907,8 @@ void main() {
     turnV: (a, sd) => cornerVAt(Math.round(a / 2) * 2, sd), // その場所の角を曲がれる速さ(手前のブレーキの分は入れない)
     // レースのやり直し: 時間・位置・ゴールの画面・音を、はじめの状態へ戻す(街やルートは、そのまま使う)
     restart: () => {
-      Object.assign(sim, { t: 0, aft: 0, along: 0, v: 0, rAlong: 0, rV: 0, pedal: false, brake: false, sprint: false, stamina: 1, done: false, paused: false, cad: 0, camPos: null });
+      Object.assign(sim, { t: 0, aft: 0, along: 0, v: 0, rAlong: 0, rV: 0, pedal: false, brake: false, sprint: false, stamina: 1, done: false, paused: false, cad: 0, camPos: null, tileT: 9 });
+      Warm.again();
       $("ct-result").hidden = true;
       // 目印の「〇〇 付近」の知らせを、もう一度の走りでも出せるように戻す
       if (whereAmI.said) whereAmI.said.clear();
@@ -16093,12 +16920,15 @@ void main() {
     // レースの補給所の係の人(街の人のモデル。用意できていなければ null)・昼か夜か
     person: (rnd, force) => Crowd.ped(rnd, force),
     timeMode: () => timeMode,
+    now: () => Pace.now() / 1000, // いまのコマの時刻(秒)。画面の書きかえにそろえてあるので、ゆれる・回る動きが細かくガタつかない
+    // スタートの合図を始めてよいか: 描く準備(Warm)が済んで、走り始める所の道と建物が見えている(街で、道が出る前に走り出さないように)
+    ready: () => Warm.idle() && (!!WD || [0, 50, 100].every((d) => { const p = at(sim.along + d); return Roads.shown(p.x, p.z) && (d > 50 || Plateau.shown(p.x, p.z)); })),
   };
-  function loop() {
+  function loop(ts) {
     if (!running) return;
     raf = requestAnimationFrame(loop);
     const THREE = T();
-    const real = Math.min(0.1, clock.getDelta());
+    const real = Pace.step(ts); // このコマで進める時間(秒)。画面の書きかえに合わせる
     const s = sim;
     Perf.begin();
     if (!s.paused && !s.done) {
@@ -16122,8 +16952,8 @@ void main() {
       const d = goalLen() - 8 - s.along;
       if (d > 40 && d < 700 && goalSig() !== goalG.userData.sig) buildGoal();
     }
-    // 走るラインの帯は、地面の高さが届くたびに敷き直す(古い高さのままだと浮いて、タイヤが沈んで見える)
-    if (!WD && (s.stripT = (s.stripT == null ? 9 : s.stripT) + real) > 2.5) (s.stripT = 0), rebuildStrip();
+    // 走るラインの帯: 道の形が届いて変わった所を、少しずつ敷き直す
+    if (!WD) Strip.step(s.paused ? 8 : share(1.5));
     if (!WD && photoMore && !G3.on() && (s.phT = (s.phT || 0) + real) > 0.15) (s.phT = 0), wantPhotos(s.along);
     Perf.lap("街の予約");
     // 道の端の人をよける(なめらかに右へ寄って、また左へ戻る)
@@ -16286,7 +17116,7 @@ void main() {
     rideAudio(real, p, myPed, mySp);
     if (WD) World.update(real, p, camera); // 溶岩の流れ・火の玉(カメラの場所が決まったあとに)
     else updateGround(p), Land.update(p);
-    popU.uPopT.value = performance.now() / 1000;
+    popU.uPopT.value = Pace.now() / 1000;
     if (!WD && (s.frameN % 30 === 0 || !popU.uShops.value)) Shops.update(p.x, p.z);
     // 影の地図は1秒に約30回だけ作り直す(60Hzなら2コマに1回)。光の位置も同じコマでだけ動かす(ずれると影がガタガタ揺れる)
     s.frameN = (s.frameN || 0) + 1;
@@ -16328,7 +17158,10 @@ void main() {
     riseUpdate(real);
     revealStep();
     Perf.lap("Google3D");
-    Refl.update(p);
+    Res.apply();
+    // 走り出す前(待っている間・スタートの合図の間): まだ描いていない物の、描く準備を先に済ませる
+    if (s.paused || (raceOn() && Race.waiting())) Warm.step(20);
+    Refl.update(p, s.frameN);
     lampsUpdate(real, camera);
     Perf.lap("映り込み");
     // 影は数コマに1回だけ作り直す(上の shadowNow と同じコマ)
@@ -16351,8 +17184,9 @@ void main() {
     } finally {
       if (post) Post.end(camera);
     }
+    Warm.keep();
     Perf.lap("描く");
-    autoRes(real);
+    Res.step(real, s.paused || (raceOn() && Race.waiting()));
     if ((s.hudT = (s.hudT || 0) + real) > 0.12) (s.hudT = 0), hud();
     Perf.lap("表示");
     Perf.loopMs = performance.now() - Perf.t0;
@@ -16827,5 +17661,5 @@ void main() {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, menuBike, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate, nearStat, nearOK }), ride: (a) => Roads.ride(a) };
+  return { at, turnAhead, readTile, menuBike, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate, Pace, Warm, Refl, Res, nearStat, nearOK }), ride: (a) => Roads.ride(a) };
 })();

@@ -3,7 +3,7 @@
 // 入力: { type: "init", route: { xy, lat0, lon0, kx, kz }, clear }  /  { type: "tile", id, buf, key }  /  { type: "load", id, key, kind }
 //   key つきの結果は端末に保存し、次からは load で読むだけにする(下の SHAPE_VER を参照)
 //   { type: "osm", id, part: { pos, idx, bid } }: PLATEAU の無い所の、地図(OSM)の建物(アプリ座標の箱)。写真のない建物と同じ作り方(外壁の模様・細部の部品)で返す
-// 出力: { id, groups: [{ kind: "t"(写真)/"c"(色つき)/"p"(色なし), img(写真の番号), pos, nor, uv, col }], images: [{ bitmap | bytes, mime }], names, n, skipped }
+// 出力: { id, groups: [{ kind: "t"(写真)/"c"(色つき)/"p"(色なし), img(写真の番号), pos, nor, uv, col }], images: [{ strips, w, h | bitmap | bytes, mime }], names, n, skipped }
 //   foot: 建物の輪郭(凸包)。画面側で、戸建ての前のブロック塀・門を道の形に合わせて置くのに使う(下の build の foot を参照)
 //   cut: 走る道に重なって外した建物の輪郭(凸包)。画面側で、地面の航空写真に写ったその建物の屋根を、舗装に見せるのに使う
 //   near: 走る線から clear より近いが、NEAR_HARD よりは遠い建物(形は残してある)。画面側で、道の面にかからず走る線から
@@ -27,6 +27,7 @@ let CLEAR = 3.5;
 // 走る線(道の中心)からこれより近い建物は、道の上にあると決めて必ず外す(m)。CLEAR までの間は「near」(画面側で決める)
 const NEAR_HARD = 1.5;
 let TEXMAX = 4096;
+let STRIP = 0; // 0 でなければ、大きな写真を、この高さ(点)の帯に切って渡す
 let TERRAIN = false;
 
 // ---------- 組み立てた形の保存(IndexedDB) ----------
@@ -116,6 +117,7 @@ self.onmessage = async (e) => {
     R = d.route;
     CLEAR = d.clear || 3.5;
     TEXMAX = d.texMax || 4096;
+    STRIP = d.strip || 0;
     TERRAIN = !!d.terrain;
     R.grid = new Map();
     const xy = R.xy;
@@ -153,7 +155,7 @@ self.onmessage = async (e) => {
       if (out.foot) tr.push(out.foot.buffer);
       if (out.cut) tr.push(out.cut.buffer);
       if (out.near) tr.push(out.near.buffer);
-      for (const im of out.images) tr.push(im.bitmap || im.bytes);
+      for (const im of out.images) tr.push(...(im.strips || [im.bitmap || im.bytes]));
       self.postMessage(out, tr);
     } catch (err) {
       self.postMessage({ id: d.id, miss: true });
@@ -209,7 +211,7 @@ self.onmessage = async (e) => {
         out.images = images;
       }
       out.id = d.id;
-      for (const im of out.images) tr.push(im.bitmap || im.bytes);
+      for (const im of out.images) tr.push(...(im.strips || [im.bitmap || im.bytes]));
       self.postMessage(out, tr);
     } catch (err) {
       self.postMessage({ id: d.id, error: String((err && err.message) || err) });
@@ -316,6 +318,13 @@ async function toBitmap(bytes, mime) {
       const small = await createImageBitmap(bm, { resizeWidth: Math.round(bm.width * k2), resizeHeight: Math.round(bm.height * k2), resizeQuality: "high" });
       bm.close();
       bm = small;
+    }
+    // 大きな写真(4096×4096 で 64MB)は、横長の帯に切って渡す。画面側が、何コマかに分けて描画の装置へ送れるように
+    if (STRIP && bm.width * bm.height > 1 << 20) {
+      const strips = [], w = bm.width, h = bm.height;
+      for (let y = 0; y < h; y += STRIP) strips.push(await createImageBitmap(bm, 0, y, w, Math.min(STRIP, h - y)));
+      bm.close();
+      return { strips, w, h };
     }
     return { bitmap: bm };
   } catch (e) {

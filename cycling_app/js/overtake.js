@@ -178,7 +178,7 @@ const Overtake = (() => {
     const THREE = ctx.THREE;
     const grp = new THREE.Group();
     // 昼の明るい道でも見えるように、足し算ではなく半透明の白っぽい水色(色に透明度を持たせる)
-    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
     const bands = [];
     // 左右の肩の高さ・足もとの左右・背中の上の5本
     for (const [off, h, w] of [[-0.5, 1.1, 0.2], [0.5, 1.1, 0.2], [-0.35, 0.4, 0.16], [0.35, 0.4, 0.16], [0, 1.45, 0.14]]) {

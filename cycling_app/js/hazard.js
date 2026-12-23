@@ -602,7 +602,7 @@ const Hazard = (() => {
       geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
       return geo;
     };
-    const addM = () => new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    const addM = () => new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
     const beam = inst(fadeY(new THREE.CylinderGeometry(1, 1, 1, 18, 4, true).translate(0, 0.5, 0), 1.8), addM(), MAXE);
     const trail = inst(fadeY(new THREE.ConeGeometry(1, 1, 16, 6, true).translate(0, 0.5, 0), 1.5), addM(), NTR);
     // やわらかい光の玉(絵)。カメラの方を向く板にはって使う: 火の玉のまわりの光・落ちた瞬間の光

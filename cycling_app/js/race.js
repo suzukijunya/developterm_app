@@ -214,7 +214,7 @@ const Race = (() => {
   let autoMe = false, driftFx = 0, lastKm = false, GRIP = 14, rumT = 0, sqT = 0, emitAcc = 0;
   const FREE_GRIP = 1.1; // 自由に走る自分の横のグリップ(GRIP の何倍か)
   // スタート: cdT = GO までの秒(4→0)。GO のあと0.3秒以内に こぐ を押し始めるとスタートダッシュ
-  let cdT = 0, goAt = null, pedPrev = false, pedAt = null, grid = [0, 0], shakeT = 0, arch = null;
+  let cdT = 0, goAt = null, holdAt = 0, nMake = 0, pedPrev = false, pedAt = null, grid = [0, 0], shakeT = 0, arch = null;
   let seed = 7, rig = null; // rig: 試験用に、次のルーレットの結果を決めておく
   const dbg = []; // 試験用: コース復帰の記録(いつ・どこで・なぜ)
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -343,7 +343,9 @@ const Race = (() => {
   // 作り終わるまで(作れないときはずっと)は、簡単な形のまま。名札(板)はそのまま使う
   function cpuModel(b, look, still, fail) {
     if (!C || !C.cpuBike) return;
+    nMake++; // いま作っている選手のモデルの数(スタートの合図は、できあがってから始める)
     C.cpuBike(look).then((m) => {
+      nMake--;
       if (!m) return fail && fail();
       if (!on || !still() || b.cpu) return m.dispose();
       for (const o of b.g.children) if (!o.isSprite) o.visible = false;
@@ -598,7 +600,9 @@ const Race = (() => {
     // 遠くからでも見える、細い光の柱(ゆらゆら光る)
     const beamG = new THREE.CylinderGeometry(0.07, 0.2, 7, 8, 1, true);
     beamG.translate(0, 3.5, 0);
-    const beamM = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9f8bff).convertSRGBToLinear(), toneMapped: false, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    // (forceSinglePass: 半透明で両面の物を、three.js は「裏だけ・表だけ」の2回に分けて描き、そのたびに材質を作り直す。足し算で光る物や、色が同じ薄い板は、
+    //  1回で描いても見た目が同じなので、1回にする。描く命令が半分になり、毎コマの作り直しもなくなる)
+    const beamM = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9f8bff).convertSRGBToLinear(), toneMapped: false, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true });
     const beam = new THREE.InstancedMesh(beamG, beamM, MAXC);
     (beam.count = 0), (beam.frustumCulled = false), beam.instanceMatrix.setUsage(THREE.DynamicDrawUsage), root.add(beam);
     // 箱・ふた・しるしの置き場所を計算するための、見えない入れ物(ふたは後ろの辺を軸に開く)
@@ -637,7 +641,7 @@ const Race = (() => {
     crownG.translate(0, 0.45, 0);
     const waves = [];
     for (let i = 0; i < 4; i++) {
-      const wm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
+      const wm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false });
       const g = new THREE.Group();
       g.add(new THREE.Mesh(wRingG, wm), new THREE.Mesh(crownG, wm));
       g.visible = false;
@@ -658,7 +662,7 @@ const Race = (() => {
           tIdx.push(a, a + 1, b, a + 1, b + 1, b);
         }
     trG.setIndex(tIdx);
-    const trM = new THREE.Mesh(trG, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false }));
+    const trM = new THREE.Mesh(trG, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false }));
     trM.frustumCulled = false;
     trM.visible = false;
     root.add(trM);
@@ -1224,7 +1228,7 @@ const Race = (() => {
       return m;
     };
     const lin = (hex, k) => new THREE.Color(hex).convertSRGBToLinear().multiplyScalar(k || 1);
-    const glow = (hex, k, op) => new THREE.MeshBasicMaterial({ color: lin(hex, k), toneMapped: false, transparent: op != null, opacity: op == null ? 1 : op, depthWrite: op == null, blending: op == null ? THREE.NormalBlending : THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const glow = (hex, k, op) => new THREE.MeshBasicMaterial({ color: lin(hex, k), toneMapped: false, transparent: op != null, opacity: op == null ? 1 : op, depthWrite: op == null, blending: op == null ? THREE.NormalBlending : THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true });
     const canvasTex = (w, h, draw, rep) => {
       const cv = document.createElement("canvas");
       (cv.width = w), (cv.height = h);
@@ -1238,7 +1242,7 @@ const Race = (() => {
     const gm = { steel }, cW = new THREE.Color(1, 1, 1);
     // 風の筋(流れる白い線)・路面の矢じるし(色は区間ごと)。
     // 筋は、カメラのそばを通るとき 太い白い帯になって画面をふさぐので、4m より近い所は画面の上の太さを止めて、2.5m → 1m で消す(遠くの見え方は そのまま)
-    gm.streak = inst(new THREE.PlaneGeometry(1, 0.07), nearThin(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }), 4, 1, 2.5), 80);
+    gm.streak = inst(new THREE.PlaneGeometry(1, 0.07), nearThin(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }), 4, 1, 2.5), 80);
     for (let i = 0; i < 80; i++) gm.streak.setColorAt(i, cW);
     // 区間の入口の看板(左の道ばた。柱つき): 追い風区間(緑)・横風注意(黄と黒)
     const signTex = (txt, bg, fg) =>
@@ -1303,7 +1307,7 @@ const Race = (() => {
     gm.bHalo = inst(new THREE.SphereGeometry(0.42, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.3, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending }), 12);
     gm.bRing = inst(new THREE.RingGeometry(0.34, 0.5, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 12);
     // 遠くからでも分かる、細い光の柱
-    gm.bBeam = inst(new THREE.CylinderGeometry(0.05, 0.16, 4, 8, 1, true).translate(0, 2, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), 12);
+    gm.bBeam = inst(new THREE.CylinderGeometry(0.05, 0.16, 4, 8, 1, true).translate(0, 2, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true }), 12);
     for (let i = 0; i < 12; i++) for (const m of [gm.bottle, gm.bHalo, gm.bRing, gm.bBeam]) m.setColorAt(i, cW);
     // 門・補給所のテントの幕(近づいたときに作る)
     const banner = (txt, c0, c1) =>
@@ -1332,6 +1336,16 @@ const Race = (() => {
     gm.gatePostB = new THREE.MeshStandardMaterial({ color: 0x2f8bff, roughness: 0.35, metalness: 0.3, emissive: 0x001840, emissiveIntensity: 0.6 });
     gm.tentM = new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: 0.8, side: THREE.DoubleSide });
     gm.bagM = [0xff5a1e, 0x2f7bff, 0x18c6b0, 0xffc23a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75 }));
+    // 走っている途中で作る物(区間スプリントの門・補給所・区間の入口の門・ゴールのアーチ・車のハザード)の材質の見本。見えない板に貼っておくと、
+    // 走り出す前の描く準備(city.js の Warm)でいっしょに用意されて、近づいた瞬間に引っかからない
+    const wait = new THREE.Group(), wG = new THREE.PlaneGeometry(0.01, 0.01), wB = (o) => new THREE.MeshBasicMaterial(Object.assign({ toneMapped: false }, o));
+    wait.visible = false;
+    for (const m of [gm.gateIn, gm.gateOut, gm.feedBan, gm.gatePostA, gm.gatePostB, gm.tentM, ...gm.bagM, wB(), wB({ map: gm.gateIn.map, side: THREE.DoubleSide })]) {
+      const q = new THREE.Mesh(wG, m);
+      q.castShadow = true;
+      wait.add(q);
+    }
+    root.add(wait);
     return gm;
   }
   // 区間スプリントの門: 2本の柱 + はり + 幕 + 路面の線(道幅に合わせて作る。入口と出口)
@@ -2642,7 +2656,7 @@ const Race = (() => {
     if (!s || s.paused || s.done || !R.length) return;
     const L = C.routeLen();
     const M = R[0], RV = R[1];
-    if (!started) (started = true), (cdT = 4), (grid = [s.along, s.rAlong]), (pedPrev = !!s.pedal), (pedAt = null);
+    if (!started) (started = true), (cdT = 4), (holdAt = performance.now()), (grid = [s.along, s.rAlong]), (pedPrev = !!s.pedal), (pedAt = null);
     // カウントダウン中は、全員スタートの列で止まって待つ(早くこいでも進まない)
     if (cdT > 0) {
       M.along = s.along = grid[0];
@@ -2650,8 +2664,9 @@ const Race = (() => {
       RV.v = 0;
       raceT = 0;
       rank = rankOf(M);
-      const prev = cdT;
-      cdT -= dt;
+      // 選手のモデルと、描く準備(city.js の Warm)ができるまでは、信号を始めずに待つ(長くても5秒)。走り出してから作ると、そこで画面が引っかかる
+      const prev = cdT, hold = cdT === 4 && (nMake > 0 || (C.ready && !C.ready())) && performance.now() - holdAt < 5000;
+      if (!hold) cdT -= dt;
       for (const k of [3, 2, 1]) if (prev > k && cdT <= k) snd("beep");
       s.v = 0;
       s.along = grid[0];
@@ -4037,12 +4052,14 @@ const Race = (() => {
     return R[1].side + wob(R[1], C.sim.t);
   }
 
+  // いまのコマの時刻(秒)。画面の書きかえにそろえてある(city.js の Pace)
+  const clockS = () => (C && C.now ? C.now() : performance.now() / 1000);
   // ---------- 毎コマ(見た目・音・入力・表示) ----------
   function frame(real, p) {
     if (!on || !C || !G || !R.length) return;
     const s = C.sim;
     pollPad();
-    const t = performance.now() / 1000;
+    const t = clockS();
     const M = R[0];
     // ほかの選手を置く(近くの人だけ。影は40m以内だけ)
     const blink = (r) => r.invT > 0 && !r.crash && Math.floor(t * 15) % 3 === 0; // 復帰の直後は点滅(その間は当たらない)。消えるのは3回に1回(見失わない)
@@ -5086,7 +5103,7 @@ const Race = (() => {
   // 頭の上に浮かぶ文字(ダメージの数・コンボ・反応・しるし)。少し上がって 1.15秒で消える。同じ人に続けて出すときは、前の文字の上へ
   function num(r, text, col, k = 1) {
     if (!G || !G.nums || !r) return;
-    const sp = G.nums[(G.nNext = (G.nNext + 1) % G.nums.length)], u = sp.userData, c = u.cv.getContext("2d"), now = performance.now() / 1000;
+    const sp = G.nums[(G.nNext = (G.nNext + 1) % G.nums.length)], u = sp.userData, c = u.cv.getContext("2d"), now = clockS();
     c.clearRect(0, 0, 512, 96);
     c.font = "900 62px sans-serif";
     c.textAlign = "center";
@@ -5528,7 +5545,7 @@ const Race = (() => {
   }
   let fogK = 0, fogEl = null;
   function overlay(real, bk) {
-    const k = Math.max(bk, padFlash), tc = tintOf(R[0], performance.now() / 1000), M0 = R[0];
+    const k = Math.max(bk, padFlash), tc = tintOf(R[0], clockS()), M0 = R[0];
     // 湯けむりの中: 画面が白くかすむ(入ると すぐ、出ると ゆっくり晴れる)
     fogK += ((M0 && M0.fogT > 0 && !M0.done ? 1 : 0) - fogK) * Math.min(1, real * (M0 && M0.fogT > 0 ? 6 : 1.6));
     // 霧は、計器の下に置いた板で(計器は読めるまま)
@@ -5560,7 +5577,7 @@ const Race = (() => {
     if (cv.width !== W || cv.height !== H) (cv.width = W), (cv.height = H);
     g2.clearRect(0, 0, W, H);
     if (!cvOn) (cv.style.display = ""), (cvOn = true);
-    const cx = W / 2, cy = H * 0.47, t = performance.now() / 1000;
+    const cx = W / 2, cy = H * 0.47, t = clockS();
     if (tc) {
       const R0 = Math.hypot(W, H) * 0.5, gr = g2.createRadialGradient(cx, cy, R0 * 0.45, cx, cy, R0 * 1.02);
       gr.addColorStop(0, `rgba(${tc[0]},${tc[1]},${tc[2]},0)`);
@@ -7041,6 +7058,8 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     after,
     on: () => on,
     restart,
+    waiting: () => on && (!started || cdT > 0), // スタートの合図の前か(描く準備を先に済ませるのに使う)
+    held: () => on && (!started || cdT === 4), // 合図がまだ動き出していないか(スタート地点の道などが、できあがるのを待っている間)
     // 工事の車線規制: その場所で、左の端からどこまでふさがっているか(走る線から右へ何m。なければ -99)。city.js の車が右へよける
     block: (al) => (on && gims.length ? worksEdge(al) : -99),
     yieldV,
@@ -7057,7 +7076,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       }
     },
     // 試験・開発用
-    _st: () => ({ R, rows, pads, cones, shots, fires, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg, gims, loose, mission, zoneHud, bends, secs, deco, dst }),
+    _st: () => ({ nMake, R, rows, pads, cones, shots, fires, rank, rollT, draftT, input, raceT, diff: diffKey, cdT, D, assist, pick, dbg, gims, loose, mission, zoneHud, bends, secs, deco, dst }),
     _assist: (v) => (assist = !!v),
     _pos: (a, sd) => C.riderPos(a, sd),
     _bike: (k) => BIKES[k] && R.length && ((R[0].bike = k), (R[0].bk = perfOf(BIKES[k].st))),

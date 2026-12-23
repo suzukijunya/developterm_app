@@ -10,7 +10,7 @@ const Post = (() => {
   let R = null, T = null, ok = null, want = false, why = "";
   let W = 0, H = 0, sceneRT = null, aoRT = null, aoRT2 = null, bloomD = [], bloomU = [], quad = null, qScene = null, qCam = null, M = null;
   // 速さのぶれ: 強さ(0〜0.15。画面のはしで、流れの中心までの長さの何割を流すか)・進む向き(世界の向き)・流さない近さ(m)
-  let mbRT = null, mbAmt = 0, mbKeep = 2, mbForce = false, mbNow = 0;
+  let mbRT = null, mbAmt = 0, mbKeep = 2, mbForce = false, mbNow = 0, mbKeepRT = false, tinyRT = null;
   const mbDir = [1, 0, 0];
   let prevTM = 0, inFrame = false, time = "day", passes = 0;
   const LEVELS = 4; // にじみの段の数(1/4 → 1/32。小さな絵なので軽い)
@@ -205,11 +205,16 @@ const Post = (() => {
     t.texture.generateMipmaps = false;
     return t;
   }
+  // 街を描く先(16bitの小数・4倍のなめらかな縁・奥行きつき)
+  function sceneTarget(w, h) {
+    const t = new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, format: T.RGBAFormat, minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: true, stencilBuffer: false, generateMipmaps: false, samples: 4 });
+    t.depthTexture = new T.DepthTexture(w, h, T.UnsignedIntType);
+    t.depthTexture.minFilter = t.depthTexture.magFilter = T.NearestFilter;
+    return t;
+  }
   function build() {
     const V2 = T.Vector2, HF = T.HalfFloatType;
-    sceneRT = new T.WebGLRenderTarget(4, 4, { type: HF, format: T.RGBAFormat, minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: true, stencilBuffer: false, generateMipmaps: false, samples: 4 });
-    sceneRT.depthTexture = new T.DepthTexture(4, 4, T.UnsignedIntType);
-    sceneRT.depthTexture.minFilter = sceneRT.depthTexture.magFilter = T.NearestFilter;
+    sceneRT = sceneTarget(4, 4);
     aoRT = rt(2, 2, HF, T.NearestFilter); // r=陰, g=距離(m)
     aoRT2 = rt(2, 2, HF, T.NearestFilter);
     for (let i = 0; i < LEVELS; i++) bloomD.push(rt(2, 2, HF, T.LinearFilter)), bloomU.push(rt(2, 2, HF, T.LinearFilter));
@@ -236,6 +241,7 @@ const Post = (() => {
     W = w;
     H = h;
     sceneRT.setSize(w, h);
+    if (mbRT) mbRT.setSize(w, h);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
     aoRT.setSize(hw, hh);
     aoRT2.setSize(hw, hh);
@@ -304,9 +310,8 @@ const Post = (() => {
     u.uSunV.value.set(e[0] * s.x + e[4] * s.y + e[8] * s.z, e[1] * s.x + e[5] * s.y + e[9] * s.z, e[2] * s.x + e[6] * s.y + e[10] * s.z).normalize();
     // 4) 速さのぶれ: 流すときだけ、仕上げをいったん別の絵に描いてから流して画面へ(流さないときは、今までどおり直接画面へ)
     mbNow = motionSetup(camera, e);
+    if ((mbNow > 0 || mbForce || mbKeepRT) && !mbRT) mbRT = rt(W, H, T.UnsignedByteType, T.LinearFilter);
     if (mbNow > 0 || mbForce) {
-      if (!mbRT) mbRT = rt(W, H, T.UnsignedByteType, T.LinearFilter);
-      else if (mbRT.width !== W || mbRT.height !== H) mbRT.setSize(W, H);
       pass(M.fin, mbRT);
       M.mb.uniforms.tSrc.value = mbRT.texture;
       pass(M.mb, null);
@@ -343,10 +348,10 @@ const Post = (() => {
     if (typeof Post.onFail === "function") Post.onFail(msg);
   }
   function dispose() {
-    for (const t of [sceneRT, aoRT, aoRT2, mbRT, ...bloomD, ...bloomU]) t && t.dispose();
-    if (sceneRT && sceneRT.depthTexture) sceneRT.depthTexture.dispose();
+    for (const t of [sceneRT, aoRT, aoRT2, mbRT, tinyRT, ...bloomD, ...bloomU]) t && t.dispose();
+    for (const t of [sceneRT, tinyRT]) t && t.depthTexture && t.depthTexture.dispose();
     if (M) for (const k in M) M[k].dispose();
-    sceneRT = aoRT = aoRT2 = mbRT = M = null;
+    sceneRT = aoRT = aoRT2 = mbRT = tinyRT = M = null;
     bloomD = [];
     bloomU = [];
     W = H = 0;
@@ -416,6 +421,12 @@ const Post = (() => {
       mbAmt = Math.max(0, Math.min(0.15, +amt || 0));
       if (mbAmt > 0) (mbDir[0] = +dx || 0), (mbDir[1] = +dy || 0), (mbDir[2] = +dz || 0), (mbKeep = Math.max(0.3, +keep || 2));
     },
+    // 速さのぶれを使うレースでは、描き先を先に作っておく(初めてダッシュした瞬間に、大きな絵の置き場を作って引っかからないように)
+    motionReady(v) {
+      mbKeepRT = !!v;
+    },
+    // 街を描く先と同じ形式の、小さな描き先(city.js の Warm が、描く準備を先に済ませるのに使う)。使っていないときは null
+    tiny: () => (want && ok === true ? tinyRT || (tinyRT = sceneTarget(16, 16)) : null),
     // 街を描く前に呼ぶ。true を返したら、街は「明るさの幅が広い絵」に描かれる(そのあと必ず end を呼ぶ)
     begin() {
       if (!want || ok === false || !R || inFrame) return false;
