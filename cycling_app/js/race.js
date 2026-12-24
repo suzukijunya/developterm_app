@@ -209,12 +209,12 @@ const Race = (() => {
   let rows = [], pads = [], cones = [], shots = [], bends = [], fires = [], steams = [], fx2 = [];
   let rollT = 0, rollPick = null, rollIx = 0, rollBig = false;
   let input = { l: 0, r: 0, tl: 0, tr: 0, gx: 0, d: 0, lastT: -99 };
-  let draftT = 0, draftCD = 0, draftOn = false, padFlash = 0, hitFlash = 0, kickFov = 0, passCD = 0, bumpCD = 0;
+  let draftT = 0, draftCD = 0, draftOn = false, padFlash = 0, hitFlash = 0, kickFov = 0, kickA = 0, passCD = 0, bumpCD = 0;
   let rank = 8, rankShown = 0, hudT = 0, started = false, lastRank = 8;
   let autoMe = false, driftFx = 0, lastKm = false, GRIP = 14, rumT = 0, sqT = 0, emitAcc = 0;
   const FREE_GRIP = 1.1; // 自由に走る自分の横のグリップ(GRIP の何倍か)
   // スタート: cdT = GO までの秒(4→0)。GO のあと0.3秒以内に こぐ を押し始めるとスタートダッシュ
-  let cdT = 0, goAt = null, holdAt = 0, nMake = 0, pedPrev = false, pedAt = null, grid = [0, 0], shakeT = 0, arch = null;
+  let cdT = 0, goAt = null, holdAt = 0, nMake = 0, pedPrev = false, pedAt = null, grid = [0, 0], shakeT = 0, shK = 0, shP = 0, arch = null;
   let seed = 7, rig = null; // rig: 試験用に、次のルーレットの結果を決めておく
   const dbg = []; // 試験用: コース復帰の記録(いつ・どこで・なぜ)
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -446,7 +446,7 @@ const Race = (() => {
     if (R[1] && R[1].tag) drawTag(R[1], true); // ライバルの名札は街の物。名前だけに戻す
     R = [];
     // 補給所の係の人は、街の人と形・材質を共用している。その人だけの小物の形だけ捨てる
-    if (G && G.staffRoot) G.staffRoot.parent && G.staffRoot.parent.remove(G.staffRoot), G.staffRoot.traverse((o) => o.userData && o.userData.own && o.geometry && o.geometry.dispose());
+    if (G && G.staffRoot) G.staffRoot.parent && G.staffRoot.parent.remove(G.staffRoot), dropPpl(G.staffRoot);
     if (typeof Hazard !== "undefined") Hazard.stop(); // 落ちてくる物(形と材質は G.root の中にあるので、下でまとめて捨てる)
     if (G && G.root && G.root.parent) G.root.parent.remove(G.root), drop(G.root);
     G = null;
@@ -1403,15 +1403,15 @@ const Race = (() => {
   }
   // 係の人(街の人のモデルを借りる。形は街と共用なので、片づけるときは、その人だけの小物だけ捨てる)
   function feedStaff(g) {
-    if (g.staff || !C.person || !G.staffRoot) return;
+    if (g.staff || !C.fan || !G.staffRoot) return;
     const list = [];
     for (let i = 0; i < g.pts.length; i++) {
-      const p = C.person(rnd, "carry");
-      if (!p) return list.forEach((q) => G.staffRoot.remove(q.obj));
+      const p = C.fan(rnd, "give"); // 袋を道の方へ差し出して待つ
+      if (!p) return list.forEach((q) => (G.staffRoot.remove(q.obj), dropPpl(q.obj)));
       const pt = g.pts[i];
       p.obj.position.set(pt.x, pt.y, pt.z);
       p.obj.rotation.y = Math.atan2(-pt.tx, -pt.tz); // 道の方を向く
-      p.step(0, 0);
+      p.step(1, 1);
       G.staffRoot.add(p.obj);
       list.push(p);
     }
@@ -1425,7 +1425,7 @@ const Race = (() => {
     G.m4.compose(G.v3, G.q, G.s3);
     im.setMatrixAt(i, G.m4);
   }
-  function drawGims(s, t) {
+  function drawGims(s, t, real) {
     const gm = G.gm;
     let ns = 0, na = 0, nk = 0, np = 0, nq = 0, nb = 0, nl = 0, nc = 0, nw = 0, no = 0, ng = 0, ngT = 0, ngC = 0;
     const night = !!(C.timeMode && C.timeMode() !== "day");
@@ -1502,7 +1502,7 @@ const Race = (() => {
         if (!g.obj && g.pts.length) g.obj = mkFeed(g);
         if (!g.staff && d < 160 && !(g.staffT > s.t)) (g.staffT = s.t + 2), feedStaff(g);
         // 袋を渡した人は、少しの間 手ぶら
-        if (g.staff) g.staff.forEach((p, i) => p.obj.children.forEach((c) => c.userData.own && (c.visible = !(g.st.fl[i] > s.t))));
+        if (g.staff) g.staff.forEach((p, i) => (d < 90 && p.step(real, 1), p.obj.children.forEach((c) => c.userData.own && (c.visible = !(g.st.fl[i] > s.t)))));
       }
     }
     // 落とし物(落ちてくる間は、上から)。消える前の3秒は点滅
@@ -1622,7 +1622,7 @@ const Race = (() => {
         if (!okK(kd(q.x, q.z))) continue;
         // 道の方を向く(少し、来る選手の方へ)。人の形は +X が前
         const rx = -q.tz, rz = q.tx, s = d.r ? -1 : 1, fx = rx * s * 0.85 - q.tx * 0.5, fz = rz * s * 0.85 - q.tz * 0.5;
-        d.spots.push({ x: q.x, y: q.y, z: q.z, ry: Math.atan2(-fz, fx), ph: rnd() * 6.28 });
+        d.spots.push({ x: q.x, y: q.y, z: q.z, ry: Math.atan2(-fz, fx) });
       }
       d.ppl = null;
     } else {
@@ -1632,27 +1632,29 @@ const Race = (() => {
     }
     d.st = 1;
   }
-  // 応援の人を立たせる・帰す(街の人のモデルを借りる。形は街と共用なので、帰すときは、その人だけの小物だけ捨てる)
+  // 街の人から借りた人(応援の人・補給所の係の人)を帰すとき: 形と材質は街と共用なので、その人だけの物(小物の形・骨の行列の絵)だけを捨てる
+  function dropPpl(root) {
+    root.traverse((o) => {
+      if (o.userData.own && o.geometry) o.geometry.dispose();
+      if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose();
+    });
+  }
+  // 応援の人を立たせる・帰す(街の人のモデルを借りる)
   function fansUp(d, t) {
-    if (d.ppl || !C.person || !G.staffRoot || d.upT > t) return;
-    const list = [];
-    for (const sp of d.spots) {
-      const p = C.person(rnd);
-      if (!p) {
-        list.forEach((q) => G.staffRoot.remove(q.obj));
-        return void (d.upT = t + 2);
-      }
-      p.obj.position.set(sp.x, sp.y, sp.z);
-      p.obj.rotation.y = sp.ry;
-      p.step(0, 0);
-      G.staffRoot.add(p.obj);
-      list.push(p);
-    }
-    d.ppl = list;
+    const L = d.ppl || (d.ppl = []);
+    if (L.length >= d.spots.length || !C.fan || !G.staffRoot || d.upT > t) return;
+    // 1コマに1人ずつ(全員をいちどに作ると、引っかかる)
+    const sp = d.spots[L.length], p = C.fan(rnd);
+    if (!p) return void (d.upT = t + 1);
+    p.obj.position.set(sp.x, sp.y, sp.z);
+    p.obj.rotation.y = sp.ry;
+    p.from = 45 + rnd() * 50; // 応援を始める距離(人ごとに違う)
+    G.staffRoot.add(p.obj);
+    L.push(p);
   }
   function fansDown(d) {
     if (!d.ppl) return;
-    for (const p of d.ppl) G.staffRoot.remove(p.obj), p.obj.traverse((o) => o.userData && o.userData.own && o.geometry && o.geometry.dispose());
+    for (const p of d.ppl) G.staffRoot.remove(p.obj), dropPpl(p.obj);
     d.ppl = null;
   }
   // のぼり旗の布(テーマごとの柄。左右どちらから見ても同じに見える柄)
@@ -1916,7 +1918,8 @@ const Race = (() => {
     }
     // 飾り(dI: いま見る範囲の始まり。コースへ戻る・やり直しで後ろへ戻ったときは、さかのぼる)
     while (dI > 0 && deco[dI - 1].a > A - 50) dI--;
-    while (dI < deco.length && deco[dI].a < A - 50) {
+    // (ゴールのあとは消さない。後から来る選手を、ゴール前の人が応援している)
+    while (!s.done && dI < deco.length && deco[dI].a + (deco[dI].len || 0) < A - 50) {
       const d = deco[dI++];
       if (d.k === "fans") fansDown(d);
     }
@@ -1991,13 +1994,11 @@ const Race = (() => {
           setX(tm.barPanel, nb++, b.x, b.y, b.z, b.yaw, 0, 0, 1, 1, 1);
         }
         if (rel < 170 && rel > -40) fansUp(d, s.t);
+        // 選手(自分も、ほかの人も)が近づくと、拍手をしたり、手を振ったり、跳ねたりする
         if (d.ppl) {
-          // 選手が近いほど、よくはねる
-          const ex = Math.max(0, 1 - Math.abs(rel) / 45);
-          d.ppl.forEach((p, j) => {
-            const sp = d.spots[j];
-            p.obj.position.y = sp.y + Math.max(0, Math.sin(t * 7.5 + sp.ph)) * (0.02 + 0.08 * ex);
-          });
+          let q = 1e9;
+          for (const r of R) if (d.a + d.len - r.along > -30) q = Math.min(q, d.a - r.along);
+          for (const p of d.ppl) p.step(real, q < p.from ? 1 : 0);
         }
       }
     }
@@ -3034,6 +3035,7 @@ const Race = (() => {
     if (M.crash) {
       // 転んでいる間: 向いている方へすべって止まる(壁・車に当たったときは、はね返る)
       const d = (M.v + M.crash.bv) * dt;
+      (M.stx = (M.stx || 0) + cy * d), (M.stz = (M.stz || 0) + sy * d);
       if (d < 0 || !C.wall || C.wall(M.fx, M.fz, M.fx + cy * (d + 0.5), M.fz + sy * (d + 0.5), -sy, cy) >= 1) (M.fx += cy * d), (M.fz += sy * d);
       M.fom = 0;
     } else {
@@ -3046,6 +3048,7 @@ const Race = (() => {
       // グリップいっぱいで曲がっている間は、タイヤが鳴って、砂ぼこりが出る
       M.under = Math.abs(M.uS) > 0.9 && wmax < 2.2 * B.steer && M.v > 8 && !inAir(M) ? 1.5 + (M.v - 8) * 0.5 : 0; // 空中(ジャンプ)では、タイヤは鳴らない
       let step = M.v * dt, hit = false;
+      (M.stx = (M.stx || 0) + Math.cos(M.fyaw) * step), (M.stz = (M.stz || 0) + Math.sin(M.fyaw) * step);
       if (M.v > 0.3 && C.wall) {
         const c2 = Math.cos(M.fyaw), s2 = Math.sin(M.fyaw);
         // 車道の中は、いつでも通れる(高架・歩道橋・道にかぶった建物の箱で、道そのものがふさがって動けなくならないように)。
@@ -3205,7 +3208,8 @@ const Race = (() => {
   function pose() {
     const M = R[0];
     if (!on || !M || !M.free) return null;
-    (POSE.x = M.fx), (POSE.z = M.fz), (POSE.tx = Math.cos(M.fyaw)), (POSE.tz = Math.sin(M.fyaw)), (POSE.kr = M.kr), (POSE.road = M.onRoad !== false);
+    (POSE.x = M.fx + (M.px ? M.px.e : 0)), (POSE.z = M.fz + (M.pz ? M.pz.e : 0)); // なめらかにした場所(settle)
+    (POSE.tx = Math.cos(M.fyaw)), (POSE.tz = Math.sin(M.fyaw)), (POSE.kr = M.kr), (POSE.road = M.onRoad !== false);
     return POSE;
   }
   // 転んでいる間の横の動き(すべって止まる)
@@ -3309,7 +3313,7 @@ const Race = (() => {
       const sp = safeSpot(r, !!r.free);
       r.side = sp ? sp.sd : Math.max(r.lo + 0.3, Math.min(r.hi - 0.3, 0.9));
       if (sp && r.free) (r.along = sp.a), isMe(r) && (C.sim.along = sp.a);
-      r.dropT = 0.7;
+      (r.dropT = 0.7), (r.dropH = cr.kind === "lift" ? 2.2 : 1.6); // 持ち上げられていたら、その高さから降りる
       setV(r, 3);
       r.rescCD = 8;
       if (r.free) {
@@ -3766,7 +3770,12 @@ const Race = (() => {
       const d = e.along - r.along;
       if (d < -2.5 || d > (e.dir < 0 ? 75 : 32)) continue;
       const cs = C.Traffic.side(e), half = carHalf(e) + 0.8;
-      if (Math.abs(t - cs) >= half && Math.abs(r.side - cs) >= half) continue;
+      if (Math.abs(t - cs) >= half && Math.abs(r.side - cs) >= half) {
+        // 縁石の上へよけて、ちょうど車の横が空いた所にいる: 車が通りすぎるまで、そのまま待つ
+        // (前は、空いたとたんに「よけ終わり」になって道へ戻り、また車の前へ出ていた。0.8秒ごとに、横へ50cm飛ぶのをくり返した)
+        if (r.curbT > 0 && e.dir < 0 && r.side < r.lo - 0.02 && cs - half < r.lo) (r.curbT = 0.5), (t = Math.min(t, r.curbS)), (r.blockV = Math.min(r.blockV, 4.5));
+        continue;
+      }
       // 見落とし: ほかの選手は、ときどき車に気づかない(強さの設定 D.car × 性格)。気づかなかった車はよけないので、本当にぶつかる(落車)。
       // 車ごと・選手ごとに、よける必要が出たときに1回だけ決める
       if (!isMe(r)) {
@@ -3848,7 +3857,7 @@ const Race = (() => {
     r.warn = 0;
     // 縁石の上へよけている間(curbT)は、車道の端より外まで行ける
     const lo = r.curbT > 0 ? Math.min(r.lo, r.curbS) : r.lo;
-    if (r.side < lo) (r.side = lo), (r.sideV = Math.max(0, r.sideV));
+    if (r.side < lo) (r.side = Math.min(lo, r.side + 4 * dt)), (r.sideV = Math.max(0, r.sideV)); // 1コマで飛ばさずに戻す(右の端と同じ)
     if (r.side > r.hi) (r.side = Math.max(r.hi, r.side - 4 * dt)), (r.sideV = Math.min(0, r.sideV));
   }
   // ---------- 肩と肩の競り合い ----------
@@ -4042,14 +4051,66 @@ const Race = (() => {
   }
 
   const accel = () => 0; // (前の版の入口。いまは drive が自分の走りを全部決める)
-  const wob = (r, t) => (r.wobT > 0 ? Math.sin(t * 13 + r.ix) * 0.22 * Math.min(1, r.wobT) : 0);
+  const wob = (r, t) => (r.wk > 0 ? Math.sin(t * 13 + r.ix) * 0.22 * r.wk : 0); // ふらつき(r.wk: 強さ。settle が、なめらかに付けて、なめらかに消す)
   function side() {
     if (!on || !R.length) return 0;
-    return R[0].side + wob(R[0], C.sim.t);
+    return seen(R[0]) + wob(R[0], C.sim.t);
   }
   function rivalSide() {
     if (!on || R.length < 2) return 1.1;
-    return R[1].side + wob(R[1], C.sim.t);
+    return seen(R[1]) + wob(R[1], C.sim.t);
+  }
+  // ---------- 画面に置く場所を、なめらかにする ----------
+  // 計算の上の場所は、肩のふれ合い・道のはしの止め・壁こすりで、1コマに 1〜50cm 飛ぶことがある
+  // (ふれ合っている間は、1cm の飛びが数コマおきに続いて、細かくふるえて見えた)。
+  // 絵に置くのは、飛んだ分だけを 0.2秒ほどでならした場所。ふつうに動いている間は、計算の場所と同じ(遅れない)。当たりの計算は、前のまま。
+  // q.e: 計算の場所とのずれ(m)、q.w: ずれの速さ、q.u: 飛んだ分を ならした速さ。jump: この1コマで飛んだ量、dv: なめらかなはずの速さが、急に変わった量
+  function soft(q, jump, dv, dt) {
+    if (!(Math.abs(jump) < 2.5)) return void (q.e = q.w = q.u = 0); // 場所を移したとき(コースへ戻る など)は、ならさない
+    const u0 = q.u, W = 12;
+    q.u += (jump / dt - u0) * (1 - Math.exp(-dt * 10));
+    const x = q.e - jump + q.u * dt, v = q.w + u0 - q.u - dv, k = (v + W * x) * dt, f = Math.exp(-W * dt);
+    (q.e = (x + k) * f), (q.w = (v - W * k) * f);
+  }
+  const seen = (r) => (r.vs == null ? r.side : r.vs);
+  // 毎コマ、置く前に1回(city.js が呼ぶ)。dt: このコマで進んだ時間(止まっている間は 0)。
+  // r.vs: 画面での横の位置、r.vv: 画面での横の速さ・r.sv: 進む速さ(どちらも、向き・傾きに使う)、r.wk: ふらつきの強さ。自由に走る自分は、横ではなく場所(X・Z)をならす(M.px・M.pz)
+  function settle(dt) {
+    if (!on || !C) return;
+    for (const r of R) {
+      const q = r.sq || (r.sq = { e: 0, w: 0, u: 0, s: r.side, v: r.sideV });
+      if (dt > 0) {
+        if (r.free) q.e = q.w = q.u = 0;
+        else soft(q, r.side - q.s - r.sideV * dt, r.sideV - q.v, dt);
+        r.sv = r.sv == null ? r.v : r.sv + (r.v - r.sv) * (1 - Math.exp(-dt * 8));
+        r.wk = (r.wk || 0) + (Math.max(0, Math.min(1, r.wobT)) - (r.wk || 0)) * (1 - Math.exp(-dt * 10));
+        if (r.wk < 0.002) r.wk = 0;
+      }
+      (q.s = r.side), (q.v = r.sideV);
+      (r.vs = r.side + q.e), (r.vv = r.free ? 0 : r.sideV + q.u + q.w);
+    }
+    const M = R[0];
+    if (!M) return;
+    const X = M.px || (M.px = { e: 0, w: 0, u: 0 }), Z = M.pz || (M.pz = { e: 0, w: 0, u: 0 });
+    if (M.free) {
+      if (M.f0) {
+        // stx・stz: このコマで、なめらかに進んだはずの量(freeStep が足す)
+        if (dt > 0) soft(X, M.fx - M.f0x - M.stx, 0, dt), soft(Z, M.fz - M.f0z - M.stz, 0, dt);
+      } else {
+        // 道の線に沿う走り(自動・補助)から移ったとき: 横のずれを引きつぐ
+        const e = M.ve || 0;
+        (X.e = -M.rtz * e), (Z.e = M.rtx * e), (X.w = X.u = Z.w = Z.u = 0);
+      }
+      (M.f0 = true), (M.f0x = M.fx), (M.f0z = M.fz);
+    } else {
+      if (M.f0) {
+        const q = M.sq;
+        (q.e = Z.e * M.rtx - X.e * M.rtz), (q.w = q.u = 0), (M.vs = M.side + q.e);
+        X.e = X.w = X.u = Z.e = Z.w = Z.u = 0;
+      }
+      (M.f0 = false), (M.ve = M.sq.e);
+    }
+    M.stx = M.stz = 0;
   }
 
   // いまのコマの時刻(秒)。画面の書きかえにそろえてある(city.js の Pace)
@@ -4086,7 +4147,7 @@ const Race = (() => {
       if (r.tag.visible !== tv) r.tag.visible = tv;
       const sh = Math.abs(d) < 40;
       if (sh !== r.shadow) (r.shadow = sh), (r.b.shadowOn = sh), r.b.g.traverse((o) => o.isMesh && (o.castShadow = sh && !o.userData.nsh));
-      C.placeBiker(r.b, r.along, r.side + wob(r, s.t), real * s.speedX, s.paused ? 0 : r.v, !s.paused && !r.done && r.v > 0.3);
+      C.placeBiker(r.b, r.along, seen(r) + wob(r, s.t), real * s.speedX, s.paused ? 0 : r.v, !s.paused && !r.done && r.v > 0.3);
       r.b.sp = r.boostT > 0 || (r.sprOn && r.st > 0.02);
       leanAdd(r, r.b, real, s.paused ? 0 : r.v);
     }
@@ -4150,7 +4211,7 @@ const Race = (() => {
     }
     drawCaps(s, t);
     drawBends(s, t);
-    drawGims(s, t);
+    drawGims(s, t, s.paused ? 0 : real);
     if (shoutT > 0 && (shoutT -= real) <= 0) shoutClear(false);
     drawTheme(s, t, s.paused ? 0 : real);
     drawPads(s, t);
@@ -4173,16 +4234,24 @@ const Race = (() => {
     sycon(s, M, real);
     // カメラ: ダッシュ中は視野を広げる。ブーストレーンでは一瞬ぐっと広げる
     const bk = M.boostT > 0 ? Math.min(1, M.boostT * 2) : 0;
-    kickFov += (bk * 12 + padFlash * 8 - kickFov) * Math.min(1, real * 6);
+    // 2段で追う(広がり始めも、なめらか。前は、ダッシュの瞬間に 1コマで 0.6度 広がり始めていた)
+    kickA += (bk * 12 + padFlash * 8 - kickA) * (1 - Math.exp(-real * 11));
+    kickFov += (kickA - kickFov) * (1 - Math.exp(-real * 11));
     if (padFlash > 0) padFlash = Math.max(0, padFlash - fr * 1.6);
     if (kickFov > 0.05) (C.camera.fov += kickFov * (fpOn ? 0.6 : 1) * (1 - jumpW)), C.camera.updateProjectionMatrix(); // 一人称・ハンドルはもとが広いので、広げるのは少なめ
     // 当たった・ぶつかったときは、カメラを少しゆらす
-    if (shakeT > 0) {
-      const k = shakeT * (fpOn ? 0.08 : 0.25);
-      C.camera.position.x += (rnd() - 0.5) * k;
-      C.camera.position.y += (rnd() - 0.5) * k;
-      shakeT = Math.max(0, shakeT - fr);
-    }
+    // なめらかな波(1秒に6〜13回)で、当たった瞬間から始まって、すぐおさまる(shK: いまの強さ、shP: 始まってからの秒)。
+    // 前は、1コマごとに でたらめな場所へ最大12cm 飛ばしていた。120コマの画面では、画面全体がガタガタふるえて見えた
+    shK += (shakeT - shK) * (1 - Math.exp(-fr * 40));
+    if (shakeT > 0) shakeT = Math.max(0, shakeT - fr);
+    if (shK > 0.004) {
+      shP += fr;
+      const cam = C.camera, k = shK * (0.5 + 0.5 * shK) * (fpOn ? 0.35 : 1) * (reduce() ? 0.35 : 1), w = (hz) => Math.sin(shP * hz * Math.PI * 2);
+      cam.translateX(k * 0.06 * (w(6.3) + 0.5 * w(11.1)));
+      cam.translateY(k * -0.09 * (w(7.7) + 0.4 * w(13.3)));
+      cam.rotateX(k * 0.005 * w(8.9));
+      cam.rotateZ(k * 0.01 * w(5.7));
+    } else shP = 0;
     blurFx(real, s, M);
     drawDuel(); // 競り合いのメーターも、カメラを決めたあと(ジャンプの横からの視点・ゆれのあと)
     tagFx(real);
@@ -4291,7 +4360,7 @@ const Race = (() => {
     if (!s || s.speedX >= 5 || reduce() || sw || swCD > 0 || M.crash || fpOn || jumpW > 0 || M.jz) return;
     if (Math.abs(M.sideV) > 1.1 || Math.abs(M.uS || 0) > 0.5 || Math.abs(input.r + input.tr - input.l - input.tl + input.gx) > 0.5) return;
     if (typeof Overtake !== "undefined" && Overtake.active()) return;
-    sw = { kind, tgt, t: 0, T: 0.75, sd: 0 };
+    sw = { kind, tgt, t: 0, T: 1, sd: 0 }; // (前は 0.75秒。横へ回りこむのが 0.17秒しかなく、画面が飛んで見えた)
     swCD = 3;
   }
   function camFx(real, p, s, M) {
@@ -4299,6 +4368,18 @@ const Race = (() => {
     if (swCD > 0) swCD -= real;
     // 一人称・ハンドルの視点: カメラを目の前・ステムの上に置く(横からのひとふり・傾け・持つ位置の高さは、後ろの視点だけ)
     if (fpCam(real, s, M)) return void ((sw = null), (jumpW = jumpSd = 0));
+    // 角では、車体の傾きに合わせてカメラも少し傾け、速いほど少し低くする。
+    // ひとふり・ジャンプの視点より先に付ける(そこから なめらかに移り、なめらかに戻る。前は、その間だけ付けていなくて、終わりの1コマで カメラが10cm・傾きが最大12度飛んだ)
+    {
+      const d = C.me.dyn, lean = ((d && d.cl && d.cl.a) || 0) + M.lean;
+      // 曲がる向きへ、カメラも傾ける(2027.1.120: 0.3倍・上限0.16 → 0.42倍・上限0.22。曲がっている感じを強く)
+      camRoll += (Math.max(-0.22, Math.min(0.22, lean * 0.42)) - camRoll) * Math.min(1, real * 5);
+      if (!reduce()) {
+        cam.rotateZ(-camRoll);
+        // 持つ位置: ブラケットは目線が少し高く(前が見やすい)、下ハンは低い(速く感じる)
+        cam.position.y += 0.05 - 0.15 * M.posK - Math.min(0.3, Math.abs(camRoll) * 1.6) * Math.min(1, (s.cv == null ? s.v : s.cv) / 9);
+      }
+    }
     // ジャンプ台: 飛んでいる間は、横の少し前から見る(台の先から回りこみ、着地のときに後ろへ戻る)。
     // 火山が乗り手のうしろに映る側から。早送り・動きを減らす設定では、やらない(後ろから追うまま)
     {
@@ -4334,15 +4415,17 @@ const Race = (() => {
         // 横からは、少し望遠で(広角のままだと、乗り手が小さい)
         cam.fov += ((tall ? 58 : 46) - cam.fov) * w;
         cam.updateProjectionMatrix();
-        if (w > 0.6) return;
       }
     }
     if (sw) {
-      sw.t += real;
+      if (!s.paused) sw.t += real;
       const a = sw.t / sw.T, hard = Math.abs(M.uS || 0) > 0.6 || Math.abs(M.sideV) > 1.4;
-      if (a >= 1 || s.paused || (hard && a < 0.5)) sw = null;
+      // 途中でハンドルを大きく切ったら、0.2秒で後ろへ戻す(前は1コマで戻って、画面が飛んだ)
+      if (sw.out == null && hard && a < 0.5) sw.out = 1;
+      if (sw.out != null && !s.paused) sw.out -= real / 0.2;
+      if (a >= 1 || sw.out <= 0) sw = null;
       else {
-        const k = (x) => x * x * (3 - 2 * x), w = k(Math.min(1, a / 0.22)) * k(Math.min(1, (1 - a) / 0.3)) * 0.92;
+        const k = (x) => x * x * (3 - 2 * x), w = k(Math.min(1, a / 0.34)) * k(Math.min(1, (1 - a) / 0.4)) * 0.92 * (sw.out == null ? 1 : k(sw.out));
         const tl = Math.hypot(p.tx, p.tz) || 1, fx = p.tx / tl, fz = p.tz / tl, rx = -fz, rz = fx; // 右向き
         if (!sw.sd) {
           // 右(道のまん中の側)から。壁でふさがっていれば左から
@@ -4357,19 +4440,8 @@ const Race = (() => {
         cam.lookAt(G.v3);
         G.qB.copy(cam.quaternion);
         cam.quaternion.copy(G.q).slerp(G.qB, w);
-        return;
       }
     }
-    // 角では、車体の傾きに合わせてカメラも少し傾け、速いほど少し低くする
-    const d = C.me.dyn, lean = ((d && d.cl && d.cl.a) || 0) + M.lean;
-    // 曲がる向きへ、カメラも傾ける(2027.1.120: 0.3倍・上限0.16 → 0.42倍・上限0.22。曲がっている感じを強く)
-    camRoll += (Math.max(-0.22, Math.min(0.22, lean * 0.42)) - camRoll) * Math.min(1, real * 5);
-    if (Math.abs(camRoll) > 0.002 && !reduce()) {
-      cam.rotateZ(-camRoll);
-      cam.position.y -= Math.min(0.3, Math.abs(camRoll) * 1.6) * Math.min(1, s.v / 9);
-    }
-    // 持つ位置: ブラケットは目線が少し高く(前が見やすい)、下ハンは低い(速く感じる)
-    if (!reduce()) cam.position.y += 0.05 - 0.15 * M.posK;
   }
   let camRoll = 0;
   // ---------- 視点: 一人称(自分の目)・ハンドル(ステムの上) ----------
@@ -4535,34 +4607,52 @@ const Race = (() => {
     cam.quaternion.multiply(q.setFromEuler(e));
     // 画角: 縦 80・68度から(速いほど少し広く)。一人称は広め(手とブラケットが画面の下に入るように)。縦長の画面(スマホ)では、横に70度は入るように広げる(最大 92度)
     const fromW = (2 * Math.atan(Math.tan((70 * Math.PI) / 360) / Math.max(0.3, cam.aspect || 1)) * 180) / Math.PI;
-    cam.fov = Math.min(92, Math.max((v === "fp" ? 80 : 68) + Math.min(8, s.v * 0.45), fromW));
+    cam.fov = Math.min(92, Math.max((v === "fp" ? 80 : 68) + Math.min(8, (s.cv == null ? s.v : s.cv) * 0.45), fromW));
     cam.near = 0.06;
     cam.updateProjectionMatrix();
     return true;
   }
   function leanAdd(r, b, real, v) {
-    const w = r.wobT > 0 ? Math.sin(C.sim.t * 17 + r.ix) * 0.12 * Math.min(1, r.wobT) : 0;
-    const sg = r.kr > 0 ? 1 : -1;
-    const want = Math.max(-0.3, Math.min(0.3, r.sideV * 0.14)) + w + (r.drift ? sg * 0.2 : 0) + (r.under > 0 ? sg * Math.min(0.12, r.under * 0.02) : 0);
+    const w = r.wk > 0 ? Math.sin(C.sim.t * 17 + r.ix) * 0.12 * r.wk : 0, vv = r.vv || 0;
+    // ドリフトの倒し方と向き(r.dk: −1〜1): 始まり・終わり・曲がる向きが変わるときも、0.1秒ほどでなめらかに変わる
+    // (前は、自転車の向きが1コマで 13〜25度飛んでいた。まっすぐの所では、向きを変えない)
+    const sg = Math.max(-1, Math.min(1, r.kr * 60));
+    r.dk = (r.dk || 0) + ((r.drift ? sg : 0) - (r.dk || 0)) * (1 - Math.exp(-real * 10));
+    const want = Math.max(-0.3, Math.min(0.3, vv * 0.14)) + w + r.dk * 0.2 + (r.under > 0 ? sg * Math.min(0.12, r.under * 0.02) : 0);
     r.lean += (want - r.lean) * Math.min(1, real * 8);
     b.g.rotation.x += r.lean;
-    b.g.rotation.y += Math.atan2(r.sideV, Math.max(3, v)) + (r.drift ? sg * -0.22 : 0);
+    // 横へ動く向き: 画面での横の速さ(r.vv。settle)から(前は計算の速さをそのまま使っていて、人にぶつかった瞬間に 1コマで約40度向きが変わった)
+    // 肩がふれ合っている間は、横の速さが細かくゆれるので、向きは 0.1秒ほどでならす(前輪が、小きざみに左右へふるえて見えた)
+    r.yv = (r.yv || 0) + (Math.atan2(vv, Math.max(3, r.sv == null ? v : r.sv)) - (r.yv || 0)) * (1 - Math.exp(-real * 12));
+    b.g.rotation.y += r.yv - 0.22 * r.dk;
     // 当たったとき: くるっと1回転(はじめ速く、終わりゆっくり)しながら、ぴょんとはねる。回る時間(r.spinD)は 1秒(はじける 1.1秒・すべる 1.3秒)
     // 進み具合 u は、回る時間で割って 0〜1 にする(前は「1 − 残り秒」だったので、1秒より長い回り方では はじめの 0.1〜0.3秒が負になり、
     // その間、逆向きに回って、自転車が道に 20〜42cm 沈んでいた)
+    // r.spA: いま回っている角度・r.spH: いま はねている高さ・r.spR: いまの横ゆれ。回っている途中で また当たったとき・転んだときも、いまの形から続ける
+    // (前は、そこで角度が 0 に戻って、1コマで100度以上飛んでいた)
     if (r.spinT > 0) {
       if (!C.sim.paused) r.spinT = Math.max(0, r.spinT - real);
-      const u = Math.max(0, 1 - r.spinT / Math.max(1, r.spinD || 1));
-      b.g.rotation.y += r.spinDir * Math.PI * 2 * (1 - (1 - u) * (1 - u));
-      b.g.position.y += Math.sin(Math.min(1, u * 1.6) * Math.PI) * 0.42;
-      b.g.rotation.x += Math.sin(u * Math.PI * 3) * 0.25 * (1 - u);
+      const u = Math.max(0, 1 - r.spinT / Math.max(1, r.spinD || 1)), TP = Math.PI * 2;
+      if (!(r.spU <= u)) (r.spA0 = Math.atan2(Math.sin(r.spA || 0), Math.cos(r.spA || 0))), (r.spH0 = r.spH || 0), (r.spR0 = r.spR || 0); // 回り始め・回り直し
+      r.spU = u;
+      // 速さは、0.1秒で上がりきって、だんだんゆっくりになる
+      const f = u < 0.1 ? u * u * 10 : 1 - ((1 - u) * (1 - u)) / 0.9, k = Math.max(0, 1 - u * 4);
+      r.spA = r.spA0 + (r.spinDir * TP - r.spA0) * f;
+      r.spH = Math.max(Math.sin(Math.min(1, u * 1.6) * Math.PI) * 0.42, r.spH0 * k * k);
+      r.spR = Math.sin(u * Math.PI * 3) * 0.25 * (1 - u) + r.spR0 * k * k;
+    } else if (r.spA || r.spH || r.spR) {
+      const k = Math.exp(-real * 9);
+      (r.spU = 9), (r.spA = Math.atan2(Math.sin(r.spA), Math.cos(r.spA)) * k), (r.spH *= k), (r.spR *= k);
+      if (Math.abs(r.spA) + r.spH + Math.abs(r.spR) < 0.004) r.spA = r.spH = r.spR = 0;
     }
-    if (r.hopT > 0) b.g.position.y += Math.sin((1 - r.hopT / 0.25) * Math.PI) * 0.14;
+    if (r.spA || r.spH || r.spR) (b.g.rotation.y += r.spA), (b.g.position.y += r.spH), (b.g.rotation.x += r.spR);
+    if (r.hopT > 0) b.g.position.y += (0.5 - 0.5 * Math.cos((1 - r.hopT / 0.25) * Math.PI * 2)) * 0.14; // はね始めと着地も、なめらか
     // 人や自転車にぶつかった: よろける(軽く)
     if (r.stumT > 0) {
-      const k = Math.min(1, r.stumT);
-      b.g.rotation.x += Math.sin(C.sim.t * 15) * 0.3 * k;
-      b.g.position.y += Math.abs(Math.sin(C.sim.t * 10)) * 0.1 * k;
+      // ゆれは、ぶつかった瞬間から数える(前は時計の途中から始まって、1コマで最大17度・10cm 飛んだ)
+      const a = 1 - Math.min(1, r.stumT), k = (1 - a) * Math.min(1, a * 6);
+      b.g.rotation.x += Math.sin(a * 15) * 0.3 * k;
+      b.g.position.y += Math.abs(Math.sin(a * 10)) * 0.1 * k;
     }
     // 落車・コースアウト: 前へ1回転して、はずみながら横倒しになる → 終わりの0.5秒で起き上がる
     if (r.crash && r.crash.kind === "lift") {
@@ -4570,13 +4660,20 @@ const Race = (() => {
       b.g.position.y += Math.min(1, u * 2.5) * 2.2 + Math.sin(C.sim.t * 6) * 0.06;
       b.g.rotation.y += u * u * Math.PI * 2;
     } else if (r.crash) {
-      const cr = r.crash, a = Math.min(1, cr.t / 0.95), e = 1 - (1 - a) * (1 - a), up = Math.max(0, Math.min(1, (cr.T - cr.t) / 0.5));
+      // 回り始めは 0.1秒で速さが上がりきる(前は、1コマ目から最高の速さ)。起き上がりは、動き出しも終わりも なめらかに
+      const cr = r.crash, a = Math.min(1, cr.t / 0.95), e = a < 0.12 ? (a * a) / 0.12 : 1 - ((1 - a) * (1 - a)) / 0.88, u0 = Math.max(0, Math.min(1, (cr.T - cr.t) / 0.5)), up = u0 * u0 * (3 - 2 * u0);
       // ジャンプの空中で転んだら、見えない床に寝ないで、前へくるくる回りつづける(着地したら、近いほうの「ちょうど何回転」へ寄せて止め、そこで横倒しになる)
       if (!C.sim.paused) {
-        const air = inAir(r);
-        cr.airK = (cr.airK || 0) + ((air ? 1 : 0) - (cr.airK || 0)) * Math.min(1, real * (air ? 10 : 7));
-        if (air) cr.tum = (cr.tum || 0) + real * 6.2;
-        else if (cr.tum) cr.tum += (Math.round(cr.tum / (Math.PI * 2)) * Math.PI * 2 - cr.tum) * Math.min(1, real * 9);
+        const air = inAir(r), q = 1 - Math.exp(-real * 15), W = 10;
+        cr.airA = (cr.airA || 0) + ((air ? 1 : 0) - (cr.airA || 0)) * q; // 2段でならす(切りかわりが急にならないように)
+        cr.airK = (cr.airK || 0) + (cr.airA - (cr.airK || 0)) * q;
+        if (air) (cr.tum = (cr.tum || 0) + real * 6.2), (cr.tumV = 6.2), (cr.tumTo = null);
+        else if (cr.tum) {
+          // 着地したら、回っていた勢いのまま、ばねで止める(前は、着地の瞬間に回る速さが急に変わり、前輪が1コマで 30cm 飛んだ)
+          if (cr.tumTo == null) cr.tumTo = Math.round((cr.tum + 1.2) / (Math.PI * 2)) * Math.PI * 2;
+          const x = cr.tum - cr.tumTo, m = (cr.tumV + W * x) * real, d = Math.exp(-W * real);
+          (cr.tum = cr.tumTo + (x + m) * d), (cr.tumV = (cr.tumV - W * m) * d);
+        }
       }
       const k = cr.airK || 0, lie = 1 - 0.9 * k, ph = e * Math.PI * 2 + (cr.tum || 0);
       // 横倒しは、前転がおおむね終わってから(進み具合 0.5〜0.9。前転の途中で倒すと、さかさまの間に体が反対の横へ大きく振れて、道の外の壁に入った)
@@ -4584,13 +4681,10 @@ const Race = (() => {
       b.g.rotation.z -= ph;
       b.g.rotation.x += roll;
       b.g.rotation.y += cr.spin * e * 1.3 * up * lie * (cr.yk || 1);
-      // 地面に入らない: 回した形のいちばん低い所が、足もとより下にならないように持ち上げる(crashLift)。そのうえで、少しはずむ
-      // (前は足もとを中心に回していて、さかさまの間に、頭と肩が道の面より 60cm ほど下へ入った)。空中では持ち上げない(下の、腰を中心に回す)
-      b.g.position.y += crashLift(ph, roll) * (1 - k) + Math.abs(Math.sin(a * Math.PI * 2.5)) * 0.45 * (1 - a);
+      b.g.position.y += crashUp(ph, roll, k, a);
       // 空中では、腰のあたり(0.9m 上)を中心に回る(足もとを中心に回ると、大きくふり回されて見える)
-      if (k > 0.01) {
+      if (k > 0.001) {
         const f = -0.9 * Math.sin(ph) * k;
-        b.g.position.y += 0.9 * (1 - Math.cos(ph)) * k;
         b.g.position.x += Math.cos(b.g.rotation.y) * f;
         b.g.position.z -= Math.sin(b.g.rotation.y) * f;
       }
@@ -4598,18 +4692,26 @@ const Race = (() => {
     // コースへ戻る: 上から降りてきて、小さくはずむ
     if (r.dropT > 0) {
       const u = 1 - r.dropT / 0.7;
-      b.g.position.y += u < 0.6 ? 1.6 * (1 - u / 0.6) * (1 - u / 0.6) : Math.sin(((u - 0.6) / 0.4) * Math.PI) * 0.18;
+      b.g.position.y += u < 0.6 ? (r.dropH || 1.6) * (1 - u / 0.6) * (1 - u / 0.6) : Math.sin(((u - 0.6) / 0.4) * Math.PI) * 0.18;
     }
   }
-  // 転んで回っている自転車+乗り手の、いちばん低い所が、足もとより何m下か(0 以上)。ph: 前転の角度、roll: 横倒しの角度
-  // 形の要所 [前 x, 上 y, 横の半分の幅 z](自転車の向きの座標・m): 後輪・前輪・ペダルの足・ハンドルの はし・肩・背中・ヘルメット
-  const CR_PTS = [[-0.84, 0.34, 0.03], [-0.77, 0.12, 0.03], [-0.6, 0, 0.03], [-0.78, 0.55, 0.03], [0.6, 0, 0.03], [0.9, 0.14, 0.03], [0.98, 0.34, 0.03], [0.94, 0.5, 0.03], [0.05, 0.1, 0.15], [0.45, 1.0, 0.22], [0.25, 1.45, 0.22], [-0.32, 1.17, 0.18], [0.5, 1.6, 0.12], [0.42, 1.86, 0.12], [0.3, 1.91, 0.12], [0.2, 1.8, 0.12]];
-  function crashLift(ph, roll) {
-    // 前転(z のまわりに −ph)のあと、横倒し(x のまわりに roll)。高さ = (−x sin ph + y cos ph) cos roll − 横の幅 × |sin roll|
-    const c = Math.cos(ph), s = Math.sin(ph), cr = Math.cos(roll), sr = Math.abs(Math.sin(roll));
-    let m = 0;
-    for (const [x, y, z] of CR_PTS) m = Math.min(m, (y * c - x * s) * cr - z * sr);
-    return -m;
+  // 転んで回っているとき、足もとを何m 持ち上げるか。ph: 前転の角度、roll: 横倒しの角度、k: 空中(0〜1)、a: 転び始めてからの進み具合(0〜1)
+  // 腰(前 0.1m・上 0.9m)の高さで決める: 立つ・横たわるときは、体が地面に付く高さ(n0)。回っている間は、どの向きでも頭も車輪も地面に入らない高さ(nx)で、
+  // 45度のうちに行き来する。そこへ、ひと山の小さな跳ね(13cm)を足す。
+  // (前は、いちばん低い所が地面に付くように毎コマ持ち上げていたので、下になる所が前輪からヘルメットに変わった瞬間に、上へ 1コマ9cm 突き上げられた)
+  function crashUp(ph, roll, k, a) {
+    const cr = Math.cos(roll), sr = Math.abs(Math.sin(roll)), T = Math.PI * 2, u = Math.min(1, a / 0.65);
+    const n0 = 0.9 * cr + lieLift(cr, sr), nx = Math.max(n0, 1.13 * cr + 0.22 * sr), w = Math.sin(Math.min(Math.PI / 2, Math.abs(ph - Math.round(ph / T) * T) * 2));
+    return n0 + (nx - n0) * (w + (1 - w) * k) + 0.52 * u * (1 - u) * (1 - k) - (0.9 * Math.cos(ph) - 0.1 * Math.sin(ph)) * cr;
+  }
+  // 横倒しにした自転車+乗り手の、いちばん低い所が、足もとより何m下か(0 以上)
+  // 形の要所 [上 y, 横の半分の幅 z](自転車の向きの座標・m): 車輪・ペダルの足・ハンドルの はし・肩・背中・ヘルメット。なめらかに混ぜる(K: 混ぜる強さ)
+  const CR_PTS = [[0, 0.03], [0.12, 0.03], [0.34, 0.03], [0.55, 0.03], [0.1, 0.15], [1.0, 0.22], [1.45, 0.22], [1.17, 0.18], [1.6, 0.12], [1.86, 0.12]];
+  function lieLift(cr, sr) {
+    const K = 28;
+    let a = 0, b = 0;
+    for (const [y, z] of CR_PTS) (a += Math.exp(-K * (y * cr - z * sr))), (b += Math.exp(-K * y));
+    return Math.max(0, Math.log(a / b) / K);
   }
   const bikeOf = (r) => (r.kind === "me" ? C.me : r.kind === "rival" ? C.rival : r.b);
   // 街の車・人・自転車にぶつかった(選手ごと。px,pz: 位置、fx,fz: 進む向き)。車は落車(はね返って転ぶ。車もゆれて止まり、ハザードを点ける)、
@@ -7052,6 +7154,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
     pose,
     side,
     rivalSide,
+    settle,
     frame,
     camKick: () => (on && R[0] && R[0].boostT > 0 ? Math.min(1, R[0].boostT * 2) : 0), // ダッシュの強さ(0〜1)。後ろから追うカメラを少し引くのに使う
     result,

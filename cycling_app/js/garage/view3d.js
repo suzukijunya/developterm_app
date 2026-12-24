@@ -2617,10 +2617,12 @@ const View3D = (() => {
       const grip = (state.build && state.build.pos && state.build.pos.hands) || "hoods";
       const f0 = G0.clone().sub(E).normalize();
       const zs = sd === "R" ? 1 : -1;
-      const hDir = (grip === "drops" ? f0.clone().multiplyScalar(0.55).add(new THREE.Vector3(0.45, -0.1, 0)) : f0.clone()).normalize();
+      // kg: 0 = ブラケット 〜 1 = 下ハン。持ちかえの途中(poseAt の blend)は、その間の向きにする(前は、まん中で向きが切りかわって、手が1コマで2cm 飛んだ)
+      const kg = state.fit.bike.p.hands === "blend" && state.fit.bike.grips && state.fit.bike.grips.blend ? state.fit.bike.grips.blend.k : grip === "drops" ? 1 : 0;
+      const hDir = f0.clone().multiplyScalar(1 - 0.45 * kg).add(new THREE.Vector3(0.45 * kg, -0.1 * kg, 0)).normalize();
       {
         const palm = 0.085 * (sc * rig.height / 1.72);
-        const W = G0.clone().addScaledVector(hDir, -palm).add(new THREE.Vector3(0, grip === "drops" ? 0.012 : 0.02, zs * (grip === "drops" ? 0.012 : 0)));
+        const W = G0.clone().addScaledVector(hDir, -palm).add(new THREE.Vector3(0, 0.02 - 0.008 * kg, zs * 0.012 * kg));
         const L1 = E.distanceTo(S), L2 = G0.distanceTo(E);
         const d = W.clone().sub(S);
         const dist = Math.min(d.length(), L1 + L2 - 0.002);
@@ -4288,7 +4290,7 @@ const View3D = (() => {
       const h = g.hoods, d = g.drops, k = Math.max(0, Math.min(1, drops));
       const pt = {};
       for (const key of Object.keys(h.pt)) pt[key] = h.pt[key] + ((d.pt[key] || 0) - h.pt[key]) * k;
-      g.blend = { pt, z: h.z + (d.z - h.z) * k };
+      g.blend = { pt, z: h.z + (d.z - h.z) * k, k };
       bk.p.hands = "blend";
       state.build.pos = Object.assign({}, state.build.pos, { hands: k > 0.5 ? "drops" : "hoods" });
     }

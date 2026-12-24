@@ -338,7 +338,7 @@ const Overtake = (() => {
     // カメラ: 視野をぐっと広げてから戻す(ズームのパンチ)。少しだけ傾ける
     const cam = ctx.camera, el = ctx.renderer && ctx.renderer.domElement;
     if (st && cam) {
-      const a = st.t / DUR, punch = Math.sin(Math.min(1, a * 2.2) * Math.PI) * (st.lite ? 0.5 : 1);
+      const a = st.t / DUR, punch = (0.5 - 0.5 * Math.cos(Math.min(1, a * 2.2) * Math.PI * 2)) * (st.lite ? 0.5 : 1); // 広がり始めと戻り終わりも、なめらか
       cam.fov += punch * 9;
       cam.updateProjectionMatrix();
       cam.rotateZ(st.roll * punch * (st.lite ? 0.02 : 0.045));

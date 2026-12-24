@@ -4841,6 +4841,15 @@ const City = (() => {
       rideMemo.set(k, v);
       return v;
     }
+    // 道の左の端 L・右の端 R(センターラインから左へ何m。測れない所は null)。車・歩く人の通る位置に使う(Traffic)
+    function edge(along) {
+      const c = ride1(along);
+      if (!c) return null;
+      let L = c.off + (c.W >= 4.5 ? 0.9 : Math.max(0.6, c.W * 0.22)), R = L - c.W;
+      const d = Xing.any() && Xing.dipOf(along);
+      if (d) (L = Math.min(L, d.hi - 1.5)), (R = Math.max(R, d.lo + 1.5)); // アンダーパスの中は、擁壁の内側
+      return { L, R };
+    }
     function ride1(along) {
       const i0 = Math.round(along / STEP);
       for (const w of [3, 6]) {
@@ -6780,6 +6789,7 @@ const City = (() => {
       want,
       update,
       ride,
+      edge,
       forget,
       plantTrees,
       kindAt,
@@ -7212,6 +7222,7 @@ const City = (() => {
   // 届く範囲: 走る線は前後64mまでのデータを見て(rideGap)、その1つずつが、前後24mの点の、そのまた前後24mの道幅から決まる
   function rideChanged(a0, a1) {
     Roads.forget(a0 - 52, a1 + 52);
+    Traffic.forget(a0, a1);
     (a0 -= 124), (a1 += 124);
     cvForget(a0, a1);
     Strip.dirty(a0, a1);
@@ -7221,14 +7232,15 @@ const City = (() => {
 
   // ---------- 街の人(歩行者とほかの自転車の人): 本物の人体モデル ----------
   // ガレージと同じ Microsoft Rocketbox のモデル(MITライセンス)を使う。普段着の "Wood_Male_01"(整備士)と、サイクルウェアの "Sports_Male_01"(乗り手)。
-  // 1人ずつ骨を動かすと重いので、歩く・こぐ動きを数十コマ、頂点の位置として焼き込んでおき、コマの形を差し替えるだけで動かす。
-  // 服の色・帽子・ひげ・髪は、テクスチャを塗り分けた版を作って使い回す。焼き込みと塗り分けは、1コマに少しずつ進める
+  // 歩く・こぐ姿勢の計算は重いので、1周期を 24コマに分けて、骨の行列だけを先に作っておく。描くときは、前後のコマの行列を混ぜる(何コマの画面でも、なめらかに動く)。
+  // (前は、24コマの頂点を全部焼き込んで差し替えていたので、1秒に 24枚ほどのパラパラ絵に見えた。使うメモリーも、いまは ずっと少ない)
+  // 服の色・帽子・ひげ・髪は、テクスチャを塗り分けた版を作って使い回す。コマ作りと塗り分けは、1コマに少しずつ進める
   // 女の人・子ども・お年寄りも、同じ Rocketbox のモデル(MIT)を使う(assets/people/)。男の人の2体がそろってから、あとから読み込んで足していく
   const Crowd = (() => {
     const N_WALK = 24, N_PEDAL = 24, STRIDE = 1.22; // 1周期のコマ数・歩く1周期で進む距離(m)
     let THREE = null, started = false, ready = false, srcM = null, srcR = null, pumping = false;
     const anims = {}, mats = {}, jobs = [], allMats = [];
-    // 足すモデル: h 身長(m)、cm 元のモデルの身長(cm)。kinds: 焼き込む歩き方。mama: ママチャリに乗る
+    // 足すモデル: h 身長(m)、cm 元のモデルの身長(cm)。kinds: 作っておく歩き方。mama: ママチャリに乗る
     const EXTRA = {
       f05: { h: 1.59, cm: 173.6, sex: "f", kinds: ["walk", "phone", "carry", "lead"], mama: true }, // ジャケットとジーンズ
       f02: { h: 1.6, cm: 173.1, sex: "f", kinds: ["walk", "phone", "carry", "lead"], mama: true }, // ブラウスとスカート
@@ -7271,16 +7283,17 @@ const City = (() => {
           srcR = rigOf(gr.scene);
           srcM.tex = { body: mb, head: mh, bodyN: mbn, headN: mhn };
           srcR.tex = { body: rb, head: rh, bodyN: rbn, headN: rhn };
-          plan();
+          const men = plan();
           jobs.push(() => {
             ready = true;
+            men();
             loadExtra(img, glb);
           });
           pump();
         })
         .catch((e) => console.warn("crowd", e && e.message));
     }
-    // 女の人・子ども・お年寄りのモデルを、1体ずつ読み込んで焼き込む(届いた順)
+    // 女の人・子ども・お年寄りのモデルを、1体ずつ読み込んで、コマを作る(届いた順)
     function loadExtra(img, glb) {
       for (const key of Object.keys(EXTRA)) {
         const b = "assets/people/" + key + "/", e = EXTRA[key];
@@ -7292,6 +7305,7 @@ const City = (() => {
             X[key] = { key, e, rg, anims: {}, mats: {}, ready: false };
             planExtra(X[key]);
             jobs.push(() => (X[key].ready = true));
+            planCheer(X[key].anims, X[key].K, [rg], e.old ? ["clap", "wave"] : CHEER, { k: X[key].k, ka: rg.rest.R_Foot.p.y / srcM.rest.R_Foot.p.y });
             pump();
           })
           .catch((er) => console.warn("crowd", key, er && er.message));
@@ -7439,53 +7453,47 @@ const City = (() => {
       }
       rg.P.updateMatrixWorld(true);
     }
-    // ---- 焼き込み: いまの姿勢の頂点(位置と法線)を、+x 前の座標で取り出す ----
-    // vsets: [{ mesh, verts: 使う頂点の番号 }]。返す配列は vsets の順に並べた頂点
-    function skin(vsets, outP, outN) {
-      const tmp = new THREE.Matrix4();
-      let o = 0;
-      for (const vs of vsets) {
-        const sm = vs.mesh;
-        sm.updateMatrixWorld(true);
-        sm.skeleton.update();
-        const bm = sm.skeleton.boneMatrices, nb = sm.skeleton.bones.length;
-        const pre = new THREE.Matrix4().multiplyMatrices(sm.matrixWorld, sm.bindMatrixInverse);
-        const E = new Float32Array(nb * 16);
-        for (let j = 0; j < nb; j++) {
-          tmp.fromArray(bm, j * 16);
-          const M = new THREE.Matrix4().multiplyMatrices(pre, tmp).multiply(sm.bindMatrix);
-          E.set(M.elements, j * 16);
-        }
-        const g = sm.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, J = g.attributes.skinIndex.array, Wa = g.attributes.skinWeight;
-        const W = Wa.array, wk = Wa.normalized ? 1 / (W instanceof Uint8Array ? 255 : W instanceof Uint16Array ? 65535 : 1) : 1;
-        for (const i of vs.verts) {
-          const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], nx = N[i * 3], ny = N[i * 3 + 1], nz = N[i * 3 + 2];
-          let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
-          for (let k = 0; k < 4; k++) {
-            const w = W[i * 4 + k] * wk;
-            if (!w) continue;
-            const e = J[i * 4 + k] * 16;
-            ax += w * (E[e] * x + E[e + 4] * y + E[e + 8] * z + E[e + 12]);
-            ay += w * (E[e + 1] * x + E[e + 5] * y + E[e + 9] * z + E[e + 13]);
-            az += w * (E[e + 2] * x + E[e + 6] * y + E[e + 10] * z + E[e + 14]);
-            bx += w * (E[e] * nx + E[e + 4] * ny + E[e + 8] * nz);
-            by += w * (E[e + 1] * nx + E[e + 5] * ny + E[e + 9] * nz);
-            bz += w * (E[e + 2] * nx + E[e + 6] * ny + E[e + 10] * nz);
-          }
-          const l = Math.hypot(bx, by, bz) || 1;
-          outP[o * 3] = ax;
-          outP[o * 3 + 1] = ay;
-          outP[o * 3 + 2] = az;
-          outN[o * 3] = bx / l;
-          outN[o * 3 + 1] = by / l;
-          outN[o * 3 + 2] = bz / l;
-          o++;
-        }
-      }
+    // ---- 1人ぶんの体: 形(キット)と、混ぜた骨の行列。acc: 体につける小物 ----
+    // K: キット、st: 髪型、ml: 材質
+    function bodyOf(K, st, ml) {
+      const sk = new THREE.Skeleton(K.bones, K.inv);
+      sk.update = () => {}; // 行列は setPose が書く
+      sk.computeBoneTexture();
+      const mesh = new THREE.SkinnedMesh(K.geos[st], ml);
+      mesh.bindMode = "detached"; // 行列は、この人の座標のまま
+      mesh.bind(sk, new THREE.Matrix4());
+      mesh.castShadow = true;
+      return mesh;
+    }
+    // 動き A の f コマ目(小数)の形にする。w: 立ち止まりのコマ(A.n 番目)を混ぜる割合(0〜1)
+    // 前後の4コマを通る曲線(Catmull-Rom)でつなぐ(2コマをまっすぐつなぐと、コマの所で動く速さが急に変わる)
+    function setPose(mesh, acc, A, f, w = 0) {
+      const n = A.n, k = Math.floor(f), t = f - k, F = A.frames, fr = (i) => F[(i + n) % n] || F[0], a = fr(k - 1), b = fr(k), c = fr(k + 1), d = fr(k + 2), e = (w > 0 && F[n]) || b, g = 1 - w;
+      const wa = g * t * (t * (1 - t / 2) - 0.5), wb = g * (1 + t * t * (1.5 * t - 2.5)), wc = g * t * (0.5 + t * (2 - 1.5 * t)), wd = g * t * t * (t - 1) * 0.5;
+      const mix = (o, A, B, C, D, E) => {
+        for (let i = 0; i < A.length; i++) o[i] = A[i] * wa + B[i] * wb + C[i] * wc + D[i] * wd + E[i] * w;
+      };
+      const sk = mesh.skeleton;
+      mix(sk.boneMatrices, a.B, b.B, c.B, d.B, e.B);
+      if (sk.boneTexture) sk.boneTexture.needsUpdate = true;
+      for (const { m, bone } of acc) mix(m.matrix.elements, a.att[bone].elements, b.att[bone].elements, c.att[bone].elements, d.att[bone].elements, e.att[bone].elements), (m.matrixWorldNeedsUpdate = true);
+    }
+    // 街からいなくなった人の、その人だけの物(小物の形・骨の行列の絵)を捨てる
+    function drop(obj) {
+      obj.traverse((o) => {
+        if (o.userData.own) o.geometry.dispose();
+        if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose();
+      });
     }
     // 形の組(キット): 使う部品(材質の名前で選ぶ)から、頂点の組と、髪型ごとの三角形の並びを作る
-    // parts: [{ rg, mat: /正規表現/, slot: 材質の番号, style: 髪型の名前 | null(全部に入る) }]
+    // parts: [{ rg, mat: /正規表現/, slot: 材質の番号, style: 髪型の名前 | null(全部に入る), drop: 除く三角形, move: 頂点の位置を直す(基準の姿勢の座標), two: 表も裏も描く板 }]
     function kit(parts) {
+      // 髪の房・めがねは、同じ場所に表用と裏用の三角形が2枚重なっていて、裏用は頂点の向きがこわれている(黒いすじに見えていた)。両面を描くので、2枚目は使わない
+      const met = new Set();
+      const twin = (p, L) => {
+        const k = L.map((i) => [p.getX(i), p.getY(i), p.getZ(i)].map((q) => q.toFixed(2)).join()).sort().join("|");
+        return met.has(k) || !met.add(k);
+      };
       const vsets = new Map(); // mesh(位置を共有する最初のもの) → { mesh, verts: [], map: Map }
       const byAttr = new Map();
       const styles = {};
@@ -7495,7 +7503,7 @@ const City = (() => {
           if (!pt.mat.test(sm.material.name)) continue;
           const pa = sm.geometry.attributes.position;
           if (!byAttr.has(pa)) {
-            const vs = { mesh: sm, verts: [], map: new Map() };
+            const vs = { mesh: sm, verts: [], map: new Map(), move: pt.move };
             byAttr.set(pa, vs);
             vsets.set(sm, vs);
           }
@@ -7507,6 +7515,7 @@ const City = (() => {
           const list = [];
           for (let k = 0; k < ix.length; k += 3) {
             if (pt.drop && pt.drop(sm, ix[k], ix[k + 1], ix[k + 2])) continue;
+            if (pt.two && twin(pa, [ix[k], ix[k + 1], ix[k + 2]])) continue;
             for (let q = 0; q < 3; q++) {
               const i = ix[k + q];
               if (!vs.map.has(i)) vs.map.set(i, -1), vs.verts.push(i);
@@ -7517,18 +7526,31 @@ const City = (() => {
             (styles[st] = styles[st] || []).push({ vs, list, slot: pt.slot, uvAttr: sm.geometry.attributes.uv });
           }
         }
-      // 頂点の通し番号
-      let o = 0;
-      const sets = [...vsets.values()];
-      const uv = [];
+      // 頂点の通し番号と、値(位置・向き・絵の場所・動かす骨と重み)。骨は、使う物だけに番号をつけ直す
+      const sets = [...vsets.values()], count = sets.reduce((n, vs) => n + vs.verts.length, 0);
+      const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2), si = new Uint16Array(count * 4), sw = new Float32Array(count * 4);
+      const tv = new THREE.Vector3();
+      let o = 0, nb = 0;
       for (const vs of sets) {
-        const U = vs.mesh.geometry.attributes.uv;
-        for (const i of vs.verts) vs.map.set(i, o++), uv.push(U.getX(i), U.getY(i));
+        const at = vs.mesh.geometry.attributes, P = at.position.array, N = at.normal.array, U = at.uv, J = at.skinIndex.array, Wa = at.skinWeight, W = Wa.array, re = new Map();
+        const wk = Wa.normalized ? 1 / (W instanceof Uint8Array ? 255 : W instanceof Uint16Array ? 65535 : 1) : 1;
+        (vs.b0 = nb), (vs.use = []);
+        for (const i of vs.verts) {
+          for (let k = 0; k < 3; k++) (pos[o * 3 + k] = P[i * 3 + k]), (nor[o * 3 + k] = N[i * 3 + k]);
+          if (vs.move) (tv.fromArray(pos, o * 3).applyMatrix4(vs.mesh.matrixWorld), vs.move(tv), tv.applyMatrix4(vs.mv || (vs.mv = vs.mesh.matrixWorld.clone().invert())).toArray(pos, o * 3));
+          (uv[o * 2] = U.getX(i)), (uv[o * 2 + 1] = U.getY(i));
+          for (let k = 0; k < 4; k++) {
+            const w = W[i * 4 + k] * wk, j = J[i * 4 + k];
+            if (!w) continue;
+            if (!re.has(j)) re.set(j, nb++), vs.use.push(j);
+            (si[o * 4 + k] = re.get(j)), (sw[o * 4 + k] = w);
+          }
+          vs.map.set(i, o++);
+        }
       }
-      const count = o;
-      const uvA = new THREE.Float32BufferAttribute(uv, 2);
       // 髪型ごとの三角形(材質の番号ごとにまとめる)
-      const idx = {};
+      const at = { position: new THREE.BufferAttribute(pos, 3), normal: new THREE.BufferAttribute(nor, 3), uv: new THREE.BufferAttribute(uv, 2), skinIndex: new THREE.BufferAttribute(si, 4), skinWeight: new THREE.BufferAttribute(sw, 4) };
+      const geos = {}, ball = new THREE.Sphere(V3(0, 0.95, 0), 1.45); // 体が入る球(画面の外にいるかの判定に使う。頂点の値は、骨で動かす前のものなので、自分で決める)
       const names = Object.keys(styles).filter((s) => s !== "*");
       for (const st of names.length ? names : ["*"]) {
         const ps = (styles["*"] || []).concat(st === "*" ? [] : styles[st]);
@@ -7541,25 +7563,176 @@ const City = (() => {
           if (last && last.slot === p.slot) last.count += arr.length - g0;
           else groups.push({ start: g0, count: arr.length - g0, slot: p.slot });
         }
-        idx[st] = { index: new THREE.BufferAttribute(count > 65535 ? new Uint32Array(arr) : new Uint16Array(arr), 1), groups };
+        const g = (geos[st] = new THREE.BufferGeometry());
+        for (const k in at) g.setAttribute(k, at[k]);
+        g.setIndex(new THREE.BufferAttribute(count > 65535 ? new Uint32Array(arr) : new Uint16Array(arr), 1));
+        for (const gr of groups) g.addGroup(gr.start, gr.count, gr.slot);
+        g.boundingSphere = ball;
       }
-      return { sets, count, uvA, idx, styles: names.length ? names : ["*"] };
+      // (Skeleton に渡す骨は、数だけ合わせた空の物。行列は setPose が直接書く)
+      const none = new THREE.Bone(), one = new THREE.Matrix4();
+      return { sets, nb, geos, bones: new Array(nb).fill(none), inv: new Array(nb).fill(one) };
     }
-    // 1コマ分を焼き込む
+    // ---- かばんと、そのひも ----
+    // ひもは、基準の姿勢の胴を平面で切り、切り口に糸を巻いた形(凸包)にそわせた帯。体と同じ骨で動くので、体がねじれても離れない
+    // K.bag = { side 肩かけかばんを置く所, back 背負うかばんを置く所, sling 肩かけのひもの形, packs 背負うかばんのひも2本の形 }
+    function bagsOf(K, rg, thin) {
+      const g0 = Object.values(K.geos)[0], vs = K.sets[0], m = vs.verts.length, ix = g0.index.array.filter((q, i, a) => a[i - (i % 3)] < m), r = rg.rest;
+      const at = (n) => g0.attributes[n].array, si = at("skinIndex"), sw = at("skinWeight"), MW = vs.mesh.matrixWorld, inv = MW.clone().invert(), nM = new THREE.Matrix3().getNormalMatrix(MW);
+      // 胴の頂点だけを使う(腕・首・頭は除く)。ももの骨は腰の骨として数える(ひもは、脚にはついていかない)
+      const nm = vs.use.map((j) => vs.mesh.skeleton.bones[j].name.replace(/^Bip0\d_/, "")), pel = nm.indexOf("Pelvis");
+      const good = nm.map((q) => /^(Pelvis|Spine\d?|[RL]_(Clavicle|Thigh))$/.test(q)), to = nm.map((q, i) => (/Thigh/.test(q) ? pel : i));
+      const W = new Float32Array(m * 3), Nw = new Float32Array(m * 3), ok = [], on = new Uint8Array(m), v = new THREE.Vector3();
+      for (let i = 0; i < m; i++) {
+        let w = 0;
+        for (let k = 0; k < 4; k++) if (good[si[i * 4 + k]]) w += sw[i * 4 + k];
+        v.fromArray(at("position"), i * 3).applyMatrix4(MW).toArray(W, i * 3);
+        v.fromArray(at("normal"), i * 3).applyMatrix3(nM).normalize().toArray(Nw, i * 3);
+        if (w > 0.6) ok.push(i), (on[i] = 1);
+      }
+      // 条件に合う頂点のうち、f がいちばん大きい所
+      const far = (f, c) => {
+        let b = -1e9, p = V3(0, 0, 0);
+        for (const i of ok) if (c(v.fromArray(W, i * 3)) && f(v) > b) (b = f(v)), p.copy(v);
+        return { b, p };
+      };
+      const h = r.Neck.p.y / 1.445, zs = Math.abs(r.L_UpperArm.p.z), top = (z) => far((p) => p.y, (p) => Math.abs(p.z - z) < 0.014 * h && Math.abs(p.x + 0.02 * h) < 0.05 * h).b;
+      // 平面(点 P・向き N)で切った輪を帯にする。more: ひもの両はし(かばんの角。この間は、かばんに隠れるので作らない)、wd: 幅、tk: 厚み、low: これより下の体は使わない
+      const loop = (P, N, more, wd, tk, low = 0) => {
+        const E1 = new THREE.Vector3().crossVectors(Math.abs(N.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0), N).normalize(), E2 = new THREE.Vector3().crossVectors(N, E1);
+        const d = new Float32Array(m), q = more.map((p) => [v.copy(p).sub(P).dot(E1), v.dot(E2)]), a = V3(0, 0, 0), b = V3(0, 0, 0), gap = new THREE.Line3(...more);
+        for (const i of ok) d[i] = v.fromArray(W, i * 3).sub(P).dot(N);
+        for (let k = 0; k < ix.length; k += 3) {
+          if ([0, 1, 2].some((e) => !on[ix[k + e]] || W[ix[k + e] * 3 + 1] < low)) continue;
+          for (let e = 0; e < 3; e++) {
+            const i = ix[k + e], j = ix[k + ((e + 1) % 3)];
+            if (d[i] * d[j] < 0) a.fromArray(W, i * 3).lerp(b.fromArray(W, j * 3), d[i] / (d[i] - d[j])).sub(P), q.push([a.dot(E1), a.dot(E2)]);
+          }
+        }
+        q.sort((s, t) => s[0] - t[0] || s[1] - t[1]);
+        const half = (L) => {
+          const H = [];
+          for (const p of L) {
+            for (let n; (n = H.length) > 1 && (H[n - 1][0] - H[n - 2][0]) * (p[1] - H[n - 2][1]) - (H[n - 1][1] - H[n - 2][1]) * (p[0] - H[n - 2][0]) <= 0; ) H.pop();
+            H.push(p);
+          }
+          return H.slice(0, -1);
+        };
+        const H = half(q).concat(half(q.slice().reverse())), at2 = (p) => P.clone().addScaledVector(E1, p[0]).addScaledVector(E2, p[1]);
+        // 同じ間隔の点にする
+        let L = 0;
+        const seg = H.map((p, i) => ((p = [p, H[(i + 1) % H.length]]), (L += p[2] = Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1])), p));
+        const n = Math.round(L / 0.016), C = [];
+        for (let i = 0, k = 0, s0 = 0; i < n; i++) {
+          const s = (i / n) * L;
+          while (s0 + seg[k][2] < s) s0 += seg[k++][2];
+          const [p0, p1, l] = seg[k], t = (s - s0) / l;
+          C.push({ p: at2([p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t]) });
+        }
+        // 角をならす
+        for (let k = 0; k < 3; k++) C.map((c, i) => c.p.clone().multiplyScalar(2).add(C[(i + 1) % n].p).add(C[(i + n - 1) % n].p).multiplyScalar(0.25)).forEach((p, i) => (C[i].p = p));
+        // 向き(体の面の向きに合わせる)と、骨の重み(近い頂点5つの平均)
+        C.forEach((c, i) => {
+          c.t = C[(i + 1) % n].p.clone().sub(C[(i + n - 1) % n].p).normalize();
+          const near = [], o = new THREE.Vector3().crossVectors(c.t, N), bn = V3(0, 0, 0), w = new Map();
+          for (const j of ok) {
+            const D = (W[j * 3] - c.p.x) ** 2 + (W[j * 3 + 1] - c.p.y) ** 2 + (W[j * 3 + 2] - c.p.z) ** 2;
+            if (near.length < 5 || D < near[4][0]) near.push([D, j]), near.sort((s, t) => s[0] - t[0]), near.length > 5 && near.pop();
+          }
+          for (const [D, j] of near) {
+            const e = 1 / (D + 1e-4);
+            bn.addScaledVector(v.fromArray(Nw, j * 3), e);
+            for (let k = 0; k < 4; k++) if (sw[j * 4 + k] && good[si[j * 4 + k]]) w.set(to[si[j * 4 + k]], (w.get(to[si[j * 4 + k]]) || 0) + e * sw[j * 4 + k]);
+          }
+          const lie = near[0][0] < 0.0004 ? 0.65 : 0;
+          c.n = o.multiplyScalar(1 - lie).addScaledVector(bn.normalize(), lie);
+          c.w = [...w].sort((s, t) => t[1] - s[1]).slice(0, 4);
+        });
+        const nn = C.map((c, i) => [-2, -1, 0, 1, 2].reduce((s, k) => s.add(C[(i + k + n) % n].n), V3(0, 0, 0)));
+        C.forEach((c, i) => ((c.n = nn[i].addScaledVector(c.t, -nn[i].dot(c.t)).normalize()), (c.b = new THREE.Vector3().crossVectors(c.n, c.t)), (c.on = v.copy(c.p).sub(gap.closestPointToPoint(c.p, true, a)).length() > 0.004)));
+        // 切れ目のすぐあとから並べる
+        const s0 = Math.max(0, C.findIndex((c, i) => c.on && !C[(i + n - 1) % n].on)), run = [];
+        for (let i = 0; i < n && C[(s0 + i) % n].on; i++) run.push(C[(s0 + i) % n]);
+        // 上の面と、左右のふち
+        const o = { p: [], n: [], j: [], w: [], x: [] };
+        for (const [u0, h0, u1, h1, nx] of [[-1, 1, 1, 1, 0], [-1, 0, -1, 1, -1], [1, 1, 1, 0, 1]])
+          run.forEach((c, i) => {
+            const b0 = o.p.length / 3;
+            for (const [u, hh] of [[u0, h0], [u1, h1]]) {
+              o.p.push(...v.copy(c.p).addScaledVector(c.b, (u * wd) / 2).addScaledVector(c.n, hh ? 0.004 + tk : -0.006).applyMatrix4(inv).toArray());
+              o.n.push(...v.copy(nx ? c.b : c.n).multiplyScalar(nx || 1).transformDirection(inv).toArray());
+              const T = c.w.reduce((s, q) => s + q[1], 0);
+              for (let k = 0; k < 4; k++) o.j.push(c.w[k] ? c.w[k][0] : 0), o.w.push(c.w[k] ? c.w[k][1] / T : 0);
+            }
+            if (i + 1 < run.length) o.x.push(b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3);
+          });
+        return o;
+      };
+      const geo = (L) => {
+        const g = new THREE.BufferGeometry(), x = [];
+        let n = 0;
+        for (const o of L) (x.push(...o.x.map((i) => i + n)), (n += o.p.length / 3));
+        const put = (k, a, c) => g.setAttribute(k, new THREE.BufferAttribute(a, c));
+        put("position", new Float32Array(L.flatMap((o) => o.p)), 3), put("normal", new Float32Array(L.flatMap((o) => o.n)), 3);
+        put("skinIndex", new Uint16Array(L.flatMap((o) => o.j)), 4), put("skinWeight", new Float32Array(L.flatMap((o) => o.w)), 4);
+        g.setIndex(x);
+        g.boundingSphere = g0.boundingSphere;
+        return g;
+      };
+      const R = rg.side.R, M = () => new THREE.Matrix4(), B = (K.bag = { h }), L = [];
+      // リュック: 肩の高さ yt・背中の位置 x0・ひもの位置(肩で z0、わきの下 ya で za)
+      const z0 = 0.62 * zs, yt = top(z0), ya = yt - 0.36 * h;
+      let x0 = 0, za = 0;
+      const pack = (sd) => {
+        const zAt = (y) => sd * (z0 + ((za - z0) * (yt - y)) / (yt - ya)), pt = (y, d) => V3(x0 - d, y, zAt(y));
+        L.push(loop(V3(0, yt, sd * z0), new THREE.Vector3().crossVectors(V3(1, 0, 0), V3(0, ya - yt, sd * (za - z0))).normalize(), [pt(yt - 0.14 * h, 0.045), pt(yt - 0.4 * h, -0.004)], 0.042 * h, 0.009, ya - 0.01 * h));
+      };
+      // 重いので3つに分けて返す(1つずつ別のコマで行う)
+      return [
+        // 肩かけ: 右の腰の後ろに置き、ひもは左の肩へ。胸と背中をななめに通る
+        () => {
+          const u = V3(-0.72, 0, 0.69 * R).normalize(), eh = new THREE.Vector3().crossVectors(V3(0, 1, 0), u), yb = r.R_Thigh.p.y - 0.005 * h;
+          const hip = far((p) => p.dot(u), (p) => Math.abs(p.y - yb) < 0.09 * h), c0 = eh.clone().multiplyScalar(hip.p.dot(eh)).addScaledVector(u, hip.b + 0.03 * h).setY(yb);
+          B.side = M().makeBasis(eh, V3(0, 1, 0), u).setPosition(c0).multiply(M().makeScale(h, h, h));
+          const zA = -R * 0.6 * zs, A = V3(-0.02 * h, top(zA), zA), c1 = V3(-0.11, 0.08, 0).applyMatrix4(B.side), c2 = V3(0.11, 0.08, 0).applyMatrix4(B.side);
+          B.sling = geo([loop(A, new THREE.Vector3().crossVectors(c1.clone().sub(A), c2.clone().sub(A)).normalize(), [c1, c2], (thin ? 0.013 : 0.024) * h, 0.002)]);
+        },
+        // 背負うかばん: ひも2本は、肩からわきの下を通って、かばんの下へ
+        () => {
+          x0 = -far((p) => -p.x, (p) => Math.abs(p.z) < 0.1 * h && p.y < yt - 0.08 * h && p.y > yt - 0.42 * h).b;
+          B.back = M().compose(V3(x0, yt - 0.07 * h, 0), new THREE.Quaternion(), V3(h, h, h));
+          za = far((p) => Math.abs(p.z), (p) => Math.abs(p.y - ya) < 0.03 * h && Math.abs(p.x) < 0.06 * h).b + 0.002;
+          pack(1);
+        },
+        () => (pack(-1), (B.packs = geo(L))),
+      ];
+    }
+    // かばんとひもを、その人に付ける。kind: "side" 肩かけ / "pack" リュック / "ran" ランドセル
+    // (ひもの材質にも、白い1点の絵を付ける。絵がないと、影の描き方がもう1種類いることになり、その人が出た瞬間に作られて引っかかる)
+    const bandM = {};
+    let dot = null;
+    function bandMat(c) {
+      if (!dot) (dot = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)).needsUpdate = true;
+      return bandM[c] || (bandM[c] = new THREE.MeshStandardMaterial({ map: dot, color: new THREE.Color(c).convertSRGBToLinear(), roughness: 0.75, metalness: 0 }));
+    }
+    function wear(K, mesh, add, kind, c) {
+      add(kind === "side" ? P.shoulder(c, K) : kind === "pack" ? P.backpack(c, K) : P.randoseru(c, K), kind === "ran" ? P.mat.shiny : null);
+      const m = new THREE.SkinnedMesh(kind === "side" ? K.bag.sling : K.bag.packs, bandMat(kind === "ran" ? c : 0x1a1a1c));
+      m.bindMode = "detached";
+      m.bind(mesh.skeleton, new THREE.Matrix4());
+      m.castShadow = true;
+      mesh.parent.add(m);
+    }
+    // 1コマ分の姿勢を計算して、骨の行列(元の頂点 → +x が前の座標)と、小物をつける所の行列を取り出す
     function bakeFrame(K, rgs, poseFn, fi) {
       for (const rg of rgs) poseFn(rg, fi);
-      const P = new Float32Array(K.count * 3), Nn = new Float32Array(K.count * 3);
-      skin(K.sets, P, Nn);
-      const pa = new THREE.BufferAttribute(P, 3), na = new THREE.BufferAttribute(Nn, 3);
-      const geos = {};
-      for (const st of K.styles) {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute("position", pa);
-        g.setAttribute("normal", na);
-        g.setAttribute("uv", K.uvA);
-        g.setIndex(K.idx[st].index);
-        for (const gr of K.idx[st].groups) g.addGroup(gr.start, gr.count, gr.slot);
-        geos[st] = g;
+      const B = new Float32Array(K.nb * 16), M = new THREE.Matrix4(), pre = new THREE.Matrix4();
+      for (const vs of K.sets) {
+        const sm = vs.mesh;
+        sm.updateMatrixWorld(true);
+        sm.skeleton.update();
+        pre.multiplyMatrices(sm.matrixWorld, sm.bindMatrixInverse);
+        vs.use.forEach((j, q) => M.fromArray(sm.skeleton.boneMatrices, j * 16).premultiply(pre).multiply(sm.bindMatrix).toArray(B, (vs.b0 + q) * 16));
       }
       // 小物を付ける骨の位置と向き(基準の姿勢から、いまの姿勢へ動かす行列)
       const rg = rgs[0], att = {};
@@ -7574,7 +7747,7 @@ const City = (() => {
         const n = wp(rg, "Head").add(V3(0.1, 0.08, 0)).sub(pp).normalize(), up = V3(0, 1, 0).addScaledVector(n, -n.y).normalize(), x = new THREE.Vector3().crossVectors(up, n);
         att.L_Phone = new THREE.Matrix4().makeBasis(x, up, n).setPosition(pp);
       }
-      return { geos, att };
+      return { B, att };
     }
     // ---- 動き ----
     // 歩く: 周期 ph(0〜1)の、片足の足首の位置と、つま先の上がり
@@ -7664,6 +7837,44 @@ const City = (() => {
         }
         pose(rg, o);
       };
+    }
+    // 道ばたの人の動き: clap 拍手 / wave 片手を振る / jump 両手を上げて跳ねる / give 袋を前に差し出す(補給所)
+    // 1周期 N_CHEER コマ。N_CHEER 番目は、ふつうに立つ形
+    const N_CHEER = 12, CHEER = ["clap", "wave", "jump"];
+    function cheerPose(kind, opt = {}) {
+      const k = opt.k || 1, ka = opt.ka || k, still = walkPose("walk", opt);
+      return (rg, fi) => {
+        if (fi >= N_CHEER) return still(rg, N_WALK);
+        const a = (fi / N_CHEER) * Math.PI * 2, sn = Math.sin(a), cs = Math.cos(a), sy = rg.rest.L_UpperArm.p.y, sz = Math.abs(rg.rest.L_UpperArm.p.z), jump = kind === "jump";
+        // up: 足が地面から離れる高さ、dip: ひざを曲げて沈む深さ
+        const up = jump ? 0.12 * k * Math.max(0, sn) : 0, dip = k * (jump ? 0.08 * Math.max(0, -sn) : kind === "give" ? 0.006 * (1 + sn) : 0.012 * (1 + Math.cos(2 * a))), y = up - dip;
+        const feet = {}, hands = {}, o = { lean: 0.05, yaw: 0, feet, hands, neck: 0.02, head: -0.06 };
+        for (const sd of ["R", "L"]) {
+          const zs = rg.side[sd];
+          feet[sd] = { A: V3((sd === "R" ? 0.02 : -0.03) * k, 0.097 * ka + up, zs * 0.1 * k), p: -0.6 * Math.min(1, up / (0.06 * k)), yaw: -zs * 0.14 };
+          if (kind === "clap") {
+            const w = 0.5 - 0.5 * Math.cos(2 * a); // 開きぐあい
+            hands[sd] = { W: V3((0.27 - 0.03 * w) * k, sy + y + (-0.17 + 0.02 * w) * k, zs * (0.04 + 0.13 * w) * k), pole: V3(-0.2, -1, zs * 0.9), hdir: V3(0.5, 0.85, zs * (0.45 * w - 0.12)).normalize(), grip: 0.12 };
+          } else if (jump) hands[sd] = { W: V3((0.1 + 0.05 * cs) * k, sy + y + (0.3 + 0.13 * sn) * k, zs * (sz + (0.1 - 0.03 * sn) * k)), pole: V3(-0.1, -0.5, zs), hdir: V3(0.05, 1, zs * 0.12).normalize(), grip: 1 };
+          else hands[sd] = { swing: 0.12 + 0.05 * sn, bend: 0.45, grip: 0.4 };
+        }
+        if (kind === "wave") {
+          hands.R = { W: V3(0.1 * k, sy + y + 0.4 * k, rg.side.R * (sz + (0.08 + 0.17 * sn) * k)), pole: V3(-0.2, -0.4, rg.side.R), hdir: V3(0.12, 1, rg.side.R * (0.1 + 0.55 * Math.sin(a - 0.5))).normalize(), grip: 0.1 };
+          (o.yaw = 0.04 * sn), (o.look = 0.03 * sn);
+        } else if (kind === "give") {
+          hands.R = { W: V3(0.42 * k, sy + y + (-0.03 + 0.012 * sn) * k, rg.side.R * (sz * 0.6 + 0.01 * k * cs)), pole: V3(-0.2, -1, rg.side.R * 0.6), hdir: V3(1, -0.1, 0).normalize(), grip: 1 };
+          o.lean = 0.12;
+        } else if (jump) (o.lean = 0.02 + 0.09 * Math.max(0, -sn)), (o.head = -0.12);
+        o.hip = V3(-0.02 * k * (dip / (0.08 * k)), rg.rest.R_Thigh.p.y - 0.03 * k + y, 0);
+        pose(rg, o);
+      };
+    }
+    function planCheer(anims, K, rgs, kinds, opt) {
+      for (const kind of kinds) {
+        const fr = { frames: [], n: N_CHEER, kit: K }, fn = cheerPose(kind, opt);
+        for (let i = 0; i <= N_CHEER; i++) jobs.push(() => fr.frames.push(bakeFrame(K, rgs, fn, i)));
+        jobs.push(() => (anims[kind] = fr)); // 全部できてから使えるようにする
+      }
     }
     // 自転車の子ども用の座席に座る姿勢(後ろの荷台の上)。腰の位置は、立った時と同じ高さ(置く時に下げる)
     function sitPose(rg, k) {
@@ -7773,7 +7984,7 @@ const City = (() => {
     // 普段着の頭(帽子つき): { cap 帽子の色, shave ひげを剃る }
     function capHead(o) {
       const S = 512, cv = canvasOf(srcM.tex.head, S), D = cv.d;
-      const cap = (u, v) => v < 0.215 || (v > 0.72 && u > 0.28) || (v > 0.86 && u > 0.2);
+      const cap = (u, v) => v < 0.215 || (v > 0.712 && u > Math.max(0.19, 0.278 - (v - 0.715) * 0.8)); // (左の下のふちは、となりの目の絵にかからないように斜め)
       recolor(D, S, (u, v) => (cap(u, v) ? 1 : 0), o.cap, 0.55, 1.1);
       if (o.shave) {
         // あごひげと口ひげを、まわりの肌の色で消す
@@ -7867,11 +8078,9 @@ const City = (() => {
       const mk = (parts) => merge(parts);
       const cl = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ vertexColors: true, roughness: 0.7, metalness: 0 }, o || {}));
       const P = {};
-      // リュック(背中)
-      P.backpack = (c) => ({ bone: "Spine2", geo: mk([{ geo: rb(0.15, 0.4, 0.3, 0.05), m: M4(-0.2, 1.19, 0), c }, { geo: rb(0.05, 0.16, 0.24, 0.03), m: M4(-0.29, 1.12, 0), c }, ...[-1, 1].map((s) => ({ geo: rb(0.02, 0.36, 0.035, 0.008), m: M4(-0.105, 1.24, s * 0.1, 0, 0, -0.12), c: 0x18191b }))]) });
-      // 肩かけかばん(腰の横) と ひも(胸)
-      P.shoulder = (c) => ({ bone: "Pelvis", geo: mk([{ geo: rb(0.26, 0.2, 0.07, 0.02), m: M4(0.02, 0.86, 0.19), c }]) });
-      P.strap = () => ({ bone: "Spine2", geo: mk([{ geo: new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0.02, 0.95, 0.17], [0.1, 1.1, 0.08], [0.125, 1.27, -0.04], [0.07, 1.42, -0.12], [-0.02, 1.47, -0.13], [-0.11, 1.4, -0.11], [-0.14, 1.25, -0.02], [-0.11, 1.08, 0.1], [-0.02, 0.95, 0.17]].map((q) => V3(...q))), 40, 0.007, 5, false), c: 0x1a1a1c }]) });
+      // 背負う物・肩かけは、体の形(K.bag)に合わせて置く。原点は、背中(腰)の面
+      P.backpack = (c, K) => ({ bone: "Spine2", fit: true, geo: mk([{ geo: rb(0.15, 0.4, 0.3, 0.05), m: M4(-0.063, -0.2, 0), c }, { geo: rb(0.05, 0.16, 0.24, 0.03), m: M4(-0.153, -0.27, 0), c }, { geo: new THREE.TorusGeometry(0.028, 0.006, 5, 10, Math.PI), m: M4(-0.045, -0.005, 0, 0, Math.PI / 2, 0), c: 0x18191b }]).applyMatrix4(K.bag.back) });
+      P.shoulder = (c, K) => ({ bone: "Pelvis", fit: true, geo: mk([{ geo: rb(0.26, 0.2, 0.07, 0.02), c }, { geo: rb(0.264, 0.125, 0.012, 0.005), m: M4(0, 0.036, 0.034), c: new THREE.Color(c).multiplyScalar(0.8).getHex() }, { geo: rb(0.034, 0.03, 0.008, 0.003), m: M4(0, -0.02, 0.041), c: 0xb8a878 }]).applyMatrix4(K.bag.side) });
       // 手提げ(買い物袋・紙袋・トート)。手の位置から下へ
       P.bag = (c, kind) => ({ bone: "R_Grip", geo: mk(kind === "paper" ? [{ geo: rb(0.26, 0.3, 0.11, 0.004), m: M4(0, -0.2, 0), c }, { geo: new THREE.TorusGeometry(0.045, 0.004, 4, 10, Math.PI), m: M4(0, -0.05, 0), c: 0x6a5030 }] : kind === "tote" ? [{ geo: rb(0.32, 0.3, 0.05, 0.01), m: M4(0, -0.28, 0, 0, 0.3, 0), c }, { geo: new THREE.TorusGeometry(0.08, 0.008, 4, 10, Math.PI), m: M4(0, -0.13, 0, 0, 0.3, 0), c }] : [{ geo: new THREE.SphereGeometry(0.13, 10, 8), m: M4(0, -0.24, 0, 0, 0, 0, 0.95, 1.2, 0.6), c }, { geo: new THREE.SphereGeometry(0.06, 8, 6), m: M4(0.0, -0.06, 0, 0, 0, 0, 0.5, 1.2, 0.5), c }]) });
       // 傘(閉じて、先を下に)
@@ -7885,7 +8094,7 @@ const City = (() => {
       // 杖(右手から地面まで。len: 手の高さ)
       P.cane = (len, c) => ({ bone: "R_Grip", geo: mk([{ geo: new THREE.CylinderGeometry(0.011, 0.009, len, 8), m: M4(0.02, -len / 2 + 0.02, 0), c }, { geo: new THREE.TorusGeometry(0.04, 0.011, 6, 12, Math.PI), m: M4(-0.02, 0.02, 0), c }, { geo: new THREE.CylinderGeometry(0.013, 0.013, 0.03, 8), m: M4(0.02, -len + 0.035, 0), c: 0x1a1a1a }]) });
       // ランドセル(背中。四角くて、ふたが丸い)
-      P.randoseru = (c) => ({ bone: "Spine2", geo: mk([{ geo: rb(0.19, 0.36, 0.3, 0.05), m: M4(-0.215, 1.2, 0), c }, { geo: rb(0.03, 0.3, 0.3, 0.02), m: M4(-0.12, 1.26, 0, 0, 0, -0.05), c }, ...[-1, 1].map((s) => ({ geo: rb(0.02, 0.36, 0.04, 0.008), m: M4(-0.105, 1.24, s * 0.1, 0, 0, -0.12), c }))]) });
+      P.randoseru = (c, K) => ({ bone: "Spine2", fit: true, geo: mk([{ geo: rb(0.19, 0.36, 0.3, 0.05), m: M4(-0.085, -0.19, 0), c }, { geo: rb(0.03, 0.3, 0.3, 0.02), m: M4(0.002, -0.14, 0), c }]).applyMatrix4(K.bag.back) });
       // 通学の黄色い帽子(頭。つばつき)
       P.kidhat = (c) => ({ bone: "Head", geo: mk([{ geo: new THREE.SphereGeometry(0.128, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), m: M4(-0.008, 1.63, 0, 0, 0, 0.08, 1.12, 0.9, 0.98), c }, { geo: new THREE.CylinderGeometry(0.2, 0.2, 0.008, 20, 1, false, Math.PI * 0.1, Math.PI * 0.8), m: M4(0.0, 1.63, 0, 0, 0, 0.12, 0.85, 1, 0.82), c }]) });
       P.mat = { cloth: cl(), shiny: cl(0, { roughness: 0.35 }) };
@@ -8033,18 +8242,19 @@ const City = (() => {
     function plan() {
       const rgM = srcM, rgR = srcR;
       // 頭の組み合わせ: cap(整備士の頭・帽子)と hair(乗り手の頭・髪)
-      // 乗り手の頭は、首の下(ジャージのえり)まで続いている。普段着の体に付けるときは、えりの三角形を除く(シャツから肌が透けないように)
-      const hc = canvasOf(srcR.tex.head, 256), hd = hc.d.data;
-      const dark = (uv, i) => {
-        const x = Math.min(255, Math.max(0, (uv.getX(i) * 256) | 0)), y = Math.min(255, Math.max(0, ((1 - uv.getY(i)) * 256) | 0)), j = (y * 256 + x) * 4;
-        return (hd[j] + hd[j + 1] + hd[j + 2]) / 3 < 55 && !(uv.getX(i) < 0.37 && 1 - uv.getY(i) > 0.6) && 1 - uv.getY(i) > 0.5;
-      };
-      const collar = (sm, a, b, c) => { const uv = sm.geometry.attributes.uv; return dark(uv, a) || dark(uv, b) || dark(uv, c); };
       // 整備士の体の首の上の部分(帽子の頭の内側に隠れていた所)は、髪の頭のときは除く
       const yW = (sm, i) => new THREE.Vector3().fromBufferAttribute(sm.geometry.attributes.position, i).applyMatrix4(sm.matrixWorld).y;
       const neckTop = (sm, a, b, c) => Math.min(yW(sm, a), yW(sm, b), yW(sm, c)) > 1.49;
+      // 乗り手の頭は、首の下(ジャージのえり)まで続いている。普段着の体に付けるときは、えりを首の太さまで細くして、シャツの中へ入れる
+      // (えりを除くと、あごの下とシャツの間に穴があいて、向こうが見えていた)
+      const deep = (sm, a, b, c) => Math.max(yW(sm, a), yW(sm, b), yW(sm, c)) < 1.385;
+      const slim = (p) => {
+        const x = p.x + 0.02, r = Math.hypot(x, p.z), k = 0.0595 + (0.0155 * x) / r;
+        if (p.y < 1.462 && r > k) (p.x = (x * k) / r - 0.02), (p.z *= k / r);
+      };
       rgM.P.updateMatrixWorld(true);
-      const KA = kit([{ rg: rgM, mat: /body/, slot: 0, style: "cap" }, { rg: rgM, mat: /body/, slot: 0, style: "hair", drop: neckTop }, { rg: rgM, mat: /head/, slot: 1, style: "cap" }, { rg: rgR, mat: /head/, slot: 3, style: "hair", drop: collar }]);
+      const KA = kit([{ rg: rgM, mat: /body/, slot: 0, style: "cap" }, { rg: rgM, mat: /body/, slot: 0, style: "hair", drop: neckTop }, { rg: rgM, mat: /head/, slot: 1, style: "cap" }, { rg: rgR, mat: /head/, slot: 3, style: "hair", drop: deep, move: slim }]);
+      jobs.push(() => jobs.unshift(...bagsOf(KA, rgM)));
       const KB = kit([{ rg: rgR, mat: /body/, slot: 2 }, { rg: rgR, mat: /head/, slot: 3 }]);
       // 骨組みは2体とも同じなので、両方に同じ姿勢をつけて焼く
       const both = [rgM, rgR];
@@ -8093,6 +8303,7 @@ const City = (() => {
       mats.sport = [];
       for (const j of [0x1a1b1e, 0x1f4fa0, 0xb81c24, 0xf0f0f0, 0x1d7a4a, 0xe8a020]) jobs.push(() => mats.sport.push(material(sportBody({ jersey: j }), srcR.tex.bodyN, 0.6)));
       jobs.push(() => (P = props()));
+      return () => planCheer(anims, KA, both, [...CHEER, "give"]);
     }
     // ---- 女の人・子ども・お年寄り ----
     // 服の組み合わせ(top 上着、bot ズボン・スカート、shoe 靴。null はもとのまま)。o: もとの服のまま
@@ -8157,7 +8368,7 @@ const City = (() => {
       f02: [null, 0x15110f, 0x4a3324],
       bf3: [null, 0x120f0d, 0x3d2b20],
       bf2: [0xb8b6b2, 0x8e8c88, 0xd8d6d0, 0x4a3a2e],
-      m03: [null, 0xc8c6c0, 0x6e6c68],
+      m03: [null], // 地肌の透ける白髪は、塗ると まだらになるので、もとのまま
       cm1: [0x151210, 0x2a1f17],
       cf1: [0x14110f, 0x2c2118, 0x3a2a1e],
     };
@@ -8175,10 +8386,11 @@ const City = (() => {
       const rg = x.rg, e = x.e, T = rg.tex, key = x.key;
       for (const t of [T.body, T.head, T.hair, T.glasses]) if (t) (t.encoding = THREE.sRGBEncoding), (t.anisotropy = 4);
       rg.P.updateMatrixWorld(true);
-      const K = kit([{ rg, mat: /body/, slot: 0 }, { rg, mat: /head/, slot: 1 }, { rg, mat: /opacity/, slot: 2 }, { rg, mat: /glasses/, slot: 3 }]);
+      const K = kit([{ rg, mat: /body/, slot: 0 }, { rg, mat: /head/, slot: 1 }, { rg, mat: /opacity/, slot: 2, two: true }, { rg, mat: /glasses/, slot: 3, two: true }]);
+      jobs.push(() => jobs.unshift(...bagsOf(K, rg, e.sex === "f")));
       // 脚の長さの比(歩幅・足の大きさを合わせる)
       const k = (rg.leg[0] + rg.leg[1]) / (srcM.leg[0] + srcM.leg[1]);
-      x.k = k;
+      (x.k = k), (x.K = K);
       for (const kind of e.kinds) {
         let hold = null;
         if (kind === "lead") hold = [PAIR.P[0], PAIR.P[1], rg.side.R * PAIR.P[2]];
@@ -8339,7 +8551,7 @@ const City = (() => {
     }
     // ---- 1人を出す ----
     // 男の人の歩行者: { obj, step(dt, v) }
-    function pedMan(rnd, force) {
+    function pedMan(rnd, force, mv = gaitOf) {
       const pick = (a) => a[Math.floor(rnd() * a.length) % a.length];
       const r = rnd();
       const kind = force || (r < 0.16 ? "phone" : r < 0.36 ? "carry" : "walk");
@@ -8351,8 +8563,7 @@ const City = (() => {
       if (!ml[1]) ml[1] = ml[0];
       const st = hair ? "hair" : "cap";
       const g = new THREE.Group();
-      const mesh = new THREE.Mesh(A.frames[0].geos[st], ml);
-      mesh.castShadow = true;
+      const mesh = bodyOf(A.kit, st, ml);
       g.add(mesh);
       const acc = [];
       const add = (pr, mat) => {
@@ -8368,32 +8579,29 @@ const City = (() => {
         const k = rnd();
         add(k < 0.35 ? P.bag(0xf4f4f0, "plastic") : k < 0.65 ? P.bag(0xb08a5a, "paper") : k < 0.85 ? P.bag(pick([0x2a2c30, 0x6a5a48, 0xc8c0b0]), "tote") : P.umbrella(pick([0x1a1b1f, 0x2a3a5a, 0x7a1c22, 0xe0e0e0])));
       }
-      const b2 = rnd();
-      if (b2 < (body.tag === "student" ? 0.7 : 0.25)) add(P.backpack(pick([0x1c1d20, 0x2a3550, 0x3a3a3a, 0x6a3a2a])));
-      else if (b2 < 0.45 && body.tag !== "student") (add(P.shoulder(pick([0x4a3424, 0x1c1c1e, 0x8a7a5a]))), add(P.strap()));
+      if (kind === "give") add(P.bag(pick([0xf4f4f0, 0xe8b830, 0x2f6fd0]), "tote"));
+      const b2 = kind === "give" ? 1 : rnd();
+      if (b2 < (body.tag === "student" ? 0.7 : 0.25)) wear(A.kit, mesh, add, "pack", pick([0x1c1d20, 0x2a3550, 0x3a3a3a, 0x6a3a2a]));
+      else if (b2 < 0.45 && body.tag !== "student") wear(A.kit, mesh, add, "side", pick([0x4a3424, 0x1c1c1e, 0x8a7a5a]));
       if (rnd() < 0.12) add(P.mask());
       // 体つき(身長と、肩幅・胴の厚み)
       const tall = 0.94 + rnd() * 0.1, wide = 0.95 + rnd() * 0.1;
       g.scale.set(tall * wide, tall, tall * wide);
-      let ph = rnd();
-      const set = (fr) => {
-        mesh.geometry = fr.geos[st];
-        for (const a of acc) {
-          const M = fr.att[a.bone];
-          a.m.matrix.copy(M);
-          a.m.matrixWorldNeedsUpdate = true;
-        }
-      };
-      set(A.frames[Math.floor(ph * A.n)]);
+      const gait = mv((f, w) => setPose(mesh, acc, A, f, w), A.n, STRIDE * tall, rnd());
       g.userData.size = [0.75, 0.75];
       g.userData.crowd = true;
-      return {
-        obj: g,
-        step(dt, v) {
-          if (v < 0.15) return set(A.frames[A.n]); // 立ち止まる
-          ph = (ph + (v * dt) / (STRIDE * tall)) % 1;
-          set(A.frames[Math.floor(ph * A.n) % A.n]);
-        },
+      return { obj: g, step: gait };
+    }
+    // 歩く・立ち止まる(1人ぶん)。set(f, w): f コマ目(小数)・立ち姿の割合 w の形にする。stride: 1周期で進む距離、ph: はじめの足の位置(0〜1)
+    // 止まるとき・歩き出すときは、歩く形と立つ形の間を 0.3秒ほどでつなぐ(前は、1コマで切りかわっていた)
+    function gaitOf(set, n, stride, ph) {
+      let w = null;
+      set(ph * n, 0);
+      return (dt, v) => {
+        const go = v < 0.15 ? 1 : 0;
+        w = w == null ? go : go ? Math.min(1, w + dt / 0.3) : Math.max(0, w - dt / 0.3);
+        if (!go) ph = (ph + (v * dt) / stride) % 1;
+        set(ph * n, w * w * (3 - 2 * w));
       };
     }
     // 女の人・子ども・お年寄りの1人分(形と材質と小物)。kind: 焼き込んだ歩き方。o: { tag 服の種類, look 服の番号, hair 髪の番号 }
@@ -8405,8 +8613,7 @@ const City = (() => {
       const hr = o.hair != null ? x.mats.hair[o.hair % x.mats.hair.length] : pick(x.mats.hair);
       const ml = [body.m, hr.head, hr.card || body.m, hr.glasses || body.m];
       const g = new THREE.Group();
-      const mesh = new THREE.Mesh(A.frames[0].geos["*"], ml);
-      mesh.castShadow = true;
+      const mesh = bodyOf(A.kit, "*", ml);
       g.add(mesh);
       const acc = [];
       // 小物は男の人の大きさで作ってあるので、この人の体に合わせる(頭の物は頭の位置へ)
@@ -8415,7 +8622,7 @@ const City = (() => {
       const add = (pr, mat) => {
         const geo = pr.geo;
         if (pr.bone === "Head") geo.applyMatrix4(new THREE.Matrix4().makeTranslation(hp1.x, hp1.y, hp1.z).multiply(new THREE.Matrix4().makeScale(hk, hk, hk)).multiply(new THREE.Matrix4().makeTranslation(-hp0.x, -hp0.y, -hp0.z)));
-        else if (!/Grip|Phone/.test(pr.bone)) geo.applyMatrix4(new THREE.Matrix4().makeScale(sp, sp, sp * (x.e.sex === "f" ? 0.92 : 1)));
+        else if (!pr.fit && !/Grip|Phone/.test(pr.bone)) geo.applyMatrix4(new THREE.Matrix4().makeScale(sp, sp, sp * (x.e.sex === "f" ? 0.92 : 1)));
         const m = new THREE.Mesh(geo, mat || P.mat.cloth);
         m.userData.own = true;
         m.matrixAutoUpdate = false;
@@ -8423,37 +8630,54 @@ const City = (() => {
         g.add(m);
         acc.push({ m, bone: pr.bone });
       };
-      const set = (fr) => {
-        mesh.geometry = fr.geos["*"];
-        for (const a of acc) a.m.matrix.copy(fr.att[a.bone]), (a.m.matrixWorldNeedsUpdate = true);
-      };
-      return { g, mesh, acc, A, body, add, set, pick };
+      const set = (f, w) => setPose(mesh, acc, A, f, w);
+      return { g, mesh, acc, A, body, add, wear: (kd, c) => wear(A.kit, mesh, add, kd, c), set, pick };
     }
     // 歩く1人(または手をつないだ親子)を動かす。parts: [{ f: figure, tall }]
     function walker(parts, vk, size) {
       const G = new THREE.Group();
-      const ph = parts.map(() => 0);
-      parts.forEach((p, i) => {
-        G.add(p.f.g);
-        ph[i] = p.ph;
-        p.f.set(p.f.A.frames[Math.floor(ph[i] * p.f.A.n) % p.f.A.n]);
-      });
+      const gait = parts.map((p) => (G.add(p.f.g), gaitOf(p.f.set, p.f.A.n, p.f.A.stride * p.tall, p.ph)));
       G.userData.size = size;
       G.userData.crowd = true;
       return {
         obj: G,
         vk,
         step(dt, v) {
-          parts.forEach((p, i) => {
-            const A = p.f.A;
-            if (v < 0.15) return p.f.set(A.frames[A.n]); // 立ち止まる
-            ph[i] = (ph[i] + (v * dt) / (A.stride * p.tall)) % 1;
-            p.f.set(A.frames[Math.floor(ph[i] * A.n) % A.n]);
-          });
+          for (const g of gait) g(dt, v);
         },
       };
     }
     const xr = (...ks) => ks.map((k) => X[k]).filter((x) => x && x.ready);
+    // その場の動き(1秒に hz 回)。step(dt, on): on = 1 の間だけ動き、0 ならふつうに立つ(0.5秒でつなぐ)
+    const cheerOf = (hz) => (set, n, _, ph) => {
+      let w = 1;
+      set(ph * n, 1);
+      return (dt, on) => {
+        const w0 = w;
+        w = Math.min(1, Math.max(0, w + (on ? -dt : dt) / 0.5));
+        if (w === 1 && w0 === 1) return;
+        ph = (ph + dt * hz) % 1;
+        set(ph * n, w * w * (3 - 2 * w));
+      };
+    };
+    // 道ばたで応援する人(force: "give" なら補給所の係の人、"f05/jump" なら人と動きを決める)。まだ用意できていなければ null
+    function fan(rnd, force) {
+      if (!ready || !anims.give) return null;
+      if (force === "give") return pedMan(rnd, force, cheerOf(0.45));
+      const pick = (a) => a[Math.floor(rnd() * a.length) % a.length], r = rnd(), [who, kd] = force ? force.split("/") : [];
+      const L = (who ? xr(who) : r < 0.42 ? [] : xr(...(r < 0.68 ? ["f05", "f02", "bf3"] : r < 0.88 ? ["cm1", "cf1"] : ["bf2", "m03"]))).filter((x) => x.anims.wave), x = L.length ? pick(L) : null;
+      let kind = kd || pick(x && x.e.old ? ["clap", "wave"] : ["clap", "clap", "wave", "jump", "jump"]);
+      if (x && !x.anims[kind]) kind = "wave";
+      const mv = cheerOf({ clap: 1.5, wave: 1.15, jump: 1.75 }[kind] * (0.88 + rnd() * 0.24));
+      if (!x) return pedMan(rnd, kind, mv);
+      const f = figure(x, kind, rnd, { tag: ["casual", "kid", "student"] }), b = rnd(), g = new THREE.Group();
+      if (b < 0.4) f.wear(b < 0.2 ? "side" : "pack", pick([0x1c1d20, 0x2a3550, 0x8a7a5a, 0x6a2a2a]));
+      f.g.scale.setScalar(x.e.kid ? 0.84 + rnd() * 0.28 : 0.95 + rnd() * 0.08);
+      g.add(f.g);
+      g.userData.size = [0.75, 0.75];
+      g.userData.crowd = true;
+      return { obj: g, step: mv(f.set, N_CHEER, 0, rnd()) };
+    }
     // 歩行者: { obj, step(dt, v), vk 歩く速さの倍率 }。まだ用意できていなければ null
     // 東京の街の人: 男の人(通勤・学生・買い物)、女の人、中高生、親子、小学生、お年寄り
     // force: 男の人の歩き方("walk" など)、または "who/kind"(例 "f05/phone"、"pair/f02/cm1"、"m03/oldR")
@@ -8477,8 +8701,8 @@ const City = (() => {
         f2.g.scale.setScalar(PAIR.ks);
         f2.g.position.z = mx.rg.side.R * PAIR.dz;
         if (rnd() < 0.4) f2.add(P.kidhat(0xf0d030));
-        if (rnd() < 0.5) f1.add(P.shoulder(pick([0x4a3424, 0x1c1c1e, 0x8a7a5a, 0xc8b8a0]))), f1.add(P.strap());
-        else if (rnd() < 0.5) f1.add(P.backpack(pick([0x1c1d20, 0x3a3a3a, 0x6a5a48])));
+        if (rnd() < 0.5) f1.wear("side", pick([0x4a3424, 0x1c1c1e, 0x8a7a5a, 0xc8b8a0]));
+        else if (rnd() < 0.5) f1.wear("pack", pick([0x1c1d20, 0x3a3a3a, 0x6a5a48]));
         return walker([{ f: f1, tall: 1, ph: rnd() }, { f: f2, tall: PAIR.ks, ph: rnd() }], 0.82, [0.8, 1.4]);
       }
       let x, f, tall, vk = 1;
@@ -8491,8 +8715,8 @@ const City = (() => {
         if (kind === "oldR") {
           if (rnd() < 0.6) f.add(P.cane(f.A.gripY + 0.01, pick([0x3a2a1e, 0x2a2a2c, 0x5a4a3a])), P.mat.shiny);
           else f.add(P.bag(pick([0xf4f4f0, 0xe8e4dc, 0x4a5a6a, 0x6a5a48]), pick(["plastic", "tote"])));
-        } else if (rnd() < 0.35) f.add(P.backpack(pick([0x3a4a3a, 0x2a3550, 0x5a4a3a])));
-        else if (rnd() < 0.4) f.add(P.shoulder(pick([0x4a3424, 0x2c2c2e]))), f.add(P.strap());
+        } else if (rnd() < 0.35) f.wear("pack", pick([0x3a4a3a, 0x2a3550, 0x5a4a3a]));
+        else if (rnd() < 0.4) f.wear("side", pick([0x4a3424, 0x2c2c2e]));
         if (rnd() < 0.25) f.add(P.mask());
         tall = 0.96 + rnd() * 0.06;
         vk = 0.62 + rnd() * 0.12;
@@ -8504,11 +8728,11 @@ const City = (() => {
         f = figure(x, "walk", rnd, { tag: teen ? ["student"] : ["kid", "student"] });
         if (teen) {
           tall = 1.05 + rnd() * 0.08; // 150〜160cm
-          if (rnd() < 0.75) f.add(P.backpack(pick([0x1c1d20, 0x2a3550, 0x3a3a3a, 0x24242a])));
-          else f.add(P.shoulder(pick([0x1c1d20, 0x2a3550]))), f.add(P.strap());
+          if (rnd() < 0.75) f.wear("pack", pick([0x1c1d20, 0x2a3550, 0x3a3a3a, 0x24242a]));
+          else f.wear("side", pick([0x1c1d20, 0x2a3550]));
         } else {
           tall = 0.84 + rnd() * 0.08; // 120〜130cm
-          f.add(P.randoseru(pick([0x1a1a1c, 0x8a1c22, 0x5a2a22, 0x2a3a5a, 0xb05a7a])), P.mat.shiny);
+          f.wear("ran", pick([0x1a1a1c, 0x8a1c22, 0x5a2a22, 0x2a3a5a, 0xb05a7a]));
           if (rnd() < 0.5) f.add(P.kidhat(0xf0d030));
         }
       } else {
@@ -8524,8 +8748,8 @@ const City = (() => {
           f.add(q < 0.35 ? P.bag(0xf4f4f0, "plastic") : q < 0.6 ? P.bag(pick([0xb08a5a, 0xe8e0d0]), "paper") : q < 0.85 ? P.bag(pick([0x2a2c30, 0x6a5a48, 0xc8c0b0, 0x8a2a30]), "tote") : P.umbrella(pick([0x1a1b1f, 0x7a1c22, 0xe0e0e0, 0x5a6a8a])));
         }
         const b2 = rnd();
-        if (b2 < 0.5) f.add(P.shoulder(pick([0x4a3424, 0x1c1c1e, 0x8a7a5a, 0xc8b8a0, 0x6a2a2a]))), f.add(P.strap());
-        else if (b2 < 0.62) f.add(P.backpack(pick([0x1c1d20, 0x3a3a3a, 0x6a5a48])));
+        if (b2 < 0.5) f.wear("side", pick([0x4a3424, 0x1c1c1e, 0x8a7a5a, 0xc8b8a0, 0x6a2a2a]));
+        else if (b2 < 0.62) f.wear("pack", pick([0x1c1d20, 0x3a3a3a, 0x6a5a48]));
         if (rnd() < 0.15) f.add(P.mask());
         tall = 0.95 + rnd() * 0.08;
       }
@@ -8558,7 +8782,7 @@ const City = (() => {
       const pedals = [1, -1].map(() => new THREE.Mesh(A.pedalG, bikeMat()));
       g.add(frame, ...wheels, crank, ...pedals);
       // 乗る人
-      let st, ml;
+      let st, ml, pack = 0;
       const acc = [];
       const add = (pr, mat) => {
         const m = new THREE.Mesh(pr.geo, mat || P.mat.cloth);
@@ -8577,7 +8801,7 @@ const City = (() => {
         const body = pick(mats.body.filter((b) => (type === "cross" ? b.tag !== "student" : true)));
         st = rnd() < 0.65 ? "hair" : "cap";
         ml = [body.m, pick(mats.cap), body.m, pick(mats.hair)];
-        if (body.tag === "student" || rnd() < 0.2) add(P.backpack(pick([0x1c1d20, 0x2a3550, 0x3a3a3a])));
+        if (body.tag === "student" || rnd() < 0.2) pack = pick([0x1c1d20, 0x2a3550, 0x3a3a3a]);
         if (type === "cross" && rnd() < 0.3) add(P.helmet(pick([0xf2f2f2, 0x1a1b1e])), P.mat.shiny);
       }
       if (type === "mama" && rnd() < 0.6) {
@@ -8602,26 +8826,25 @@ const City = (() => {
           g.add(new THREE.Mesh(A.seatG, bikeMat()));
           const kx = pick(kids), kf = figure(kx, "sit", rnd, { tag: ["kid"] }), ks = 0.72;
           kf.add(P.helmet(pick([0xf2f2f2, 0xe86a8a, 0x5a9ad8, 0xf0c020])), P.mat.shiny);
-          kf.set(kf.A.frames[0]);
+          kf.set(0, 0);
           kf.g.scale.setScalar(ks);
           kf.g.position.set(d.rear - 0.1, d.R + 0.44 + 0.085 + 0.065 - kx.rg.rest.R_Thigh.p.y * ks, 0);
           g.add(kf.g);
         }
       } else {
-        mesh = new THREE.Mesh(A.frames[0].geos[st], ml);
+        mesh = bodyOf(A.kit, st, ml);
         g.add(mesh);
+        if (pack) wear(A.kit, mesh, add, "pack", pack);
       }
       g.traverse((o) => o.isMesh && (o.castShadow = true));
       let th = rnd() * Math.PI * 2;
       const set = () => {
-        const k = Math.round((th / (Math.PI * 2)) * A.n) % A.n, fr = A.frames[k], a = (k / A.n) * Math.PI * 2;
-        mesh.geometry = fr.geos[st];
-        crank.rotation.z = -a;
+        setPose(mesh, acc, A, (th / (Math.PI * 2)) * A.n);
+        crank.rotation.z = -th;
         pedals.forEach((p, i) => {
-          const aa = a + (i ? Math.PI : 0);
+          const aa = th + (i ? Math.PI : 0);
           p.position.set(d.bb[0] + Math.sin(aa) * d.crank, d.bb[1] + Math.cos(aa) * d.crank, (i ? -1 : 1) * 0.1);
         });
-        for (const x of acc) x.m.matrix.copy(fr.att[x.bone]), (x.m.matrixWorldNeedsUpdate = true);
       };
       set();
       g.userData.size = [1.9, 0.8];
@@ -8650,11 +8873,11 @@ const City = (() => {
       THREE = T();
       const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
       t.needsUpdate = true;
-      const L = [material(t, t, 0.8), cardMaterial(t), glassMaterial(t), new THREE.MeshStandardMaterial({ vertexColors: true })];
+      const L = [material(t, t, 0.8), cardMaterial(t), glassMaterial(t), bandMat(0x1a1a1c), new THREE.MeshStandardMaterial({ vertexColors: true })];
       allMats.length -= 2; // (見本は、夜の明るさの調整に入れない)
-      return L.map((m) => [m, "m"]);
+      return L.map((m, i) => [m, i < 4 ? "s" : "m"]);
     }
-    return { load, ped, cyclist, setNight, samples, ready: () => ready, _anims: anims, _X: X, _extra: () => Object.keys(X).filter((k) => X[k].ready), _jobs: () => jobs.length, _flush: () => { while (jobs.length) jobs.shift()(); ready = true; } };
+    return { load, ped, fan, cyclist, drop, setNight, samples, ready: () => ready, _anims: anims, _X: X, _extra: () => Object.keys(X).filter((k) => X[k].ready), _jobs: () => jobs.length, _flush: () => { while (jobs.length) jobs.shift()(); ready = true; } };
   })();
 
   // ---------- 地面の形: 川・池(護岸と水面)・公園(芝生・柵・植え込み・園路・木)・駐車場・地上の線路・校庭 ----------
@@ -11639,9 +11862,46 @@ const City = (() => {
       list.push(e);
       return e;
     }
-    // 道幅から、その種類の通る位置(センターラインから左へ何m。+が左)
-    function laneOff(e, r) {
-      const W = r ? r.W : 4, L = r ? r.off + (W >= 4.5 ? 0.9 : Math.max(0.6, W * 0.22)) : 2; // 左端までの距離
+    // 車・人が通る道の、左の端 L と幅 W(m)。もとの値は4mごとで、交差点では横の道のぶんまで広がったり、測れなかったりする。
+    // 前後16m の中でいちばん内側の端を使い、それを前後12m でならす(走る線の rideAt と同じ考え方)。どこも測れていなければ null
+    // (前は、4mごとの値をそのまま使っていて、交差点の近くで、車が1コマで10m以上 横へ瞬間移動していた。人も、歩道と道の端の間を飛び移った)
+    const edgeRaw = new Map(), edgeIn = new Map();
+    // 道幅の値が a0〜a1(m)で変わったら、その前後の覚えた値を捨てる(rideChanged が呼ぶ)
+    function forget(a0, a1) {
+      for (const [m, g] of [[edgeRaw, 7], [edgeIn, 11]]) for (const k of m.keys()) if (k >= a0 / 4 - g && k <= a1 / 4 + g) m.delete(k);
+    }
+    function edgeAt(k) {
+      let v = edgeIn.get(k);
+      if (v !== undefined) return v;
+      let L = 1e9, R = -1e9;
+      for (let i = k - 4; i <= k + 4; i++) {
+        let q = edgeRaw.get(i);
+        if (q === undefined) edgeRaw.set(i, (q = Roads.edge(i * 4)));
+        if (q) (L = Math.min(L, q.L)), (R = Math.max(R, q.R));
+      }
+      if (L > 1e8) v = null;
+      else {
+        if (L - R < 2.5) (v = (L + R) / 2), (L = v + 1.25), (R = v - 1.25); // 左右がずれている所でも、2.5m はあける
+        v = { L, R };
+      }
+      if (edgeIn.size > 3000) edgeRaw.clear(), edgeIn.clear();
+      edgeIn.set(k, v);
+      return v;
+    }
+    function roadAt(along, out) {
+      const f = along / 4, i0 = Math.floor(f);
+      let w = 0, L = 0, R = 0;
+      for (let i = i0 - 2; i <= i0 + 3; i++) {
+        const q = edgeAt(i), k = 1 - Math.abs(i - f) / 3;
+        if (q && k > 0) (w += k), (L += q.L * k), (R += q.R * k);
+      }
+      if (!(w > 0)) return null;
+      (out.L = L / w), (out.W = (L - R) / w);
+      return out;
+    }
+    // その種類の通る位置(センターラインから左へ何m。+が左)。q: roadAt の値。ro: 自転車の走る線(rideAt)
+    function laneOff(e, q, ro) {
+      const W = q ? q.W : 4, L = q ? q.L : 2; // 左端までの距離
       if (e.kind === "car") {
         if (W < 5.5) return e.dir > 0 ? L - W / 2 + 0.2 : L - W / 2 - 0.6; // 狭い道は真ん中あたりを通る
         const lanes = Math.max(1, Math.floor(W / 2 / 3));
@@ -11650,7 +11910,32 @@ const City = (() => {
       }
       // 広い道は歩道、狭い道は道の端。向こうから来る人は少し外側を歩く(すれ違う人が重ならないように)
       if (e.kind === "ped") return W >= 5.5 ? L + (e.dir > 0 ? 1.25 : 1.95) + e.lane * 0.6 : L - 0.2 - e.lane * 0.15 - (e.dir > 0 ? 0 : 0.5);
-      return (r ? r.off : 0) + (e.lane - 0.5) * 0.4; // ほかの自転車も左端
+      return ro + (e.lane - 0.5) * 0.4; // ほかの自転車も左端
+    }
+    const rideOff = (along) => {
+      const o = rideAt(along);
+      return o ? o.off : 0;
+    };
+    // e の横の位置(e.off: センターラインから左へ何m)を1コマ進める。e.bo: 車線の位置(ばねで追う)、e.sh・e.wk: よける分。
+    // 横へは、前へ進んでいる分だけ動く(止まったまま 横へすべらない)
+    const Q = {};
+    function placeOff(e, dt, v, ro, block) {
+      const q = roadAt(e.along, Q), T = q || e.bo == null ? laneOff(e, q, ro) : e.bT; // 測れていない所(交差点の中など)では、前の車線のまま まっすぐ
+      e.bT = T;
+      e.W = q ? q.W : e.W || 4;
+      e.L = q ? q.L : e.L == null ? 2 : e.L;
+      if (e.bo == null) (e.bo = T), (e.bv = 0);
+      else if (e.kind === "bike") e.bo = T; // 走る線は、もうなめらか
+      else {
+        const car = e.kind === "car", h = dt * Math.min(1, v / (car ? 3 : 0.8)), w = car ? 2 : 1.5, d = e.bo - T, m = (e.bv + w * d) * h, f = Math.exp(-w * h);
+        (e.bo = T + (d + m) * f), (e.bv = (e.bv - w * m) * f);
+      }
+      const hs = dt * Math.min(1, v / 2);
+      ease2(e, "sh", e.shift || 0, 7, hs);
+      if (e.wk == null) (e.wk = e.wkA = block); // 出てきたばかりの車は、はじめから よけた位置
+      else ease2(e, "wk", block, 6, hs);
+      e.off = e.bo + e.sh + e.wk;
+      e.sd = ro - e.off; // 自転車の走る線から右へ何m(レースの当たり・よける計算が使う。sideOf)
     }
     function update(dt) {
       const s = sim;
@@ -11681,40 +11966,31 @@ const City = (() => {
           // 前の車(同じ車線)との間をあける: 7mより近づいたら止まる(信号待ちで重ならないように)
           let ahead = null;
           for (const o of list) if (o !== e && o.kind === "car" && o.dir > 0 && o.along > e.along && o.along - e.along < 14 && (!ahead || o.along < ahead.along)) ahead = o;
-          if (ahead) {
-            const gap = ahead.along - e.along;
-            v = gap < 7 ? 0 : Math.min(v, (ahead.cv || 0) + (gap - 7) * 0.9);
-          }
+          if (ahead) v = Math.min(v, Math.max(0, (ahead.cv || 0) + (ahead.along - e.along - 7) * 0.9)); // (前は、7m を切ると その場で止まり、また走り出すのをくり返して、ガクガクした)
         }
         // 車は自転車(自分)をひかない: 後ろから来た車は、横に1m以上あけて追い越す。あけられない狭い道では、後ろについて走る。
         // 前を走る車に自分が追いついたら、車のほうが先へ逃げる
-        let r = Roads.ride(e.along), off = laneOff(e, r);
+        let ro = rideOff(e.along), acc = e.kind === "car" ? 3 : e.kind === "ped" ? 1.6 : 2;
+        if (e.off == null) placeOff(e, 0, e.v, ro, raceOn() && e.dir > 0 && e.kind !== "ped" ? blockOf(e, ro) : 0);
+        const base = e.bo;
         if (e.kind === "car" && e.dir > 0) {
           const rel0 = e.along - s.along, half = (e.obj.userData.size ? e.obj.userData.size[1] / 1.5 : 1.75) / 2;
-          const myOff0 = (r ? r.off : 0) - (s.dodge || 0), need = half + 0.3 + 1.0; // 車の半分 + 自分の半分 + あける幅
+          const myOff0 = ro - (s.dodge || 0), need = half + 0.3 + 1.0; // 車の半分 + 自分の半分 + あける幅
           // レース・モードでは、後ろで待つ車は12mあける(カメラに車がかぶらないように。スタートの列の後ろでも)
           const gapB = raceOn() ? 12 : 7;
           if (rel0 > -gapB - 7 && rel0 < 7) {
-            const W = r ? r.W : 4, Lf = r ? r.off + (W >= 4.5 ? 0.9 : Math.max(0.6, W * 0.22)) : 2;
-            const minOff = Lf - W + half + 0.15; // 道の右端いっぱい
-            const want = Math.min(off, myOff0 - need);
-            if (want >= minOff) e.shift = (e.shift || 0) + (want - off - (e.shift || 0)) * Math.min(1, dt * 3);
-            else {
+            const minOff = e.L - e.W + half + 0.15; // 道の右端いっぱい
+            const want = Math.min(base, myOff0 - need);
+            e.shift = Math.max(Math.min(base, minOff), want) - base; // (なめらかに動かすのは placeOff)
+            if (want < minOff) {
               // よけきれない: 追い越さない
-              e.shift = (e.shift || 0) + (Math.max(minOff, want) - off - (e.shift || 0)) * Math.min(1, dt * 3);
               if (rel0 < 0) v = Math.min(v, rel0 > -gapB ? Math.max(0, s.v - 0.5) : s.v + 2);
-              else v = Math.max(v, s.v + 2);
+              else (v = Math.max(v, s.v + 2)), (acc = 9);
             }
-          } else e.shift = (e.shift || 0) * Math.max(0, 1 - dt * 1.5);
-          off += e.shift || 0;
+          } else e.shift = 0;
         }
         // レース: 工事の車線規制(js/race.js)でふさがった左の端を、同じ向きの車・自転車は右へよけて通る(シティデュエルでは何もしない)
-        if (raceOn() && e.dir > 0 && (e.kind === "car" || e.kind === "bike")) {
-          const b = Math.max(Race.block(e.along - 3), Race.block(e.along + 3), Race.block(e.along + 12), Race.block(e.along + 24)), half = e.kind === "car" ? (e.obj.userData.size ? e.obj.userData.size[1] / 1.5 : 1.75) / 2 : 0.35;
-          const sd = (r ? r.off : 0) - off, need = b > -50 ? Math.max(0, b + half + 0.45 - sd) : 0;
-          e.wk = e.wk == null ? -need : e.wk + (-need - e.wk) * Math.min(1, dt * 2.8); // 出てきたばかりの車は、はじめから よけた位置
-          off += e.wk;
-        } else if (e.wk) e.wk = 0;
+        const block = raceOn() && e.dir > 0 && e.kind !== "ped" ? blockOf(e, ro) : 0;
         // 信号: 車・人・ほかの自転車も、赤と(止まれる)黄色では停止線で止まる
         if (e.dir > 0) v = Math.min(v, Signals.limit(e.along, now, v));
         else
@@ -11729,36 +12005,56 @@ const City = (() => {
         v = Math.min(v, Trains.limit(e.along, e.dir, v));
         if (e.raceHold > now) v = 0; // レース: 選手とぶつかった車・人は、少しの間その場で止まる
         // 向こうから来る車どうしも、前の車との間をあける
-        if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 7) v = 0;
+        if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 14) v = Math.min(v, Math.max(0, (o.cv || 0) + (e.along - o.along - 7) * 0.9));
         // レース: 選手には、入っていかない(ゴールして流している・止まっている選手の手前で待つ。遅い選手を 後ろから通り抜けない。出してよい速さは js/race.js の yieldV)
         if (raceOn() && Race.yieldV) {
           const sz = e.kind === "car" && e.obj.userData.size;
-          v = Math.min(v, Race.yieldV(e.along, (r ? r.off : 0) - off, e.dir, e.kind === "car" ? (sz ? sz[1] / 3 : 0.85) : 0.3, e.kind === "car" ? (sz ? sz[0] / 2.5 : 1.9) : 0.4));
+          v = Math.min(v, Race.yieldV(e.along, e.sd, e.dir, e.kind === "car" ? (sz ? sz[1] / 3 : 0.85) : 0.3, e.kind === "car" ? (sz ? sz[0] / 2.5 : 1.9) : 0.4));
         }
         // 人・自転車: すぐ前で止まっている人(同じ向き・同じ線)には、入っていかない(信号や、選手の手前で待つ人どうしが、1か所に重ならないように)
         if (e.kind !== "car" && v > 0)
           for (const o of list) {
             if (o === e || o.kind === "car" || o.dir !== e.dir || (o.cv || 0) > 0.2) continue;
             const d = (o.along - e.along) * e.dir;
-            if (d <= 0 || d > 0.9 || Math.abs(laneOff(o, Roads.ride(o.along)) + (o.wk || 0) - off) > 0.45) continue;
+            if (d <= 0 || d > 0.9 || Math.abs((o.off == null ? 99 : o.off) - e.off) > 0.45) continue;
             v = 0;
             break;
           }
+        // 速さは、すぐには変わらない(前は、1コマで止まり、1コマで全速になっていた)。止まる強さは、選手や前の車の手前で止まりきれるだけ強い。
+        // 選手とぶつかったとき(raceHold)は、その場で止まる
+        {
+          const v0 = e.cv == null ? v : e.cv, stop = e.raceHold > now;
+          const v1 = stop ? 0 : v > v0 ? Math.min(v, v0 + acc * dt) : Math.max(v, v0 - (e.kind === "car" ? 25 : 8) * dt);
+          if (v < v0 - 0.02 - dt || (v < 0.3 && v1 < 0.5)) e.brkT = now + 0.25; // ブレーキの灯り(すぐに ちらつかないように、少し残す)
+          v = v1;
+        }
         e.cv = v;
         if (e.kind !== "car") Crowd.setNight(timeMode === "night" ? 0.14 : timeMode === "dusk" ? 0.06 : 0);
         if (e.kind === "car") {
           if (e.lamps === undefined) e.lamps = e.obj.children.filter((o) => o.userData.brake || o.userData.beam);
           const night = timeMode !== "day";
-          for (const o of e.lamps) o.visible = o.userData.brake ? v < e.v * 0.6 : night;
+          for (const o of e.lamps) o.visible = o.userData.brake ? e.brkT > now : night;
         }
         e.along += e.dir * v * dt;
-        r = Roads.ride(e.along);
+        ro = rideOff(e.along);
+        const off0 = e.off;
+        placeOff(e, dt, v, ro, block);
+        const off = e.off;
         // 角を丸めた線(自分と同じ線)から横へずらした所。車・自転車は角をなめらかに曲がる
         // 道(ルート)の終わりより先は、終わりの向きのまま まっすぐ進む・まっすぐ来る(前は、終わりの1点に 車や人が重なって たまった。
         // レースでは、ゴールの先を流して走るので、道の終わりが目に入る)
         const p = lane(e.along, off), ex = Math.max(0, e.along - route.length), x = p.x + p.tx * ex, z = p.z + p.tz * ex;
-        e.obj.position.set(x, H(x, z) + (e.kind === "ped" && W5(r) ? 0.17 : 0), z);
-        e.obj.rotation.y = -Math.atan2(p.tz, p.tx) + (e.dir < 0 ? Math.PI : 0);
+        // 歩く人の高さ: 歩道の上(道の左の端より外)なら 17cm 上。上り下りは 0.2秒ほどで
+        if (e.kind === "ped") {
+          const hy = e.W >= 5.5 ? 0.17 * Math.max(0, Math.min(1, (off - e.L - 0.1) / 0.5)) : 0;
+          e.hy = e.hy == null ? hy : e.hy + (hy - e.hy) * (1 - Math.exp(-dt * 9));
+        }
+        e.obj.position.set(x, H(x, z) + (e.hy || 0), z);
+        // 向き: 実際に動いている向き(車線を変えるときは、少しななめを向く)。ばねで、なめらかに
+        {
+          const vf = Math.max(e.kind === "ped" ? 0.8 : 3, v) * e.dir, od = dt > 0 ? (off - off0) / dt : 0;
+          e.obj.rotation.y = -angSpring(e.yw || (e.yw = {}), Math.atan2(p.tz * vf - p.tx * od, p.tx * vf + p.tz * od), e.kind === "ped" ? 6 : 10, dt);
+        }
         if (e.obj.userData.step) e.obj.userData.step(dt, v);
         else if (e.kind === "ped") {
           const ph = (now * 6 + e.lane * 10) % (Math.PI * 2);
@@ -11771,7 +12067,7 @@ const City = (() => {
         } else if (e.kind === "bike") e.obj.userData.pose(dt * 7, (v * dt) / 0.34);
         // 自分との位置関係
         const rel = e.along - s.along;
-        const myOff = r ? r.off : 0;
+        const myOff = ro;
         if (!aft && e.rel0 != null && Math.sign(rel) !== Math.sign(e.rel0) && Math.abs(rel) < 20) {
           const gap = Math.abs(off - myOff) - e.w / 2 - 0.35;
           if (e.kind === "car" && e.dir > 0 && rel > 0 && gap < 1.1) pop("ヒヤリ!", 300, "warn");
@@ -11783,7 +12079,7 @@ const City = (() => {
         e.rel0 = rel;
         if (rel < -80 || rel > 300) {
           scene.remove(e.obj);
-          e.obj.traverse((o) => o.userData.own && o.geometry.dispose()); // 小物の形は、その人だけのもの
+          Crowd.drop(e.obj); // 小物の形などは、その人だけのもの
           list.splice(i, 1);
         }
       }
@@ -11797,7 +12093,11 @@ const City = (() => {
       el.className = "ct-lane" + (back || front ? " warn" : "");
       $("ct-score").innerHTML = `<b>${score.toLocaleString()}</b><small>抜いた人 ${passed}</small>`;
     }
-    const W5 = (r) => r && r.W >= 5.5;
+    // レース: 工事の車線規制をよけて、右へ寄る幅(マイナス)
+    function blockOf(e, ro) {
+      const b = Math.max(Race.block(e.along - 3), Race.block(e.along + 3), Race.block(e.along + 12), Race.block(e.along + 24)), half = e.kind === "car" ? (e.obj.userData.size ? e.obj.userData.size[1] / 1.5 : 1.75) / 2 : 0.35;
+      return b > -50 ? -Math.max(0, b + half + 0.45 - (ro - ((e.bo == null ? laneOff(e, roadAt(e.along, Q), ro) : e.bo) + (e.sh || 0)))) : 0;
+    }
     // 画面の真ん中に、得点の小さな文字を浮かべる
     function pop(text, pts, cls = "") {
       // レース・モードでは、得点の表示は出さない(ヒヤリは、小さなダッシュになる)
@@ -11818,7 +12118,7 @@ const City = (() => {
         if (e.kind === "car") continue;
         const rel = e.along - along;
         if (rel < -2 || rel > 8) continue;
-        const off = laneOff(e, Roads.ride(e.along));
+        const off = e.off == null ? laneOff(e, roadAt(e.along, Q), rideOff(e.along)) : e.off;
         // 相手の右側を、肩と肩で約0.55m あけて通る(自分の半分の幅 0.25m)。off は大きいほど左。
         // 歩道を歩く人など、もう十分はなれている相手(off - my が大きい)は、よけない
         const need = e.w / 2 + 0.8 - (off - my);
@@ -11828,10 +12128,11 @@ const City = (() => {
     }
     // レース用: 車・人の横の位置(自転車の走る線から右へ何m。riderPos の side と同じ向き)
     const sideOf = (e) => {
-      const r = Roads.ride(e.along);
-      return (r ? r.off : 0) - (laneOff(e, r) + (e.shift || 0) + (e.wk || 0));
+      if (e.sd != null) return e.sd;
+      const ro = rideOff(e.along);
+      return ro - laneOff(e, roadAt(e.along, Q), ro);
     };
-    return { update, dodge, side: sideOf, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
+    return { update, dodge, forget, side: sideOf, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
   })();
 
   // ---------- 信号と交差点 ----------
@@ -13115,12 +13416,11 @@ const City = (() => {
     return {
       // mySp / rvSp: スプリント中か。手はドロップの下へ(0.25秒ほどで持ち替え)、回転も上がる(約85→110rpm)
       update(dt, myPed, myV, rvPed, rvV, mySp, rvSp) {
-        const ease = Math.min(1, dt * 4);
         // 手の位置(drop): スプリント中か、レースで下ハンを持っているとき(me.grip / rival.grip)。腰を浮かせるの(stand)は、スプリント中だけ
-        st.stand = (st.stand || 0) + ((mySp ? 1 : 0) - (st.stand || 0)) * ease;
-        st.rStand = (st.rStand || 0) + ((rvSp ? 1 : 0) - (st.rStand || 0)) * ease;
-        st.drop += (Math.max(mySp ? 1 : 0, me.grip || 0) - st.drop) * ease;
-        st.rDrop += (Math.max(rvSp ? 1 : 0, rival.grip || 0) - st.rDrop) * ease;
+        ease2(st, "stand", mySp ? 1 : 0, 9, dt);
+        ease2(st, "rStand", rvSp ? 1 : 0, 9, dt);
+        ease2(st, "drop", Math.max(mySp ? 1 : 0, me.grip || 0), 9, dt);
+        ease2(st, "rDrop", Math.max(rvSp ? 1 : 0, rival.grip || 0), 9, dt);
         if (myPed) st.crank = (st.crank + dt * (me.cadO > 0 ? me.cadO * 57.2958 : 510 * (1 + 0.3 * st.stand))) % 360;
         st.wheel += (myV * dt) / R;
         if (rvPed) st.rCrank = (st.rCrank + dt * 510 * (1 + 0.3 * st.rStand)) % 360;
@@ -13719,8 +14019,8 @@ const City = (() => {
           st.crank = (((st.crank + (dc * 180) / Math.PI) % 360) + 360) % 360;
           st.wheel = (st.wheel + (dw * 0.34) / (m.R * sc)) % (Math.PI * 2);
           const sp = !!(b2 && b2.sp), stand = b2 && b2.dyn ? b2.dyn.stand || 0 : 0;
-          st.drop += (Math.max(sp ? 1 : 0, (b2 && b2.grip) || 0) - st.drop) * Math.min(1, dt * 4);
-          st.stand += (Math.max(stand, sp ? 1 : 0) - st.stand) * Math.min(1, dt * 6);
+          ease2(st, "drop", Math.max(sp ? 1 : 0, (b2 && b2.grip) || 0), 9, dt);
+          ease2(st, "stand", Math.max(stand, sp ? 1 : 0), 10, dt);
           const f = st.crank / 10, i0 = Math.floor(f) % nK, i1 = (i0 + 1) % nK, t = f - Math.floor(f);
           const dr = Math.max(0, Math.min(1, st.drop)), sd = Math.max(0, Math.min(1, st.stand));
           const W = [(1 - dr) * (1 - sd), dr * (1 - sd), dr * sd, (1 - dr) * sd]; // [ブラケット, 下ハン, 下ハンで立ちこぎ, ブラケットで立ちこぎ]
@@ -13753,8 +14053,9 @@ const City = (() => {
           }
           for (const n of spins) n.rotation.z = -st.wheel;
         },
-        // 形と材質は、ほかの選手・次のレースと共用しているので捨てない(見た目の種類は10ほどなので、ためておく)
-        dispose() {},
+        // 形と材質は、ほかの選手・次のレースと共用しているので捨てない(見た目の種類は10ほどなので、ためておく)。
+        // 骨の行列の絵は1人ずつの物なので、捨てる(前は「もう一度」のたびに6枚ずつ残った)
+        dispose: () => obj.traverse((o) => o.isSkinnedMesh && o.skeleton && o.skeleton.dispose()),
       };
     }
     // カメラと自分の間に入った選手(自分のすぐ後ろを走る選手など)を、細かい網目(ディザ)で透かす。
@@ -14766,18 +15067,19 @@ void main() {
       // やり直し(もう一度)のとき: 作り直した物を、すぐ探す
       again: () => (nextAt = 0),
       // あとから街に出てくる物の見本: 同じ材質の小さな三角(画面には出ない)を置いて、走り出す前に描いておく。
-      // L: [[材質, "m" ふつう / "i" まとめて描く物 / "c" まとめて描く物で色つき], …]
+      // L: [[材質, "m" ふつう / "s" 骨で動く物 / "i" まとめて描く物 / "c" まとめて描く物で色つき], …]
       sample(L) {
         const THREE = T();
         if (!box) {
           (box = new THREE.Group()).visible = false;
           tri = new THREE.BufferGeometry();
-          for (const [k, n] of [["position", 3], ["normal", 3], ["uv", 2], ["color", 3]]) tri.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * n), n));
+          for (const [k, n] of [["position", 3], ["normal", 3], ["uv", 2], ["color", 3], ["skinIndex", 4], ["skinWeight", 4]]) tri.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * n), n));
         }
         if (box.parent !== scene) scene.add(box);
         for (const [m, k] of L) {
           if (!m) continue;
-          const o = k === "m" ? new THREE.Mesh(tri, m) : new THREE.InstancedMesh(tri, m, 1);
+          const o = k === "m" ? new THREE.Mesh(tri, m) : k === "s" ? new THREE.SkinnedMesh(tri, m) : new THREE.InstancedMesh(tri, m, 1);
+          if (k === "s") o.bind(new THREE.Skeleton([new THREE.Bone()]), new THREE.Matrix4());
           if (k === "c") o.setColorAt(0, new THREE.Color(1, 1, 1));
           o.castShadow = true;
           box.add(o);
@@ -16376,7 +16678,7 @@ void main() {
       const L = Math.hypot(cx - hx, cy - hy, cz - hz) || 1;
       return Math.max(0, f - margin / L);
     }
-    return { mark, update, clip, info: () => nearN + "/" + all.size };
+    return { mark, update, clip, cast, info: () => nearN + "/" + all.size };
   })();
   // 走る位置(道の中心から左へ何m)。道幅の値は4mごと(Roads の STEP)なので、前後16mを三角形の重みでならす
   // (4mごとに段がついて横にピクッと動いたり、道幅が変わる所で急に横へ寄ったりしないように。3m寄るのに25mほどかける)
@@ -16438,7 +16740,7 @@ void main() {
       if (L > 1e-3) (p.tx = dx / L), (p.tz = dz / L);
     }
     // 道の面(アスファルト)は地面より約6.5cm上に敷いてある。その面にタイヤを乗せる(地面の高さのままだとタイヤが沈む)
-    return { x: p.x, z: p.z, y: H(p.x, p.z) + (r ? 0.068 : 0), tx: p.tx, tz: p.tz, kr: p.kr };
+    return { x: p.x, z: p.z, y: H(p.x, p.z) + (r ? 0.068 : 0), tx: p.tx, tz: p.tz, kr: p.kr, up: r ? 1 : 0 };
   }
   // この先で、角を曲がれる速さまで落とすための上限の速さ(m/s)。
   // 角の手前 x m の所では、そこからゆっくりブレーキ(A_BRK)をかけて、角で v = √(A_LAT × 半径) になる速さ
@@ -16476,6 +16778,13 @@ void main() {
     }
     return vm;
   }
+  // o[k] を to へ、2段で追わせる(動き出しも止まりぎわも なめらか。w: 1段の速さ。およそ 2/w 秒おくれる)。
+  // 1段だと、動き出しの1コマで いきなり最高の速さになる(スプリントで手と腰が、1コマに2cm 飛んで見えた)
+  function ease2(o, k, to, w, dt) {
+    const a = 1 - Math.exp(-dt * w), m = k + "A";
+    o[m] = (o[m] || 0) + (to - (o[m] || 0)) * a;
+    return (o[k] = (o[k] || 0) + (o[m] - (o[k] || 0)) * a);
+  }
   // 角度 a と b の差(-π〜π。近い方の回り方)
   const angD = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
   // 角度のばね(ちょうど振動しない強さ: 行き過ぎず、すっと追いつく)。st = { a: 角度, w: 回る速さ }。
@@ -16491,11 +16800,27 @@ void main() {
   }
   // P: レースで自由に走るときの場所と向き({ x, z, tx, tz, kr, road })。あれば、道の線の上ではなく、そこに置く
   function placeBiker(b, along, side, dt, v, pedaling, P) {
-    const p = P ? { x: P.x, z: P.z, y: H(P.x, P.z) + (P.road ? 0.068 : 0), tx: P.tx, tz: P.tz, kr: P.kr } : riderPos(along, side);
-    b.g.position.set(p.x, p.y, p.z);
+    const p = P ? { x: P.x, z: P.z, y: H(P.x, P.z) + (P.road ? 0.068 : 0), tx: P.tx, tz: P.tz, kr: P.kr, up: P.road ? 1 : 0 } : riderPos(along, side);
     // 実際のロードバイクらしい動き: コーナーでは速さと曲がり具合に合わせて車体を倒す、坂では前後に傾く、
     // 立ちこぎ(スプリント・きつい上り)では車体を左右に振る、下りの速い所は脚を止める、止まったら少し左へ傾けて足をつく
     const d = b.dyn || (b.dyn = { lean: 0, pitch: 0, ph: 0, cad: 0 });
+    // 道の面(地面より6.8cm上)に乗る・おりるときの段は、0.1秒ほどで上り下りする(前は1コマで飛んだ。スタートの瞬間や、縁石をこえるたびに、自転車とカメラがガクッと動いた)
+    d.up = d.up == null ? p.up : d.up + (p.up - d.up) * (1 - Math.exp(-dt * 22));
+    p.y += 0.068 * (d.up - p.up);
+    // 地面の高さの小さな段も、0.15秒ほどでならす(角で、いちばん近い道の線が入れかわる所など。前は1コマで 4cm 上下した)。
+    // go: 本当の高さとの差。10cm をこえる変わり(コースへ戻る・やり直し)は、ならさない。
+    // gk: 前のコマで段をならした。2コマ続けて変わるのは段ではなく坂の始まりなので、新しい速さ gv に合わせる(ならし続けると、坂の間ずっと沈む)
+    if (dt > 0) {
+      const e = d.gy == null ? 0 : p.y - d.gy - d.gv * dt, w = 20, k = Math.exp(-w * dt);
+      if (d.gy == null || Math.abs(e) > 0.1) d.go = d.gs = d.gv = d.gk = 0;
+      else if (Math.abs(e) > 0.004 + 20 * dt * dt && !d.gk) (d.go -= e), (d.gk = 1);
+      else (d.gv = (p.y - d.gy) / dt), (d.gk = 0);
+      d.gy = p.y;
+      const m = (d.gs + w * d.go) * dt;
+      (d.go = (d.go + m) * k), (d.gs = (d.gs - w * m) * k);
+    }
+    p.y += d.go || 0;
+    b.g.position.set(p.x, p.y, p.z);
     // 向き: 走る線の向きに、ばねでなめらかに合わせる(線の向きはもうなめらかなので、遅れは0.1秒ほど)
     const yaw = angSpring(d.yaw || (d.yaw = {}), Math.atan2(p.tz, p.tx), 16, dt);
     const gr = Terrain.grade(along) / 100;
@@ -16919,6 +17244,7 @@ void main() {
     $: (id) => $(id),
     // レースの補給所の係の人(街の人のモデル。用意できていなければ null)・昼か夜か
     person: (rnd, force) => Crowd.ped(rnd, force),
+    fan: (rnd, force) => Crowd.fan(rnd, force),
     timeMode: () => timeMode,
     now: () => Pace.now() / 1000, // いまのコマの時刻(秒)。画面の書きかえにそろえてあるので、ゆれる・回る動きが細かくガタつかない
     // スタートの合図を始めてよいか: 描く準備(Warm)が済んで、走り始める所の道と建物が見えている(街で、道が出る前に走り出さないように)
@@ -16958,7 +17284,7 @@ void main() {
     Perf.lap("街の予約");
     // 道の端の人をよける(なめらかに右へ寄って、また左へ戻る)
     // レース・モードでは、横の位置は自分のハンドル操作(js/race.js)
-    if (raceOn()) s.dodge = Race.side();
+    if (raceOn()) Race.settle(s.paused ? 0 : real * s.speedX), (s.dodge = Race.side());
     else s.dodge = (s.dodge || 0) + (Traffic.dodge(s.along) - (s.dodge || 0)) * Math.min(1, real * s.speedX * 3);
     const p = placeBiker(me, s.along, s.dodge, real * s.speedX, s.v, (s.auto || s.pedal) && !s.brake && !s.paused && !s.done, raceOn() ? Race.pose() : null);
     placeBiker(rival, s.rAlong, raceOn() ? Race.rivalSide() : 1.1, real * s.speedX, s.rV, !s.paused);
@@ -16990,7 +17316,9 @@ void main() {
     // レースの「すぐ後ろ」は、前より近く・低く・広い視野で(速さを感じる画角。近い分、広角でも自分は同じ大きさに映る)。
     // ダッシュ中は、少し引く(Race.camKick: 0〜1。自分が前へ飛び出して見える)
     const rcClose = raceOn() && vm === "close", rk = rcClose && Race.camKick ? Race.camKick() : 0;
-    const VW = { close: rcClose ? [3.5 + s.v * 0.05 + rk * 0.9, 1.6 + s.v * 0.015, 8, 0.45, 54] : [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
+    // カメラが使う速さ(s.cv): 本当の速さを 0.2秒ほどで追う。当たって急に遅くなった・ダッシュで急に速くなったときに、画角が1コマで何度も飛ばないように
+    s.cv = s.cv == null ? s.v : s.cv + (s.v - s.cv) * (1 - Math.exp(-real * s.speedX * 5));
+    const VW = { close: rcClose ? [3.5 + s.cv * 0.05 + rk * 0.9, 1.6 + s.cv * 0.015, 8, 0.45, 54] : [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
     s.vw = s.vw && s.vw.length === 5 ? s.vw : VW.slice();
     for (let i = 0; i < 5; i++) s.vw[i] += (VW[i] - s.vw[i]) * Math.min(1, real * 2.2); // 切り替えはなめらかに
     // 画面を引くと、乗り手のまわりを回って見られる。手を離して少したつと、後ろに戻る
@@ -17001,9 +17329,9 @@ void main() {
     // カメラの向き: 乗り手の向きに、ばねでなめらかについていく(角でカメラが急に振られない)。
     // 曲がり始めは、曲がる先を少しのぞきこむ(少し先の線の向きを3割まぜる)
     {
-      const q = atS(s.along + 5 + s.v * 0.7), hy = Math.atan2(p.tz, p.tx);
+      const q = atS(s.along + 5 + s.cv * 0.7), hy = Math.atan2(p.tz, p.tx);
       const ty = hy + 0.3 * angD(Math.atan2(q.tz, q.tx), hy);
-      if (!s.camPos) s.camYaw = null;
+      if (!s.camPos) s.camYaw = s.camF = s.camW = s.camJ = s.camFv = s.camKp = s.cv = null; // 置き直し(やり直し・3Dの街に戻ったとき)
       angSpring(s.camYaw || (s.camYaw = {}), ty, vm === "close" ? 5 : 4, real * Math.max(1, s.speedX));
     }
     const cyx = Math.cos(s.camYaw.a), cyz = Math.sin(s.camYaw.a);
@@ -17061,6 +17389,19 @@ void main() {
       } else (s.camBlk = false), (s.camAlt = null);
     }
     s.camHi = (s.camHi || 0) + ((camHi ? 1 : 0) - (s.camHi || 0)) * Math.min(1, real * 6);
+    // 壁よけで、置きたい所が急に変わったとき(斜め後ろ・真上へ切りかえる・壁が切れる): 変わった分(J)を 0.4秒ほどでならしてから、ばねに渡す
+    // (前は、カメラが急に 1コマ24cm の速さで動き出した)。v は減る速さ(ばね。動き出しも なめらか)
+    if (raceOn()) {
+      const J = s.camJ || (s.camJ = { x: 0, y: 0, z: 0, v: [0, 0, 0], a: null, b: 0, c: 0 }), a = want.x - p.x, b = want.y - p.y, c = want.z - p.z;
+      if (J.a != null && !orbit.down && Math.hypot(a - J.a, b - J.b, c - J.c) > Math.max(0.2, real * 12)) (J.x += J.a - a), (J.y += J.b - b), (J.z += J.c - c);
+      (J.a = a), (J.b = b), (J.c = c);
+      const k = Math.exp(-real * 11);
+      ["x", "y", "z"].forEach((n, i) => {
+        const m = (J.v[i] + 11 * J[n]) * real;
+        (J[n] = (J[n] + m) * k), (J.v[i] = (J.v[i] - 11 * m) * k);
+      });
+      (want.x += J.x), (want.y += J.y), (want.z += J.z);
+    }
     if (!s.camPos) s.camPos = want.clone();
     // レース: 自分が前へ進んだ分の8割は、カメラもそのまま一緒に進める(ばねは、残りの2割と、曲がる・上下・壁よけの動きを追う)。
     // 前は、進む分もばねで追っていたので、速さに比例して遅れた(遅れ = 速さ ÷ ばねの強さ。60km/h で 3.3m)。
@@ -17068,40 +17409,66 @@ void main() {
     // 2割ぶんの遅れは残す(ダッシュや加速のときに、自分が少し前へ出て見える)。横へ動いた分(ハンドル)は、前と同じくばねで追う
     else if (raceOn() && s.camLast) {
       const L = s.camLast, dx = p.x - L.x, dz = p.z - L.z;
-      if (dx * dx + dz * dz < 400) {
-        const f = (dx * cyx + dz * cyz) * 0.8;
+      if (dx * dx + dz * dz < 400 && !s.paused) {
+        // 進む速さは 0.07秒でならす(s.camFv)。車にぶつかって急に止まったとき、カメラまで1コマで止まらない
+        const fv = (dx * cyx + dz * cyz) / Math.max(1e-4, real);
+        s.camFv = s.camFv == null ? fv : s.camFv + (fv - s.camFv) * (1 - Math.exp(-real * 14));
+        const f = s.camFv * real * 0.8;
         (s.camPos.x += cyx * f), (s.camPos.y += (p.y - L.y) * 0.8), (s.camPos.z += cyz * f);
       }
     }
     (s.camLast || (s.camLast = new THREE.Vector3())).set(p.x, p.y, p.z);
     // 早送りでもカメラが遅れないように、追いつく速さも倍速に合わせる。壁の手前へ寄るときは、速めに寄る
     const inward = pullIn && (s.camPos.x - hx) ** 2 + (s.camPos.z - hz) ** 2 > (want.x - hx) ** 2 + (want.z - hz) ** 2;
-    s.camPos.lerp(want, 1 - Math.exp(-real * (orbit.down ? 14 : inward ? 12 : vm === "close" ? 5 : 3.2) * Math.max(1, s.speedX)));
+    // 追いつく速さの切りかえも、なめらかに(1コマで切りかえると、遅れている分だけ急に動き出す)
+    const kp = orbit.down ? 14 : inward ? 12 : vm === "close" ? 5 : 3.2;
+    s.camKp = s.camKp == null ? kp : s.camKp + (kp - s.camKp) * (1 - Math.exp(-real * 8));
+    s.camPos.lerp(want, 1 - Math.exp(-real * s.camKp * Math.max(1, s.speedX)));
     if (s.camPos.distanceTo(want) > 30) s.camPos.copy(want);
     camera.position.copy(s.camPos);
     // ばねが追いつく前に、まだ壁の向こうにいるときは、そのコマだけ壁の手前に置く(s.camPos はそのまま。ばねの動きは変えない)
     if (chase) {
       const c = camera.position, f0 = CamHit.clip(hx, hy, hz, c.x, c.y, c.z, cyz, -cyx, 0.3, 0.3);
       // レースでは、頭の位置までは寄せない(3割まで)。寄せすぎると、カメラが自分の体に入って見えなくなる
-      const f = raceOn() ? Math.max(f0, 0.3) : f0;
-      if (f < 1) c.set(hx + (c.x - hx) * f, hy + (c.y - hy) * f, hz + (c.z - hz) * f);
+      let f1 = raceOn() ? Math.max(f0, 0.3) : f0;
+      // 先読み(レース): 今の動きのまま 0.1・0.2・0.3秒 進んだ所でも調べて、壁が来る前から少しずつ寄り始める(毎コマ1つずつ、順ぐりに調べる)。
+      // 行く先に壁があるとき(ぶつかる直前)は、先読みしない
+      if (raceOn()) {
+        const W = s.camW || (s.camW = { k: 0, f: [1, 1, 1], l: [hx, hz, s.camPos.x, s.camPos.z], u: [0, 0, 0, 0] }), q = 1 - Math.exp(-real * 10);
+        for (let i = 0; i < 4; i++) {
+          const n = i === 0 ? hx : i === 1 ? hz : i === 2 ? s.camPos.x : s.camPos.z, m = n - W.l[i];
+          (W.u[i] += ((Math.abs(m) < 2 ? m / Math.max(1e-4, real) : 0) - W.u[i]) * q), (W.l[i] = n);
+        }
+        const j = (W.k = (W.k + 1) % 3), t = 0.1 * (j + 1), ax = hx + W.u[0] * t, az = hz + W.u[1] * t;
+        W.f[j] = CamHit.cast(hx, hy, hz, ax, hy, az) < 1 ? 1 : 1 - (1 - CamHit.clip(ax, hy, az, c.x + W.u[2] * t, c.y, c.z + W.u[3] * t, cyz, -cyx, 0.3, 0.3)) * (0.8 - 0.25 * j);
+        f1 = Math.max(0.3, Math.min(f1, W.f[0], W.f[1], W.f[2]));
+      }
+      // 寄るのは速く(0.2秒ほど)、壁がなくなって戻るのは ゆっくり(0.4秒ほど)。どちらも、動き出しと止まりぎわは なめらかに(加速の上限 70)
+      // (前は、建物の角をすぎた瞬間に、カメラが1コマで3m動いた)
+      const F = s.camF || (s.camF = { a: f1, f: f1, v: 0 }), nf = Math.max(1, Math.ceil(real / 0.009));
+      F.a += (f1 - F.a) * (f1 < F.a ? 1 : 1 - Math.exp(-real * 4));
+      for (let i = 0, h = real / nf; i < nf; i++) (F.v += Math.max(-70, Math.min(70, 324 * (F.a - F.f) - 36 * F.v)) * h), (F.f += F.v * h);
+      if (F.f > 1 || F.f < 0.12) (F.f = Math.max(0.12, Math.min(1, F.f))), (F.v = 0);
+      const f = F.f;
+      if (f < 0.999) c.set(hx + (c.x - hx) * f, hy + (c.y - hy) * f, hz + (c.z - hz) * f);
     }
     // 回して見ているときは乗り手を、ふだんは少し先を見る
     // 上から見下ろしている間(s.camHi)は、自分のすぐ前の足もとを見る
     const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5) * (1 - s.camHi) + 2.2 * s.camHi;
     // レースの「すぐ後ろ」: 止まっている・ゆっくりの間(〜5m/s)は、見る先を少し下げる(近いカメラでも、後輪の下まで画面に入る)
-    const look = (camLook || (camLook = new THREE.Vector3())).set(p.x + cyx * la, p.y + 1.2 - (rcClose ? 0.55 * Math.max(0, 1 - s.v / 5) : 0) - 0.8 * s.camHi, p.z + cyz * la);
-    camera.fov = s.vw[4] + (rcClose ? Math.min(18, s.v * 1.2) : Math.min(16, s.v * 1.1));
+    const look = (camLook || (camLook = new THREE.Vector3())).set(p.x + cyx * la, p.y + 1.2 - (rcClose ? 0.55 * Math.max(0, 1 - s.cv / 5) : 0) - 0.8 * s.camHi, p.z + cyz * la);
+    camera.fov = s.vw[4] + (rcClose ? Math.min(18, s.cv * 1.2) : Math.min(16, s.cv * 1.1));
     if (raceOn()) {
-      // レース: 自分の自転車が、いつも画面に入るように。見る向きと「自分(腰の高さ)への向き」の角度が、縦の視野の半分の6割をこえたら、
-      // こえた分だけ自分の方へ向ける(ふつうに走っているときは、こえないので変わらない)
+      // レース: 自分の自転車が、いつも画面に入るように。見る向きと「自分(腰の高さ)への向き」の角度 th が、縦の視野の半分の6割(lim)をこえたら、
+      // こえた分 r だけ自分の方へ向ける(ふつうに走っているときは、こえないので変わらない)。効き始めは、前後 0.08 の幅で なめらかに
       const c = camera.position, ax = look.x - c.x, ay = look.y - c.y, az = look.z - c.z, al = Math.hypot(ax, ay, az) || 1;
       const ex = p.x - c.x, ey = p.y + 0.8 - c.y, ez = p.z - c.z, el = Math.hypot(ex, ey, ez);
       const th = Math.acos(Math.max(-1, Math.min(1, (ax * ex + ay * ey + az * ez) / (al * (el || 1))))), lim = ((camera.fov * Math.PI) / 360) * 0.6;
-      if (el > 0.3 && th > lim) {
+      const x = th - lim, r = x < -0.08 ? 0 : x < 0.08 ? (x + 0.08) ** 2 / 0.32 : x;
+      if (el > 0.3 && r > 0) {
         if (th > 3) look.set(p.x, p.y + 0.8, p.z);
         else {
-          const ka = Math.sin(lim) / Math.sin(th) / al, ke = Math.sin(th - lim) / Math.sin(th) / el;
+          const ka = Math.sin(th - r) / Math.sin(th) / al, ke = Math.sin(r) / Math.sin(th) / el;
           look.set(c.x + ax * ka + ex * ke, c.y + ay * ka + ey * ke, c.z + az * ka + ez * ke);
         }
       }
