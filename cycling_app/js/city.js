@@ -303,6 +303,17 @@ const City = (() => {
       for (let i = 0; i < n; i += 3000) part(i, Math.min(n, i + 3000)), rest.due() && (await rest());
       if (w < n) d.inst = a.slice(0, w * KIT_STRIDE);
     }
+    // 壁の上の辺: 建物ごとに [中心x, 足もとy, 中心z, 辺の数 n, 6個の数 × n]
+    if (d.occ && d.occ.length) {
+      const a = d.occ;
+      let w = 0;
+      for (let o = 0; o < a.length; ) {
+        const L = 4 + a[o + 3] * 6;
+        if (!isBad(a[o], a[o + 2])) w !== o && a.copyWithin(w, o, o + L), (w += L);
+        o += L;
+      }
+      if (w < a.length) d.occ = a.slice(0, w);
+    }
   }
   // ルート上の along(m)の位置と向き
   function at(along) {
@@ -2255,63 +2266,296 @@ const City = (() => {
     m.customProgramCacheKey = () => "kit2";
     return (kitMatL = m);
   }
-  // ワーカーの書き出し(1つぶん15個の数)から、部品ごとのインスタンス描画を作る
+  // ワーカーの書き出し(1つぶん15個の数)を描く。
+  // 細部の部品は、街に数十万個ある。前は、区画ごと・部品ごとに分けて全部を描いていて、1コマに描く三角の8割がこれだった。
+  // でも、ほとんどは手前の建物のうしろに隠れて見えない。見える建物の分だけを、部品の種類ごとに1つにまとめて描く(見た目は同じ)。
+  // どの建物が見えるかは js/kit-worker.js が、走っている所と、その数歩先から見て決める。ここでは、決まった建物の分を出し入れする。
+  // 使い方: 区画などの組に、add(部品の並び)・wall(壁の上の辺)が返す印(Object3D)を入れる。組を隠す・場面からはずすと、部品も一緒に消える
   const KIT_STRIDE = 15, KIT_SHADOW = [false, false, false, false, true, false, false, false, false, false, true, true, true, true, true, false, false]; // 影を落とすのは、大きな物(床・庇・テント・階段・屋上の物・塀・生け垣)だけ
-  // 数の多い部品は、160m のます目ごとに分けて、画面に入らないます目は描かない(見た目は変わらない)
-  const KIT_CELL = 160;
-  // now: すぐに出す(立ち上がる動きなし。置き直し・地図の建物)。cell: ます目の大きさ(地図の建物はタイルが大きいので 500m)
-  const kitMeshes = (a, now, cell) => whole(kitParts(a, now, cell));
-  // 途中で区切れる形(数万個になることがあるので、1000個ずつ)
-  function* kitParts(a, now, cell = KIT_CELL) {
-    const THREE = T(), K = kitGeos(), n = Math.floor(a.length / KIT_STRIDE), cnt = new Array(K.length).fill(0);
-    for (let i = 0; i < n; i++) cnt[a[i * KIT_STRIDE]]++;
-    // 組: 部品(+ます目) → その部品の番号の並び
-    const sets = new Map();
-    const sort = (i0, i1) => {
-      for (let i = i0; i < i1; i++) {
-        const o = i * KIT_STRIDE, k = a[o];
-        const key = cnt[k] > 1200 ? (k + 1) * 16777216 + (Math.floor(a[o + 1] / cell) + 2048) * 4096 + Math.floor(a[o + 3] / cell) + 2048 : k;
-        let l = sets.get(key);
-        if (!l) sets.set(key, (l = { k, list: [] }));
-        l.list.push(o);
-      }
-    };
-    for (let i = 0; i < n; i += 2000, yield) sort(i, Math.min(n, i + 2000));
-    const out = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
-    const t0 = now ? -100 : popU.uPopT.value + 0.05;
-    for (const { k, list } of sets.values()) {
-      const g = K[k].clone(), N = list.length;
-      const anc = new Float32Array(N * 4), kfl = new Float32Array(N);
-      const mesh = new THREE.InstancedMesh(g, kitMat(), N);
-      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9, big = 0;
-      const put = (j0, j1) => {
-        for (let j = j0; j < j1; j++) {
-          const o = list[j], x = a[o + 1], y = a[o + 2], z = a[o + 3];
-          m4.compose(v.set(x, y, z), q.setFromAxisAngle(up, a[o + 4]), sc.set(a[o + 5], a[o + 6], a[o + 7]));
-          mesh.setMatrixAt(j, m4);
-          mesh.setColorAt(j, col.setRGB(a[o + 8], a[o + 9], a[o + 10]));
-          const ax = a[o + 11], az = a[o + 13], hsh = Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453;
-          anc[j * 4] = ax;
-          anc[j * 4 + 1] = a[o + 12];
-          anc[j * 4 + 2] = az;
-          anc[j * 4 + 3] = t0 + (hsh - Math.floor(hsh)) * 0.9;
-          kfl[j] = a[o + 14];
-          (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (y0 = Math.min(y0, y)), (y1 = Math.max(y1, y)), (z0 = Math.min(z0, z)), (z1 = Math.max(z1, z));
-          big = Math.max(big, a[o + 5], a[o + 6], a[o + 7]);
-        }
+  const Kit = (() => {
+    const F = 24; // 描くときの1つぶん: 置き方の行列16・色3・anc 4・kfl 1
+    const KEEP = 2000; // 見えなくなってから、片づけるまで(ミリ秒)。見えたり隠れたりする物を、何度も出し入れしない
+    const refs = new Map(); // 番号 → 印の中身
+    let w = null, pools = null, seq = 0, ents = [], todo = [], busy = false, asked = -1e9, gap = 100, last = null, need = false;
+    const stat = { ms: 0, all: 0, seen: 0, shade: 0, walls: 0, asks: 0 };
+    function start() {
+      if (w) return w;
+      const me = document.querySelector('script[src*="js/city.js"]');
+      w = new Worker("js/kit-worker.js" + (me && me.src.includes("?") ? "?" + me.src.split("?")[1] : ""));
+      w.onmessage = (e) => {
+        const d = e.data, t0 = performance.now();
+        if (d.t === "kit") {
+          const r = refs.get(d.id), n = d.g.length / 2;
+          if (r) Object.assign(r, { a: d.a, g: d.g, vt: new Float64Array(n), st: new Float64Array(n), ev: new Array(n).fill(null), es: new Array(n).fill(null) }), (need = true);
+        } else if (d.t === "see") seen(d);
+        Perf.busy += performance.now() - t0;
       };
-      for (let j = 0; j < N; j += 1000, yield) put(j, Math.min(N, j + 1000));
-      g.setAttribute("anc", new THREE.InstancedBufferAttribute(anc, 4));
-      g.setAttribute("kfl", new THREE.InstancedBufferAttribute(kfl, 1));
-      // 見えない所を描かないための球(この組の部品を全部囲む)
-      g.boundingSphere = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 + big + 4);
-      mesh.castShadow = KIT_SHADOW[k];
-      mesh.receiveShadow = true;
-      mesh.userData.kit = true;
-      out.push(mesh);
+      w.onerror = (e) => (console.error("kit-worker", e.message), (busy = false));
+      return w;
     }
-    return out;
-  }
+    // 部品の種類ごとの描く物。[見える分, 影だけの分(影を落とす部品だけ)]
+    function init() {
+      const THREE = T();
+      pools = kitGeos().map((geo, k) => [0, 1].map((sh) => {
+        if (sh && !KIT_SHADOW[k]) return null;
+        const m = new THREE.InstancedMesh(geo.clone(), kitMat(), 0), P = { m, A: null, ib: null, cap: 0, n: 0, dead: 0, b: [] };
+        fit(P, 512);
+        m.getMatrixAt = (i, q) => void q.fromArray(P.A, i * F); // (置き方の行列だけの並びではないので)
+        m.castShadow = KIT_SHADOW[k];
+        m.receiveShadow = true;
+        m.frustumCulled = m.matrixAutoUpdate = false;
+        m.userData.kit = true;
+        if (sh) {
+          // 影だけの分: 影の地図には描き、画面と映り込みには描かない(建物のうしろで見えないが、影は見えることがある)
+          let n = 0;
+          m.onBeforeRender = () => ((n = m.count), (m.count = 0));
+          m.onAfterRender = () => void (m.count = n);
+        }
+        scene.add(m);
+        return P;
+      }));
+    }
+    // 入れ物を cap 個ぶんにする(中身は写す)
+    function fit(P, cap) {
+      const THREE = T(), A = new Float32Array(cap * F), ib = new THREE.InstancedInterleavedBuffer(A, F), at = (n, o) => new THREE.InterleavedBufferAttribute(ib, n, o);
+      if (P.A) A.set(P.A.subarray(0, P.n * F)), P.m.geometry.dispose(); // 前の入れ物は、描画の装置からも片づける
+      ib.setUsage(THREE.DynamicDrawUsage);
+      Object.assign(P, { A, ib, cap });
+      (P.m.instanceMatrix = at(16, 0)), (P.m.instanceColor = at(3, 16));
+      P.m.geometry.setAttribute("anc", at(4, 19));
+      P.m.geometry.setAttribute("kfl", at(1, 23));
+    }
+    // i0〜i1 個めを書きかえた(描画の装置へは、書きかえた所だけを送る)
+    function touch(P, i0, i1) {
+      const u = P.ib.updateRange;
+      let a = i0 * F, b = i1 * F;
+      if (u.count > 0) (a = Math.min(a, u.offset)), (b = Math.max(b, u.offset + u.count)); // 前の分が、まだ送られていない
+      (u.offset = a), (u.count = b - a), (P.ib.needsUpdate = true);
+      P.m.count = P.n;
+    }
+    // 建物 g の部品を足す。sh: 影だけの分
+    function put(r, g, sh) {
+      const { a } = r, i0 = r.g[g * 2], end = i0 + r.g[g * 2 + 1], e = { r, g, sh, dead: false, ps: [] };
+      const ax = a[i0 * KIT_STRIDE + 11], az = a[i0 * KIT_STRIDE + 13], hs = Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453, t0 = r.t0 + (hs - Math.floor(hs)) * 0.9; // 立ち上がり始める時刻(壁の popAttr と同じ決め方)
+      for (let i = i0; i < end; ) {
+        const k = a[i * KIT_STRIDE], P = pools[k][sh];
+        let j = i + 1;
+        while (j < end && a[j * KIT_STRIDE] === k) j++;
+        if (P) {
+          const n = j - i, s = P.n;
+          if (s + n > P.cap) fit(P, Math.max(P.cap * 2, s + n));
+          const A = P.A;
+          for (let q = i, o = q * KIT_STRIDE, p = s * F; q < j; q++, o += KIT_STRIDE, p += F) {
+            const c = Math.cos(a[o + 4]), d = Math.sin(a[o + 4]), sx = a[o + 5], sz = a[o + 7];
+            (A[p] = c * sx), (A[p + 1] = 0), (A[p + 2] = -d * sx), (A[p + 3] = 0);
+            (A[p + 4] = 0), (A[p + 5] = a[o + 6]), (A[p + 6] = 0), (A[p + 7] = 0);
+            (A[p + 8] = d * sz), (A[p + 9] = 0), (A[p + 10] = c * sz), (A[p + 11] = 0);
+            (A[p + 12] = a[o + 1]), (A[p + 13] = a[o + 2] + r.y), (A[p + 14] = a[o + 3]), (A[p + 15] = 1);
+            (A[p + 16] = a[o + 8]), (A[p + 17] = a[o + 9]), (A[p + 18] = a[o + 10]);
+            (A[p + 19] = a[o + 11]), (A[p + 20] = a[o + 12] + r.y), (A[p + 21] = a[o + 13]), (A[p + 22] = t0);
+            A[p + 23] = a[o + 14];
+          }
+          P.n += n;
+          P.b.push({ e, s, n });
+          e.ps.push(P, n);
+          touch(P, s, P.n);
+        }
+        i = j;
+      }
+      (sh ? r.es : r.ev)[g] = e;
+      ents.push(e);
+    }
+    function kill(e) {
+      e.dead = true;
+      (e.sh ? e.r.es : e.r.ev)[e.g] = null;
+      for (let i = 0; i < e.ps.length; i += 2) e.ps[i].dead += e.ps[i + 1];
+    }
+    // 待っている建物を出す。1コマに max 個まで(走っている間は、画面が引っかからない量にする)
+    function work(max) {
+      let i = 0;
+      for (let n = 0; i < todo.length && n < max; i += 3) {
+        const r = todo[i], g = todo[i + 1], sh = todo[i + 2];
+        if (!r.show || (sh ? r.es : r.ev)[g]) continue;
+        n += r.g[g * 2 + 1];
+        put(r, g, sh);
+      }
+      if (i) todo.splice(0, i);
+    }
+    // 片づけた物の分を、前へ詰める
+    function pack(P) {
+      let c = 0, j = 0, from = -1;
+      for (const b of P.b) {
+        if (b.e.dead) continue;
+        if (b.s !== c) P.A.copyWithin(c * F, b.s * F, (b.s + b.n) * F), from < 0 && (from = c), (b.s = c);
+        c += b.n;
+        P.b[j++] = b;
+      }
+      (P.b.length = j), (P.n = c), (P.dead = 0);
+      if (P.cap > 65536 && c * 6 < P.cap) fit(P, Math.max(32768, c * 2)), (P.m.count = c); // 入れ物が大きすぎるときは、小さくする
+      else if (from >= 0) touch(P, from, c);
+      else P.m.count = c;
+    }
+    // すぐ消さないといけないとき(隠された・はずされた): 全部の種類をいま詰める
+    function packAll() {
+      for (const pp of pools) for (const P of pp) if (P && P.dead) pack(P);
+      ents = ents.filter((e) => !e.dead);
+    }
+    // ふだん: 毎コマ1種類ずつ、すき間が増えた物だけを詰める(見えない物が少し残っていても、絵は同じ)
+    let turn = 0;
+    function tidy() {
+      const P = pools[(turn >> 1) % pools.length][turn & 1];
+      turn++;
+      if (P && P.dead > Math.max(400, P.n * 0.25)) pack(P);
+    }
+    // 見える建物の知らせが来た
+    function seen(d) {
+      const now = performance.now();
+      busy = false;
+      gap += (Math.min(1500, now - asked) - gap) * 0.3;
+      Object.assign(stat, { ms: d.ms, all: d.all, walls: d.walls, asks: stat.asks + 1 });
+      // 新しく見える建物は、出す順(近い順)に並べておき、下の work で少しずつ出す
+      todo = [];
+      for (const [l, sh] of [[d.v, 0], [d.s, 1]])
+        for (let i = 0; i < l.length; i += 2) {
+          const r = refs.get(l[i]), g = l[i + 1];
+          if (!r || !r.g) continue;
+          (sh ? r.st : r.vt)[g] = now;
+          if (r.show && !(sh ? r.es : r.ev)[g]) todo.push(r, g, sh);
+        }
+      (stat.seen = d.v.length / 2), (stat.shade = d.s.length / 2);
+      for (const r of refs.values()) if (r.on && r.on <= d.n) r.at = now; // この印の分も、見えるかどうかが決まった
+      let j = 0;
+      for (const e of ents) {
+        if (now - (e.sh ? e.r.st : e.r.vt)[e.g] > KEEP) kill(e);
+        else ents[j++] = e;
+      }
+      ents.length = j;
+    }
+    // 印の置いてある所をたどる: 場面に入っているか・見えているか・高さのずれ
+    const place = { inn: false, vis: false, y: 0 };
+    function where(o) {
+      (place.inn = false), (place.vis = !!o), (place.y = 0);
+      for (; o; o = o.parent) {
+        if (!o.visible) place.vis = false;
+        place.y += o.position.y;
+        if (rising.length && rising.some((q) => q.m === o)) place.vis = false; // 立ち上がっている途中(終わってから出す)
+        if (o === scene) place.inn = true;
+      }
+      if (!place.inn) place.vis = false;
+      return place;
+    }
+    // 毎コマ: 隠れた・はずされた印の部品をすぐ消す。見えるようになった印の部品を出す
+    function watch(now) {
+      let cut = false;
+      for (const r of refs.values()) {
+        const p = where(r.o), v = p.vis && !!r.g;
+        if (p.inn) r.seen = true;
+        else if (r.seen || ++r.idle > 12000) {
+          free(r); // (場面からはずされた・ずっと使われなかった)
+          cut = true;
+          continue;
+        }
+        if (r.wall) continue;
+        if (v && r.show && Math.abs(p.y - r.y) > 0.01) {
+          // 組の高さが変わった: いったん片づけて、新しい高さで出し直す
+          for (const e of ents) if (e.r === r && !e.dead) kill(e);
+          (r.show = false), (cut = true);
+        }
+        if (v === r.show) continue;
+        r.show = v;
+        if (v) {
+          r.y = p.y;
+          // 小さな組(塀など)は、すぐ全部出す(前の物と入れかえるとき、すき間ができないように)。大きな組は、近い順に少しずつ
+          const l = r.a.length < 4000 * KIT_STRIDE ? null : todo;
+          for (let g = 0; g < r.vt.length; g++) {
+            const sh = r.vt[g] && now - r.vt[g] < KEEP ? 0 : r.st[g] && now - r.st[g] < KEEP ? 1 : -1;
+            if (sh >= 0) l ? l.push(r, g, sh) : put(r, g, sh);
+          }
+        } else {
+          for (const e of ents) if (e.r === r && !e.dead) kill(e);
+          cut = true;
+        }
+      }
+      if (cut) packAll();
+    }
+    function free(r) {
+      for (const e of ents) if (e.r === r && !e.dead) kill(e);
+      refs.delete(r.id);
+      w.postMessage({ t: "del", id: r.id });
+    }
+    // 毎コマ(カメラの場所が決まったあと)
+    function update(me) {
+      if (!refs.size) return;
+      const now = performance.now(), c = camera.position;
+      watch(now);
+      if (todo.length) work(riding() ? 2500 : 30000);
+      tidy();
+      const mv = last ? Math.hypot(c.x - last.x, c.y - last.y, c.z - last.z) : 1e9;
+      if (!busy && (need || now - asked > 60 || mv > 1.5)) ask(now, c, mv, me);
+      Perf.busy += performance.now() - now;
+    }
+    function ask(now, c, mv, me) {
+      stat.n = (stat.n || 0) + 1;
+      for (const r of refs.values()) {
+        // 場面に入る前の印も(置く先 par が見えていれば)、先に調べておく。出した瞬間から、部品がそろうように
+        const p = where(r.o.parent || r.par);
+        let v = p.vis && (r.wall || !!r.g);
+        if (r.wall) {
+          // 壁は、見せ始めて立ち上がり終わってから、うしろを隠す物に数える(出はじめるのが 0〜0.95秒後。そこから 0.2秒で立つ)
+          if (!v || !r.o.visible || !r.o.parent) r.t1 = 0;
+          else if (!r.t1) r.t1 = popU.uPopT.value + 1.2;
+          v = v && r.t1 > 0 && popU.uPopT.value > r.t1;
+        }
+        if (v !== !!r.on || (v && Math.abs(p.y - r.wy) > 0.01)) (r.on = v ? stat.n : 0), (r.at = 0), (r.wy = p.y), w.postMessage({ t: "on", id: r.id, v: v ? 1 : 0, y: p.y });
+      }
+      // 見る場所: 今の所と、このまま進んだ先の2か所(次の知らせが届くまでに進む分)と、映り込みを撮る所(自分のまわり)
+      const eye = [c.x, c.y, c.z], dt = Math.max(16, now - asked);
+      if (last && mv > 0.05 && mv < 60 && dt < 2000) {
+        const k = Math.max(100, Math.min(900, gap * 1.3 + 30)) / dt;
+        for (const f of [k, k * 2]) eye.push(c.x + (c.x - last.x) * f, c.y + (c.y - last.y) * f, c.z + (c.z - last.z) * f);
+      }
+      if (Refl.on()) eye.push(me.x, me.y + 2.3, me.z);
+      let sun = null;
+      if (lights.sun.castShadow) {
+        // 影の範囲(太陽から見た四角)。a・b = 横と縦の軸、l = 太陽の向き
+        const d = lights.sun.userData.dir || [0, 1, 0], dl = Math.hypot(d[0], d[1], d[2]) || 1, l = [d[0] / dl, d[1] / dl, d[2] / dl], rl = Math.hypot(l[2], l[0]) || 1, a = [l[2] / rl, 0, -l[0] / rl], t = lights.sun.target.position;
+        sun = { c: [t.x, t.y, t.z], a, b: [l[1] * a[2], l[2] * a[0] - l[0] * a[2], -l[1] * a[0]], l, r: lights.sun.shadow.camera.right, m: 10 };
+      }
+      const shops = [];
+      for (const v of popU.uShops.value || []) if (v.z > 0) shops.push(v.x, v.y, v.z);
+      w.postMessage({ t: "see", n: stat.n, eye, sun, shops });
+      (busy = true), (asked = now), (need = false), (last = { x: c.x, y: c.y, z: c.z });
+    }
+    const mark = (r) => {
+      const o = new (T().Object3D)();
+      r.o = o;
+      o.userData.kitRef = r.id;
+      refs.set(r.id, r);
+      return o;
+    };
+    return {
+      init,
+      update,
+      // a: 部品の並び(渡したあとは使えなくなる)。now: すぐに出す(立ち上がる動きなし)。par: これから置く先(先に調べておく)
+      add(a, now, par) {
+        const id = ++seq;
+        start().postMessage({ t: "kit", id, a }, [a.buffer]);
+        return mark({ id, wall: false, par: par || null, a: null, g: null, show: false, on: 0, at: 0, y: 0, t0: now ? -100 : popU.uPopT.value + 0.05, idle: 0 });
+      },
+      // a: 壁の上の辺の並び
+      wall(a) {
+        const id = ++seq;
+        start().postMessage({ t: "wall", id, a }, [a.buffer]);
+        return mark({ id, wall: true, on: 0, t1: 0, y: 0, idle: 0 });
+      },
+      // この印の部品が、もう出せるか(並べ終わって、見えるかどうかも決まった)
+      ready(o) {
+        const r = refs.get(o.userData.kitRef);
+        return !r || (!!r.g && (r.at > 0 || !where(o.parent || r.par).vis));
+      },
+      stat: () => Object.assign({ refs: refs.size, ents: ents.length, drawn: pools ? pools.map((p) => p.map((P) => (P ? P.n : 0))) : null, gap, todo: todo.length / 3 }, stat),
+    };
+  })();
   // anc の4つ目(出はじめる時刻)を入れる。建物ごとに少しずつずらす
   function popAttr(geo, anc) {
     const n = anc.length / 3, a = new Float32Array(n * 4), t0 = popU.uPopT.value + 0.05;
@@ -2428,21 +2672,22 @@ const City = (() => {
         for (let i = 0; i < n; i++) (a4[i * 4] = g.anc[i * 3]), (a4[i * 4 + 1] = g.anc[i * 3 + 1]), (a4[i * 4 + 2] = g.anc[i * 3 + 2]), (a4[i * 4 + 3] = -100);
         g.anc = a4;
       }
-      rec.det = { groups: d.groups, inst: d.inst && d.inst.length ? d.inst : null };
+      rec.det = { groups: d.groups };
       // まずはこの塊だけの形で出す(すぐ見える)。あとでタイルの中の塊をまとめて描き直す(osmMerge)
       osmOwn(rec);
       const cg = rec.mesh;
       cg.remove(rec.simple);
       rec.simple.geometry.dispose();
       rec.simple = null;
+      if (d.inst && d.inst.length) cg.add(Kit.add(d.inst, true));
+      if (d.occ && d.occ.length) cg.add(Kit.wall(d.occ));
       if (d.foot && d.foot.length) Yard.attach(rec.yk, d.foot, cg, true);
       osmMergeLater(rec.tg);
     });
   }
-  // 仕上げた形から描く物を作る。外壁は種類ごと・500m のます目ごとに1つ(PLATEAU の写真のない建物と同じ材質)、
-  // 部品は種類ごとに1つ(数の多い部品は 500m のます目ごと。kitMeshes)。recs: まとめる塊
+  // 仕上げた形から描く物を作る。外壁は種類ごと・500m のます目ごとに1つ(PLATEAU の写真のない建物と同じ材質)。recs: まとめる塊
   function osmDetMeshes(recs) {
-    const THREE = T(), out = [], fac = new Map(), inst = [];
+    const THREE = T(), out = [], fac = new Map();
     for (const r of recs) {
       const ck = Math.floor(r.cx / 500) + ":" + Math.floor(r.cz / 500);
       for (const g of r.det.groups) {
@@ -2451,7 +2696,6 @@ const City = (() => {
         if (!l) fac.set(key, (l = []));
         l.push(g);
       }
-      if (r.det.inst) inst.push(r.det.inst);
     }
     for (const gs of fac.values()) {
       const cat = (k) => {
@@ -2473,14 +2717,6 @@ const City = (() => {
       const m = CamHit.mark(new THREE.Mesh(geo, mats.fac[gs[0].style] || mats.bld));
       m.castShadow = m.receiveShadow = true;
       out.push(m);
-    }
-    if (inst.length) {
-      let n = 0;
-      for (const a of inst) n += a.length;
-      const all = new Float32Array(n);
-      n = 0;
-      for (const a of inst) all.set(a, n), (n += a.length);
-      for (const km of kitMeshes(all, true, 500)) out.push(km);
     }
     return out;
   }
@@ -3552,8 +3788,9 @@ const City = (() => {
             if (g.kind === "t") (m.userData.photo = true), (m.receiveShadow = true);
             mesh.add(m);
           }
-          // 建物の細部(窓枠・ベランダ・室外機・看板など)。部品ごとに1つのインスタンス描画
-          if (d.inst && d.inst.length) for (const km of await grow(kitParts(d.inst), rest)) mesh.add(km);
+          // 建物の細部(窓枠・ベランダ・室外機・看板など)と、うしろを隠す壁
+          if (d.inst && d.inst.length) mesh.add(Kit.add(d.inst, false));
+          if (d.occ && d.occ.length) mesh.add(Kit.wall(d.occ));
           rest.end();
           // 少しずつ作っている間に、いらなくなった区画(通り過ぎた・実物の建物を切った)は捨てる
           if (loaded.get(L.key) !== t || !plateauOn) {
@@ -7142,20 +7379,16 @@ const City = (() => {
         const { o } = job;
         for (; job.i < o.list.length && performance.now() - t0 < ms; job.i++) if (o.list[job.i].yard) house(o.list[job.i], job.out);
         if (job.i < o.list.length) break;
-        // 部品を並べるのも少しずつ。できあがったら、前の塀と入れかえる
-        if (job.out.length && !job.km) {
-          if (!job.gen) job.gen = kitParts(new Float32Array(job.out), o.again);
-          const r = job.gen.next();
-          if (r.done) job.km = r.value;
-          continue;
-        }
+        // 部品を並べ、見えるかどうかも決まったら、前の塀と入れかえる(決まる前に入れかえると、塀がいったん消える)
+        if (job.out.length && !job.km) (job.km = Kit.add(new Float32Array(job.out), o.again, o.parent)), (job.t = t0);
+        if (job.km && !Kit.ready(job.km) && t0 - job.t < 3000) break;
         clearMesh(o);
         if (job.out.length) {
           const g = new (T().Group)();
           g.userData.yard = true;
           // 建物の形を1コマに少しずつ見せている途中なら、そのあとに見せる(建物より先に塀だけが出ないように)
           if (!o.again) (g.visible = false), reveal.push(g);
-          for (const km of job.km) g.add(km);
+          g.add(job.km);
           o.group = g;
           o.parent.add(g);
         }
@@ -15909,6 +16142,7 @@ void main() {
       pm.dispose();
     } catch (e) {}
     buildMats();
+    if (!WD) Kit.init();
     for (const m of [mats.bld, mats.pcol]) popMat(m);
     for (const m of mats.fac) facMat(m);
     setTime(timeMode);
@@ -17524,6 +17758,7 @@ void main() {
     G3.update(real);
     riseUpdate(real);
     revealStep();
+    if (!WD) Kit.update(p); // 建物の細部の出し入れ(建物を見せたあと・描く前)
     Perf.lap("Google3D");
     Res.apply();
     // 走り出す前(待っている間・スタートの合図の間): まだ描いていない物の、描く準備を先に済ませる
@@ -18028,5 +18263,5 @@ void main() {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, menuBike, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate, Pace, Warm, Refl, Res, nearStat, nearOK }), ride: (a) => Roads.ride(a) };
+  return { at, turnAhead, readTile, menuBike, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Kit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate, Pace, Warm, Refl, Res, nearStat, nearOK }), ride: (a) => Roads.ride(a) };
 })();

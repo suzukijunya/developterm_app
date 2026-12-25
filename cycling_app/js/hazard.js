@@ -24,7 +24,7 @@ const Hazard = (() => {
   };
   // 輪と光の柱の色(明るさは 1 より上 = 光って見える)
   const RING = { meteor: [3.2, 0.42, 0.1], rock: [2.6, 1.5, 0.22], lava: [3.0, 0.95, 0.08] };
-  const ROCK = [0.15, 0.115, 0.125]; // 落石の色(黒っぽい岩)
+  const ROCK = [0.088, 0.073, 0.075]; // 落石の色(黒っぽい岩)
   const BEAM = { meteor: 0.2, rock: 0.1, lava: 0.15 }; // 光の柱の明るさ(輪の色に掛ける)
   // 区間に入るときの知らせ(画面の上の大きな文字): [見出し, 説明, 色]
   const TELL = {
@@ -489,45 +489,52 @@ const Hazard = (() => {
       root.add(m);
       return m;
     };
-    // 岩: 20面体を細かく割って、なめらかな でこぼこ をつけ、いくつかの面で平らに切った形(同じ点は同じだけ動くので、すきまが開かない)。
-    // 面ごとに明るさを変えて、角ばって見せる
-    const rockG = new THREE.IcosahedronGeometry(1, 2);
-    {
-      const p = rockG.attributes.position, n = p.count, col = new Float32Array(n * 3), frac = (x) => x - Math.floor(x);
-      // 平らに切る面: [向き x, y, z, まん中からの距離]
-      const CUT = [[0.62, 0.55, 0.56, 0.74], [-0.7, 0.3, 0.65, 0.78], [0.2, -0.75, -0.63, 0.72], [-0.45, 0.62, -0.64, 0.8], [0.8, -0.2, -0.56, 0.82], [-0.1, 0.99, 0.1, 0.86]];
-      for (let i = 0; i < n; i++) {
-        let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-        const k = 1 + 0.2 * Math.sin(x * 1.7 + 0.9) * Math.cos(z * 1.3 - 0.4) + 0.16 * Math.sin(y * 2.1 + x * 1.3 + 2) + 0.11 * Math.cos(z * 2.6 - y * 1.9 + 0.5) + 0.05 * Math.sin(x * 5.3 + y * 4.1) * Math.cos(z * 4.7);
-        (x *= k), (y *= k), (z *= k);
-        for (const c of CUT) {
-          const h = x * c[0] + y * c[1] + z * c[2] - c[3];
-          if (h > 0) (x -= c[0] * h * 0.9), (y -= c[1] * h * 0.9), (z -= c[2] * h * 0.9);
-        }
-        p.setXYZ(i, x, y * 0.88, z);
-      }
-      for (let f = 0; f < n; f += 3) {
-        const v = 0.58 + 0.42 * frac(Math.sin(f * 12.9898 + 4.1) * 43758.5453);
-        for (let k = 0; k < 3; k++) (col[(f + k) * 3] = v), (col[(f + k) * 3 + 1] = v * 0.97), (col[(f + k) * 3 + 2] = v * 0.95);
-      }
-      rockG.setAttribute("color", new THREE.BufferAttribute(col, 3));
-      rockG.computeVertexNormals();
-    }
+    // 岩: コースの岩と同じ作り方・同じ岩はだ(js/world.js)
+    const rockG = World.boulder(THREE), SKIN = World.rockSkin(THREE);
     // 岩の熱さ(1つずつ。0 = 冷たい岩、1 = 落ちてくる隕石): 熱い岩は、割れ目の筋が赤〜黄に光る(冷えると、暗い赤になる)
     const heat = new THREE.InstancedBufferAttribute(new Float32Array(MAXE), 1).setUsage(THREE.DynamicDrawUsage);
     rockG.setAttribute("aHeat", heat);
-    const rockM = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, metalness: 0.03, flatShading: true });
+    const rockM = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, metalness: 0.02 });
+    // 岩はだの絵は、岩といっしょに回る(岩の形の座標で、3方向から映す)
     rockM.onBeforeCompile = (sh) => {
-      sh.vertexShader = sh.vertexShader.replace("void main() {", "attribute float aHeat;\nvarying float vHzHeat;\nvarying vec3 vHzObj;\nvoid main() {\n\tvHzHeat = aHeat;\n\tvHzObj = position;");
+      sh.uniforms.uRock = { value: SKIN.tex };
+      sh.uniforms.uRockOn = SKIN.on;
+      sh.vertexShader = sh.vertexShader
+        .replace("void main() {", "attribute float aHeat;\nvarying float vHzHeat;\nvarying vec3 vHzObj;\nvarying vec3 vHzN;\nvarying mat3 vHzM;\nvoid main() {\n\tvHzHeat = aHeat;\n\tvHzObj = position;\n\tvHzN = normal;")
+        .replace("#include <defaultnormal_vertex>", "#include <defaultnormal_vertex>\n\tvHzM = normalMatrix * mat3( normalize( instanceMatrix[ 0 ].xyz ), normalize( instanceMatrix[ 1 ].xyz ), normalize( instanceMatrix[ 2 ].xyz ) );");
       sh.fragmentShader = sh.fragmentShader
         .replace(
           "void main() {",
-          // 割れ目の筋: なめらかな もよう が 0 を横切る所(太い筋と、細かい筋)
-          "varying float vHzHeat;\nvarying vec3 vHzObj;\nfloat hzVein( vec3 p ) {\n\tfloat a = sin( p.x * 3.1 + sin( p.y * 2.3 + 1.0 ) * 1.7 ) + sin( p.y * 3.7 + sin( p.z * 2.9 + 2.0 ) * 1.5 ) + sin( p.z * 3.3 + sin( p.x * 2.6 + 0.5 ) * 1.6 );\n\tfloat b = sin( p.x * 7.3 + sin( p.z * 5.1 ) * 1.3 + 0.7 ) + sin( p.y * 6.7 + sin( p.x * 6.2 ) * 1.4 + 1.9 ) + sin( p.z * 7.9 + sin( p.y * 5.6 ) * 1.2 );\n\treturn max( 1.0 - smoothstep( 0.0, 0.3, abs( a ) ), 0.55 * ( 1.0 - smoothstep( 0.0, 0.26, abs( b ) ) ) );\n}\nvoid main() {"
+          `varying float vHzHeat; varying vec3 vHzObj; varying vec3 vHzN; varying mat3 vHzM; uniform sampler2D uRock; uniform float uRockOn;
+          // 岩はだ: xyz = 傾き、w = くぼみ〜出っぱり
+          vec4 hzTri( vec3 p, vec3 w ) {
+            vec3 a = texture2D( uRock, p.zy ).xyz, b = texture2D( uRock, p.xz + 0.37 ).xyz, c = texture2D( uRock, p.xy + 0.71 ).xyz;
+            a.xy = a.xy * 2.0 - 1.0; b.xy = b.xy * 2.0 - 1.0; c.xy = c.xy * 2.0 - 1.0;
+            return vec4( w.x * vec3( 0.0, a.y, a.x ) + w.y * vec3( b.x, 0.0, b.y ) + w.z * vec3( c.x, c.y, 0.0 ), w.x * a.z + w.y * b.z + w.z * c.z );
+          }
+          void main() {`
         )
         .replace(
+          "#include <map_fragment>",
+          `vec3 hzN = normalize( vHzN ); float hzA = 0.6, hzB = 0.6;
+          if ( uRockOn > 0.5 ) {
+            vec3 w = pow( abs( hzN ), vec3( 5.0 ) ); w /= w.x + w.y + w.z;
+            vec4 a = hzTri( vHzObj * 0.36, w ), b = hzTri( vHzObj * 1.5 + 0.2, w );
+            vec3 g = a.xyz * 1.4 + b.xyz * 0.9;
+            g -= hzN * dot( g, hzN );
+            hzN = normalize( hzN - g ); hzA = a.w; hzB = b.w;
+          }
+          diffuseColor.rgb *= mix( 0.35, 1.5, hzA ) * mix( 0.6, 1.3, hzB );`
+        )
+        .replace("#include <normal_fragment_maps>", "normal = normalize( vHzM * hzN );")
+        .replace(
           "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\n\tif ( vHzHeat > 0.001 ) {\n\t\tfloat hv = hzVein( vHzObj );\n\t\ttotalEmissiveRadiance += ( mix( vec3( 2.2, 0.28, 0.02 ), vec3( 5.0, 2.0, 0.42 ), vHzHeat ) * hv * hv + vec3( 0.34, 0.05, 0.0 ) * vHzHeat ) * vHzHeat;\n\t}"
+          `#include <emissivemap_fragment>
+          if ( vHzHeat > 0.001 ) {
+            // 熱い岩: 割れ目の奥は、赤〜黄に光る。くぼみは、ぼんやり赤い
+            float ck = max( smoothstep( 0.3, 0.08, hzA ), 0.75 * smoothstep( 0.34, 0.1, hzB ) );
+            totalEmissiveRadiance += ( mix( vec3( 2.2, 0.28, 0.02 ), vec3( 5.0, 2.0, 0.42 ), vHzHeat ) * ck * ck + vec3( 0.75, 0.1, 0.005 ) * vHzHeat * smoothstep( 0.85, 0.3, hzA * 0.6 + hzB * 0.4 ) ) * vHzHeat;
+          }`
         );
     };
     rockM.customProgramCacheKey = () => "hzRock";

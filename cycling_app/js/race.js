@@ -732,13 +732,24 @@ const Race = (() => {
       return { m, face };
     };
     const boardR = mkBoard(1), boardL = mkBoard(-1);
-    // 柱(2本)・足・板の上の細い灯り
+    // 柱(2本)・足・板の上の細い灯り。異世界のコースは、道の外に地面がない(溶岩への斜面)ので、
+    // 道のわきの低い岩の壁の上(高さ WT)に、1本の柱を立てて、板をうしろから支える
+    const TOP = BY + BH / 2, WT = 0.46;
     const postG = mergeG([
-      new THREE.CylinderGeometry(0.045, 0.055, BY + BH / 2, 10).translate(-BW / 2 + 0.12, (BY + BH / 2) / 2, 0),
-      new THREE.CylinderGeometry(0.045, 0.055, BY + BH / 2, 10).translate(BW / 2 - 0.12, (BY + BH / 2) / 2, 0),
-      new THREE.CylinderGeometry(0.2, 0.26, 0.1, 12).translate(-BW / 2 + 0.12, 0.05, 0),
-      new THREE.CylinderGeometry(0.2, 0.26, 0.1, 12).translate(BW / 2 - 0.12, 0.05, 0),
-      new THREE.BoxGeometry(BW + 0.12, 0.06, 0.12).translate(0, BY + BH / 2 + 0.03, 0),
+      ...(WR
+        ? [
+            new THREE.CylinderGeometry(0.06, 0.08, TOP - WT, 14).translate(0, (TOP + WT) / 2, -0.12),
+            new THREE.CylinderGeometry(0.16, 0.2, 0.1, 16).translate(0, WT + 0.05, -0.12),
+            new THREE.BoxGeometry(BW * 0.8, 0.09, 0.06).translate(0, BY + 0.2, -0.06),
+            new THREE.BoxGeometry(BW * 0.8, 0.09, 0.06).translate(0, BY - 0.2, -0.06),
+          ]
+        : [
+            new THREE.CylinderGeometry(0.045, 0.055, TOP, 10).translate(-BW / 2 + 0.12, TOP / 2, 0),
+            new THREE.CylinderGeometry(0.045, 0.055, TOP, 10).translate(BW / 2 - 0.12, TOP / 2, 0),
+            new THREE.CylinderGeometry(0.2, 0.26, 0.1, 12).translate(-BW / 2 + 0.12, 0.05, 0),
+            new THREE.CylinderGeometry(0.2, 0.26, 0.1, 12).translate(BW / 2 - 0.12, 0.05, 0),
+          ]),
+      new THREE.BoxGeometry(BW + 0.12, 0.06, 0.12).translate(0, TOP + 0.03, 0),
     ]);
     const posts = new THREE.InstancedMesh(postG, edgeM, 48);
     (posts.count = 0), (posts.frustumCulled = false), posts.instanceMatrix.setUsage(THREE.DynamicDrawUsage), (posts.castShadow = true), root.add(posts);
@@ -5005,7 +5016,8 @@ const Race = (() => {
       if (s.t - b.posT > 2) {
         b.posT = s.t;
         const rd = C.Roads.ride(b.along), W = rd ? rd.W : 5;
-        const sd = b.dir > 0 ? -1.9 : Math.min(W, 14) - 0.9 + 1.0; // 右へ曲がるなら左の外、左へ曲がるなら右の外
+        const out = WR ? 0.71 : 1.0; // 道のはしから外へ(m)。異世界のコースは、岩の壁のまん中
+        const sd = b.dir > 0 ? -0.9 - out : Math.min(W, 14) - 0.9 + out; // 右へ曲がるなら左の外、左へ曲がるなら右の外
         const eye = C.riderPos(Math.max(0, b.along - 16), 0.6);
         for (let k = 0; k < 3; k++) {
           const q = C.riderPos(b.along - 5 + k * 5.5, sd), pt = b.pts[k];

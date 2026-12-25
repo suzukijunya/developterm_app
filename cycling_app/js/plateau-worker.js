@@ -9,6 +9,7 @@
 //   near: 走る線から clear より近いが、NEAR_HARD よりは遠い建物(形は残してある)。画面側で、道の面にかからず走る線から
 //         離れているかを道の形で調べ、だめな物だけ形と細部を取り除く。[中心x, 中心z(=頂点の anc), 点の数 n, x0, z0, … ] を続ける
 //   inst: 建物の細部(窓枠・ベランダ・室外機など)の部品の置き方。1つぶん15個の数(下の KIT_* を参照)
+//   occ: 壁の上の辺(下の occOf を参照)。画面側で、建物のうしろに隠れて見えない細部を描かないようにするのに使う
 //   壁の写真つきの版(LOD2/3/4)は、写真をそのまま貼る(大きすぎる写真は texMax の幅に縮める)
 
 importScripts("vendor/draco/draco_wasm_wrapper.js");
@@ -23,6 +24,63 @@ const dracoGet = () =>
 // ↑ モジュール自体が then を持つので、そのまま返すと Promise が待ち続ける。{ m } に包んだまま使う
 
 let R = null; // 走るルート { xy, lat0, lon0, kx, kz, grid }
+
+// 壁の上の辺を書き出す。建物ごとに [中心x, 足もとy, 中心z(= 頂点の anc), 辺の数 n, (x0, y0, z0, x1, y1, z1) × n] を続ける。
+// 建物は、足もとから この辺まで壁でふさがっているので、うしろの物を隠す(js/kit-worker.js が使う)。
+// 辺の向きは、外から見て右 → 左(壁の表がどちらかわかるように)。形そのものから作るので、保存した形にも使える(保存の形式は変わらない)
+function occOf(groups) {
+  const by = new Map();
+  let total = 0;
+  for (const g of groups) {
+    const { pos: P, anc: A } = g, n = P.length / 9;
+    let ax = NaN, az = NaN, e = null;
+    for (let t = 0; t < n; t++) {
+      const o = t * 9, x0 = P[o], y0 = P[o + 1], z0 = P[o + 2], x1 = P[o + 3], y1 = P[o + 4], z1 = P[o + 5], x2 = P[o + 6], y2 = P[o + 7], z2 = P[o + 8];
+      const ux = x1 - x0, uy = y1 - y0, uz = z1 - z0, vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, L = Math.hypot(nx, ny, nz);
+      if (L < 1e-4 || Math.abs(ny) > L * 0.2) continue; // 屋根・床
+      const lo = Math.min(y0, y1, y2), hi = Math.max(y0, y1, y2);
+      // 地面から立つ壁か、背の高い壁だけ(軒先の板のような、下があいている物は数えない)
+      if (lo > A[o + 1] + 1 && hi - lo < 2.5) continue;
+      if (A[o] !== ax || A[o + 2] !== az) {
+        (ax = A[o]), (az = A[o + 2]);
+        const k = ax + "," + az;
+        e = by.get(k);
+        if (!e) by.set(k, (e = { x: ax, y: A[o + 1], z: az, up: [], low: new Set() }));
+      }
+      for (let q = 0; q < 3; q++) {
+        const i = o + q * 3, j = o + ((q + 1) % 3) * 3, dx = P[j] - P[i], dz = P[j + 2] - P[i + 2], side = (dx * nz - dz * nx) / L;
+        // 上の辺は、外から見て右から左へ進む。となりの三角形が同じ辺を下の辺に使っていれば、壁の中の線(四角の対角線)なので、いらない
+        if (side < -0.03) e.up.push(i, j, g);
+        else if (side > 0.03) e.low.add(key(P, j, i));
+      }
+    }
+  }
+  for (const e of by.values()) {
+    const U = e.up, l = [];
+    for (let i = 0; i < U.length; i += 3) if (!e.low.has(key(U[i + 2].pos, U[i], U[i + 1]))) l.push(U[i], U[i + 1], U[i + 2]);
+    (e.up = l), (e.low = null), (total += l.length ? 4 + l.length * 2 : 0);
+  }
+  const out = new Float32Array(total);
+  let w = 0;
+  for (const e of by.values()) {
+    if (!e.up.length) continue;
+    (out[w++] = e.x), (out[w++] = e.y), (out[w++] = e.z), (out[w++] = e.up.length / 3);
+    for (let i = 0; i < e.up.length; i += 3) for (const v of [e.up[i], e.up[i + 1]]) for (let c = 0; c < 3; c++) out[w++] = e.up[i + 2].pos[v + c];
+  }
+  return out;
+  // 2つの点をつなぐ辺の名札(cm の細かさ)
+  function key(P, i, j) {
+    let a = 17, b = 29;
+    for (const v of [i, j])
+      for (let c = 0; c < 3; c++) {
+        const q = Math.round(P[v + c] * 100) | 0;
+        a = Math.imul(a ^ q, 16777619);
+        b = Math.imul(b + q, 2654435761 | 0) ^ (b >>> 13);
+      }
+    return (a >>> 6) * 67108864 + (b >>> 6);
+  }
+}
 let CLEAR = 3.5;
 // 走る線(道の中心)からこれより近い建物は、道の上にあると決めて必ず外す(m)。CLEAR までの間は「near」(画面側で決める)
 const NEAR_HARD = 1.5;
@@ -151,6 +209,7 @@ self.onmessage = async (e) => {
       out.id = d.id;
       out.saved = true;
       for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer);
+      tr.push((out.occ = occOf(out.groups)).buffer);
       if (out.inst) tr.push(out.inst.buffer);
       if (out.foot) tr.push(out.foot.buffer);
       if (out.cut) tr.push(out.cut.buffer);
@@ -183,8 +242,9 @@ self.onmessage = async (e) => {
       const out = build([d.part], null, {}, true);
       const tr = [];
       for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer);
-      tr.push(out.inst.buffer, out.foot.buffer);
-      self.postMessage({ id: d.id, groups: out.groups, inst: out.inst, foot: out.foot }, tr);
+      const occ = occOf(out.groups);
+      tr.push(out.inst.buffer, out.foot.buffer, occ.buffer);
+      self.postMessage({ id: d.id, groups: out.groups, inst: out.inst, foot: out.foot, occ }, tr);
     } catch (err) {
       self.postMessage({ id: d.id, error: String((err && err.message) || err) });
     }
@@ -211,6 +271,7 @@ self.onmessage = async (e) => {
         out.images = images;
       }
       out.id = d.id;
+      tr.push((out.occ = occOf(out.groups)).buffer);
       for (const im of out.images) tr.push(...(im.strips || [im.bitmap || im.bytes]));
       self.postMessage(out, tr);
     } catch (err) {
