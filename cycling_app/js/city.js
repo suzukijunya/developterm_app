@@ -1675,7 +1675,8 @@ const City = (() => {
     return m;
   }
   // 外壁の材質: 1階には専用の絵(入口・店)を貼り、窓ガラスには空を映す(見る角度が浅いほど強く映る)
-  const facU = { uZen: { value: null }, uHor: { value: null }, uRefl: { value: 1 } };
+  // uAmb: 壁と部品が、まわりの景色(映り込みの絵)から受ける光の割合。空からの光(lights.hemi)と同じ物を2回数えていて、日かげの壁が明るすぎた分を減らす
+  const facU = { uZen: { value: null }, uHor: { value: null }, uRefl: { value: 1 }, uAmb: { value: 0.4 } };
   // 写真の街(PV)と共有する値: 使っている写真3枚の、撮った場所と向き(p: 世界の座標)・距離の絵(d)・小さくぼかした写真(s)・重み(k)
   // on>0 のコマだけ、建物の細部を写真に合わせる(写真がしっかり貼れる壁の細部は消し、壁の色を写真の色に寄せる)。on は写真全体の出具合
   const pvU = { on: { value: 0 }, m: { value: 0.0026 }, p: [{ value: null }, { value: null }, { value: null }], d: [{ value: null }, { value: null }, { value: null }], s: [{ value: null }, { value: null }, { value: null }], k: { value: null } };
@@ -1771,23 +1772,26 @@ const City = (() => {
     const pop = m.onBeforeCompile;
     m.onBeforeCompile = (sh) => {
       pop(sh);
-      Object.assign(sh.uniforms, { uMask: { value: f.mask }, uGround: { value: f.ground }, uGMask: { value: f.gmask }, uGk: { value: f.fw / f.gw }, uFw: { value: f.fw }, uSt: { value: f.st }, uCell: { value: new THREE.Vector2(...f.cell) }, uZen: facU.uZen, uHor: facU.uHor, uRefl: facU.uRefl }, pvUniforms());
+      Object.assign(sh.uniforms, { uMask: { value: f.mask }, uGround: { value: f.ground }, uGMask: { value: f.gmask }, uGk: { value: f.fw / f.gw }, uFw: { value: f.fw }, uSt: { value: f.st }, uCell: { value: new THREE.Vector2(...f.cell) }, uZen: facU.uZen, uHor: facU.uHor, uRefl: facU.uRefl, uAmb: facU.uAmb }, pvUniforms());
       sh.vertexShader =
-        "varying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBh;\nvarying vec4 vTone;\n" +
+        "varying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBhV;\nvarying vec4 vTone;\n" +
         PV_GLSL +
-        sh.vertexShader.replace(
+        // 壁と屋根の色は、見た目の色(sRGB)で書いてあるので、描く色(リニア)に直す(前はそのまま使っていて、黒い瓦も茶色のタイルも白っぽく見えた)
+        sh.vertexShader.replace("#include <color_vertex>", "#include <color_vertex>\n vColor = pow(max(vColor, vec3(0.0)), vec3(2.2));\n // 足もとの陰(0.74〜1)は色の数字にかけてあるので、2.2乗で濃くなりすぎた分を戻す\n if (abs(normal.y) < 0.55) vColor *= pow(0.74 + 0.26 * clamp((position.y - anc.y) / 4.0, 0.0, 1.0), -1.2);").replace(
           "#include <begin_vertex>",
           `vFh = position.y - anc.y;
         vWall = step(abs(normal.y), 0.5);
         vFn = normal;
-        vBh = fract(sin(dot(anc.xz, vec2(12.9898, 78.233))) * 43758.5453);
+        vBhV = floor(fract(sin(dot(anc.xz, vec2(12.9898, 78.233))) * 43758.5453) * 256.0) / 256.0; // 建物ごとの番号(0〜1 を 256 段に)
         vFw = (modelMatrix * vec4(position, 1.0)).xyz;
         // 写真の街: 建物ごとの色の見当(使っている写真の重みで混ぜる)
         vTone = uPvOn > 0.001 ? pvToneAll((modelMatrix * vec4(anc.x, anc.y + 4.0, anc.z, 1.0)).xyz) : vec4(0.0);
         #include <begin_vertex>`
         );
       sh.fragmentShader =
-        "varying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBh;\nvarying vec4 vTone;\nuniform sampler2D uMask;\nuniform sampler2D uGround;\nuniform sampler2D uGMask;\nuniform float uGk;\nuniform float uFw;\nuniform float uSt;\nuniform vec2 uCell;\nuniform float uRefl;\nuniform vec3 uZen;\nuniform vec3 uHor;\n" +
+        // vBh: 建物ごとの番号。面の中を通って届く値は、画素ごとにごくわずかにずれるので、256 段のいちばん近い段に戻してから使う
+        // (前はそのまま乱数の種にしていて、明かりのついた窓と店のガラスが、画素ごとに点いたり消えたりのザラザラになっていた)
+        "varying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBhV;\n#define vBh (floor(vBhV * 256.0 + 0.5) / 256.0)\nvarying vec4 vTone;\nuniform sampler2D uMask;\nuniform sampler2D uGround;\nuniform sampler2D uGMask;\nuniform float uGk;\nuniform float uFw;\nuniform float uSt;\nuniform vec2 uCell;\nuniform float uRefl;\nuniform float uAmb;\nuniform vec3 uZen;\nuniform vec3 uHor;\n" +
         LINE_GLSL +
         `
     // 傾いた屋根の模様(k: 0=瓦 1=スレート 2=金属のたてはぜ)。p は世界の位置、n は面の向き
@@ -1895,10 +1899,10 @@ const City = (() => {
             `#include <metalnessmap_fragment>
         // 写真の街: 写真の色に、壁の色を寄せる(写真が貼られた所と、貼られていない所の色が合うように)
         if (vTone.w > 0.01 && vWall > 0.5 && vUv.y > -50.0) {
-          vec3 tgt = pow(vTone.rgb, vec3(2.2)) * 1.1, base = max(vColor * 0.82, vec3(0.03));
+          vec3 tgt = pow(vTone.rgb, vec3(2.2)) * 1.1, base = max(vColor * 0.82, vec3(0.012));
           float lt = dot(tgt, vec3(0.3, 0.59, 0.11)), lb = dot(base, vec3(0.3, 0.59, 0.11));
-          vec3 cr = clamp((tgt / max(lt, 0.02)) / (base / lb), vec3(0.7), vec3(1.4));
-          vec3 k = clamp(lt / lb, 0.45, 1.7) * mix(vec3(1.0), cr, 0.6);
+          vec3 cr = clamp((tgt / max(lt, 0.02)) / (base / lb), vec3(0.5), vec3(2.0));
+          vec3 k = clamp(lt / lb, 0.3, 12.0) * mix(vec3(1.0), cr, 0.6); // 描く色(2.2乗した色)の比なので、見た目の色の比より広い
           diffuseColor.rgb *= mix(vec3(1.0), k, vTone.w * 0.85);
         }
         // 地面の近くは、はね返りの汚れで少し暗く
@@ -1906,9 +1910,10 @@ const City = (() => {
         roughnessFactor = mix(roughnessFactor, 0.05, facGlass);
         metalnessFactor = mix(metalnessFactor, 0.92 * uRefl, facGlass);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.6, 0.68), facGlass * 0.7);`
-          );
+          )
+          .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "fac6";
+    m.customProgramCacheKey = () => "fac9";
     return m;
   }
   // ---------- 建物の細部の部品(窓枠・庇・室外機・手すり・階段など) ----------
@@ -2168,11 +2173,12 @@ const City = (() => {
     if (!popU.uG3.value) popU.uG3.value = new THREE.Vector4(0, 0, 0, 0);
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uPopT: popU.uPopT, uG3: popU.uG3, uShops: popU.uShops, uWin: kitU.uWin, uRefl: facU.uRefl }, pvUniforms());
+      Object.assign(sh.uniforms, { uPopT: popU.uPopT, uG3: popU.uG3, uShops: popU.uShops, uWin: kitU.uWin, uRefl: facU.uRefl, uAmb: facU.uAmb }, pvUniforms());
       sh.vertexShader =
         "attribute vec4 anc;\nattribute vec3 kofs;\nattribute float kfl;\nuniform float uPopT;\nuniform vec4 uG3;\nuniform vec3 uShops[16];\nvarying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\n" +
         PV_GLSL +
-        sh.vertexShader.replace(
+        // 部品の色(instanceColor)も、見た目の色(sRGB)で届く。描く色(リニア)に直してから、部品の中の濃さ(color)を掛ける
+        sh.vertexShader.replace("#include <color_vertex>", "vColor = color * pow(max(instanceColor.xyz, vec3(0.0)), vec3(2.2));").replace(
           "#include <project_vertex>",
           `vec3 kX = normalize(instanceMatrix[0].xyz), kY = normalize(instanceMatrix[1].xyz), kZ = normalize(instanceMatrix[2].xyz);
         vec4 kp = instanceMatrix * vec4(transformed, 1.0);
@@ -2195,7 +2201,7 @@ const City = (() => {
         gl_Position = projectionMatrix * mvPosition;`
         );
       sh.fragmentShader =
-        "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nuniform float uWin;\nuniform float uRefl;\n" +
+        "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nuniform float uWin;\nuniform float uRefl;\nuniform float uAmb;\n" +
         // 生け垣の葉に使う、なめらかなむら(3D の値ノイズ)。升の番号は 289 で回して、大きな座標でも乱数がくずれないようにする
         "float kH3(vec3 p) { p = mod(p, 289.0); return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }\n" +
         "float kVN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n" +
@@ -2261,9 +2267,10 @@ const City = (() => {
             `#include <emissivemap_fragment>
         // 夜に光る部品(看板・玄関の灯り・廊下の灯り)
         if (vKf.x < -2.5 && vKf.x > -3.5) totalEmissiveRadiance += diffuseColor.rgb * uWin * 1.4;`
-          );
+          )
+          .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "kit2";
+    m.customProgramCacheKey = () => "kit3";
     return (kitMatL = m);
   }
   // ワーカーの書き出し(1つぶん15個の数)を描く。
@@ -2796,7 +2803,7 @@ const City = (() => {
         uv.push(u, v);
         col.push(c[0], c[1], c[2]);
       };
-      const PAL = [[0.82, 0.8, 0.76], [0.7, 0.72, 0.76], [0.86, 0.84, 0.8], [0.62, 0.6, 0.6], [0.78, 0.7, 0.62], [0.66, 0.7, 0.72]];
+      const PAL = [[0.82, 0.8, 0.76], [0.7, 0.72, 0.76], [0.86, 0.84, 0.8], [0.62, 0.6, 0.6], [0.78, 0.7, 0.62], [0.66, 0.7, 0.72]].map((c) => c.map((v) => v ** 2.2)); // 見た目の色(sRGB)→ 描く色(リニア)
       for (const [id, h0, ll] of data.b) {
         await rest();
         if (!isNear(project(ll[0], ll[1]))) continue;
@@ -2829,7 +2836,7 @@ const City = (() => {
         // 高さがわからない建物は、広さから見当をつける(広いほど高め)
         const h = h0 || Math.min(40, 5.5 + k * 5 + Math.sqrt(Math.abs(area) / 2) * 0.22);
         const c = PAL[Math.floor(hash(id + 7) * PAL.length)];
-        const cr = [c[0] * 0.45, c[1] * 0.45, c[2] * 0.48];
+        const cr = [c[0] * 0.33, c[1] * 0.33, c[2] * 0.35];
         let per = hash(id + 3) * 8;
         for (let i = 0; i < pts.length; i++) {
           const a = pts[i], b = pts[(i + 1) % pts.length];
@@ -3119,6 +3126,7 @@ const City = (() => {
       const c = Brands.tone(kind, name);
       if (!tones.has(c)) {
         const mt = new (T().MeshLambertMaterial)({ color: c });
+        mt.color.convertSRGBToLinear();
         mt.userData.noPv = true;
         tones.set(c, mt);
       }
@@ -3199,7 +3207,7 @@ const City = (() => {
       };
       // 店は地図の点から作った形で、写真(写真の街)には同じ形が写っていない。写真を貼ると、道ばたに浮いた板に
       // まわりの景色が貼りついて見えるので、店には写真を貼らない(作った形のまま見せる)
-      for (const k in M) M[k].userData.noPv = true;
+      for (const k in M) (M[k].userData.noPv = true), M[k].isMeshLambertMaterial && M[k].color.convertSRGBToLinear(); // 色は見た目の色なので、描く色に直す(前は駐車場も壁も白っぽかった)
       return M;
     }
     // 道のどちら側か・道のふちまでの距離から、建てる場所と向きを決める
@@ -5395,13 +5403,13 @@ const City = (() => {
             c.save();
             c.translate(x, y);
             c.rotate(hash(i * 11) * 6.28);
-            c.fillStyle = `rgb(${Math.floor(l * 0.58)},${Math.floor(l)},${Math.floor(l * 0.42)})`;
+            c.fillStyle = `rgb(${Math.floor(l * (0.78 + hash(i * 19) * 0.08))},${Math.floor(l)},${Math.floor(l * 0.6)})`;
             c.beginPath();
             c.moveTo(-L2, 0);
             c.quadraticCurveTo(0, -W2 * 1.5, L2, 0);
             c.quadraticCurveTo(0, W2 * 1.5, -L2, 0);
             c.fill();
-            c.strokeStyle = `rgba(${Math.floor(l * 0.8)},${Math.min(255, Math.floor(l * 1.25))},${Math.floor(l * 0.55)},0.8)`;
+            c.strokeStyle = `rgba(${Math.floor(l * 0.98)},${Math.min(255, Math.floor(l * 1.22))},${Math.floor(l * 0.74)},0.8)`;
             c.lineWidth = 0.8;
             c.beginPath();
             c.moveTo(-L2, 0);
@@ -5453,6 +5461,8 @@ const City = (() => {
       };
       // ガードパイプは細いので、写真の街の写真は貼らない(写真では後ろの景色が写っていて、宙に浮いた帯に見える)
       M.rail.userData.noPv = true;
+      // 色だけの材質は、見た目の色で書いてあるので、描く色に直す(前は電柱も幹も土も白っぽかった)
+      for (const k of ["pole", "dark", "trunk", "soil", "grate", "rail"]) M[k].color.convertSRGBToLinear();
       for (const k in M) clipMat(M[k]);
       return M;
     }
@@ -5962,7 +5972,24 @@ const City = (() => {
         t.anisotropy = 4;
         return t;
       };
-      const sign = (draw) => new THREE.MeshBasicMaterial({ map: cvs(128, 128, draw), transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, forceSinglePass: true });
+      // 標識の表は光を受ける板(夜は、ライトを返す分だけ少し明るい)。裏は、同じ形の灰色の板と、柱に留める金具
+      // (前は1枚の板の両面に表の絵が出て、裏から見ると「30」や「止まれ」が左右逆に見えた)
+      const sign = (draw) => {
+        const map = cvs(128, 128, draw);
+        const back = cvs(128, 128, (c, w, h) => {
+          draw(c, w, h);
+          c.globalCompositeOperation = "source-in";
+          c.fillStyle = "#9da1a4";
+          c.fillRect(0, 0, w, h);
+          c.globalCompositeOperation = "source-atop";
+          for (const y of [34, 82]) (c.fillStyle = "#7d8184"), c.fillRect(0, y, w, 9), (c.fillStyle = "#b9bdbf"), c.fillRect(0, y, w, 2.5);
+        });
+        // 影は表の板だけが、両面で落とす(葉の影と同じ描き方なので、走っている途中で新しいシェーダーを作らない)
+        const O = { transparent: true, alphaTest: 0.5, shadowSide: THREE.DoubleSide };
+        const m = new THREE.MeshLambertMaterial(Object.assign({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.12 }, O));
+        m.userData.back = new THREE.MeshLambertMaterial(Object.assign({ map: back }, O));
+        return m;
+      };
       PM = {
         // 自販機の正面
         vend: new THREE.MeshBasicMaterial({
@@ -5984,6 +6011,26 @@ const City = (() => {
             c.fillRect(12, 198, w - 24, 40);
             c.fillStyle = "#d0d4d8";
             c.fillRect(14, 142, 60, 44);
+          }),
+        }),
+        // 自販機の箱の側面(白い絵に、機械ごとの色をかける): 板の合わせ目・下の空気の抜ける所・台・ふちの明るい線
+        vendBody: new THREE.MeshLambertMaterial({
+          map: cvs(128, 256, (c, w, h) => {
+            c.fillStyle = "#fff";
+            c.fillRect(0, 0, w, h);
+            const gr = c.createLinearGradient(0, h * 0.72, 0, h);
+            gr.addColorStop(0, "rgba(60,55,50,0)");
+            gr.addColorStop(1, "rgba(60,55,50,0.28)");
+            c.fillStyle = gr;
+            c.fillRect(0, h * 0.7, w, h * 0.3);
+            c.fillStyle = "rgba(0,0,0,0.42)";
+            c.fillRect(w * 0.2, 0, 1.6, h * 0.95);
+            c.fillRect(w * 0.8, 0, 1.6, h * 0.95);
+            c.fillStyle = "rgba(255,255,255,0.5)";
+            c.fillRect(w * 0.2 + 1.8, 0, 1, h * 0.95);
+            for (let i = 0; i < 7; i++) (c.fillStyle = "rgba(0,0,0,0.5)"), c.fillRect(w * 0.32, h * 0.8 + i * 4.6, w * 0.36, 2);
+            c.fillStyle = "#2c2d2f";
+            c.fillRect(0, h * 0.955, w, h * 0.045);
           }),
         }),
         body: new THREE.MeshLambertMaterial({ color: 0xffffff }),
@@ -6052,7 +6099,8 @@ const City = (() => {
           c.fill();
         }),
       };
-      for (const k in PM) clipMat(PM[k]);
+      for (const k of ["metal", "orange"]) PM[k].color.convertSRGBToLinear();
+      for (const k in PM) clipMat(PM[k]), PM[k].userData.back && clipMat(PM[k].userData.back);
       return PM;
     }
     // 道ばたの物を置く。同じ形はまとめて描く(数が多くても重くならない)
@@ -6061,12 +6109,13 @@ const City = (() => {
       const mt = new THREE.Matrix4(), ro = new THREE.Matrix4(), tr = new THREE.Matrix4(), c = new THREE.Color();
       // 向き: 自分の +z を、道の外向き(ox, oz)に合わせる
       const at = (p, lx, ly, lz, extraY = 0) => mt.makeTranslation(p.x, H(p.x, p.z) + 0.05, p.z).multiply(ro.makeRotationY(Math.atan2(p.ox, p.oz))).multiply(tr.makeTranslation(lx, ly, lz)).multiply(ro.makeRotationY(extraY));
-      const inst = (geo, mat, list, fn, colors) => {
+      // colors: 見た目の色(sRGB)。描く色(リニア)に直して渡す。raw = 描く色で決めてある物(葉)
+      const inst = (geo, mat, list, fn, colors, raw) => {
         if (!list.length) return null;
         const im = new THREE.InstancedMesh(geo, mat, list.length);
         list.forEach((p, i) => {
           im.setMatrixAt(i, fn(p, i));
-          if (colors) im.setColorAt(i, c.set(colors(p, i)));
+          if (colors) c.set(colors(p, i)), raw || c.convertSRGBToLinear(), im.setColorAt(i, c);
         });
         im.castShadow = true;
         g.add(im);
@@ -6074,7 +6123,7 @@ const City = (() => {
       };
       // 自販機(白・赤・青)
       const vend = props.filter((p) => p.kind === "vend");
-      inst(new THREE.BoxGeometry(1.0, 1.83, 0.7), pm.body, vend, (p) => at(p, 0, 0.915, 0.2), (p) => (p.r < 0.5 ? 0xf2f2ee : p.r < 0.75 ? 0xc8262a : 0x2a5fb0));
+      inst(new THREE.BoxGeometry(1.0, 1.83, 0.7), pm.vendBody, vend, (p) => at(p, 0, 0.915, 0.2), (p) => (p.r < 0.5 ? 0xe6e6e2 : p.r < 0.75 ? 0xb0242a : 0x24549c));
       inst(new THREE.PlaneGeometry(0.94, 1.76), pm.vend, vend, (p) => at(p, 0, 0.92, -0.155, Math.PI));
       // カーブミラー(オレンジの柱と、ふちつきの丸い鏡)
       const mir = props.filter((p) => p.kind === "mirror");
@@ -6089,14 +6138,17 @@ const City = (() => {
       inst(new THREE.CylinderGeometry(0.03, 0.03, 2.7, 6), pm.metal, signs, (p) => at(p, 0, 1.35, 0.1));
       for (const k of ["stop", "s30", "oneway"]) {
         const sz = k === "stop" ? 0.8 : 0.6;
-        inst(new THREE.PlaneGeometry(sz, sz), pm[k], signs.filter((p) => p.kind === k), (p) => at(p, 0.035, 2.35, 0.1, Math.PI / 2));
+        const l = signs.filter((p) => p.kind === k);
+        inst(new THREE.PlaneGeometry(sz, sz), pm[k], l, (p) => at(p, 0.035, 2.35, 0.1, Math.PI / 2));
+        const bk = inst(new THREE.PlaneGeometry(sz, sz), pm[k].userData.back, l, (p) => at(p, 0.033, 2.35, 0.1, -Math.PI / 2));
+        if (bk) bk.castShadow = false;
       }
       // 植木ばち(鉢と葉)
       const pl = props.filter((p) => p.kind === "plant");
       inst(new THREE.CylinderGeometry(0.2, 0.15, 0.34, 8), pm.pot, pl, (p) => at(p, 0, 0.17, 0.12), (p) => (p.r < 0.4 ? 0xa8623e : p.r < 0.7 ? 0x8c8e90 : 0xd8d2c4));
       // 鉢の草木: 葉むらの板を十字に2枚。3つに1つは花(小さな色の玉)がつく
       const lc = mats().leafCard;
-      for (const ry of [0, Math.PI / 2]) inst(new THREE.PlaneGeometry(0.85, 0.85), lc, pl, (p) => at(p, 0, 0.66 + p.r * 0.12, 0.12, ry + p.r * 3).multiply(tr.makeScale(1, 1 + p.r * 0.5, 1)), (p) => c.setHSL(0.27 + p.r * 0.08, 0.42, 0.26 + p.r * 0.08).getHex());
+      for (const ry of [0, Math.PI / 2]) inst(new THREE.PlaneGeometry(0.85, 0.85), lc, pl, (p) => at(p, 0, 0.66 + p.r * 0.12, 0.12, ry + p.r * 3).multiply(tr.makeScale(1, 1 + p.r * 0.5, 1)), (p) => c.setHSL(0.26 + p.r * 0.07, 0.2, 0.2 + p.r * 0.07).getHex(), true);
       const fl = pl.filter((p) => p.r > 0.62);
       for (const [dx, dy, dz] of [[0.12, 0.8, 0.1], [-0.1, 0.72, 0.2], [0.02, 0.9, 0.02], [-0.14, 0.84, 0.06]]) inst(new THREE.IcosahedronGeometry(0.05, 0), pm.body, fl, (p) => at(p, dx, dy, dz + 0.12), (p) => [0xe8506a, 0xf2c230, 0xf4f4f0, 0xb060d8][Math.floor(p.r * 31) % 4]);
       // 電柱: 足もとの黄色と黒のしま、広告の板(色だけ)
@@ -6519,7 +6571,7 @@ const City = (() => {
           const hs = (n) => hash(Math.round(x * 7) * 5 + Math.round(z * 3) * 13 + n * 71), k = 0.75 + hs(1) * 0.5, h = H(x, z) + 0.2;
           for (let j = 0; j < 3; j++) {
             bush.setMatrixAt(i * 3 + j, mt.makeTranslation(x, h + 0.3 * k, z).multiply(ro.makeRotationY(hs(2) * 3 + (j * Math.PI) / 3)).multiply(sc.makeScale(k, k, k)));
-            bush.setColorAt(i * 3 + j, c.setHSL(0.24 + hs(3) * 0.06, 0.32, 0.15 + hs(4 + j) * 0.07));
+            bush.setColorAt(i * 3 + j, c.setHSL(0.24 + hs(3) * 0.06, 0.22, 0.15 + hs(4 + j) * 0.07));
           }
         });
         fg.add(bush);
@@ -7288,8 +7340,8 @@ const City = (() => {
       const { a, L, ex, ez, nx, nz, D } = best, dw = D - 0.4;
       const put = (kit, t, d, y, sx, sy, sz, c, rx, rz) => {
         const x = a[0] + ex * t + nx * d, z = a[1] + ez * t + nz * d, yy = h.o.abs ? H(x, z) - 0.08 : h.y0 - 0.06;
-        // 色は見た目の色(sRGB)で書いてあるので、描く色(リニア)に直す
-        out.push(kit, x, yy + y, z, Math.atan2(rx == null ? nx : rx, rz == null ? nz : rz), sx, sy, sz, (c[0] / 255) ** 2.2, (c[1] / 255) ** 2.2, (c[2] / 255) ** 2.2, cx, yy, cz, 0);
+        // 色は見た目の色(sRGB)のまま渡す(部品の材質が、描く色に直す)
+        out.push(kit, x, yy + y, z, Math.atan2(rx == null ? nx : rx, rz == null ? nz : rz), sx, sy, sz, c[0] / 255, c[1] / 255, c[2] / 255, cx, yy, cz, 0);
       };
       const free = (t, d, r) => {
         const x = a[0] + ex * t + nx * d, z = a[1] + ez * t + nz * d;
@@ -10281,7 +10333,7 @@ const City = (() => {
             group,
             new THREE.PlaneGeometry(1.3, 0.9).translate(0, 0.42, 0),
             lc,
-            bushes.map((q) => [q[0], q[1], q[2], q[3] + ry, q[4], q[5], q[4], c.setHSL(0.26 + hash(Math.round(q[0] * 9)) * 0.06, 0.3, 0.16 + hash(Math.round(q[2] * 7)) * 0.06).getHex()])
+            bushes.map((q) => [q[0], q[1], q[2], q[3] + ry, q[4], q[5], q[4], c.setHSL(0.26 + hash(Math.round(q[0] * 9)) * 0.06, 0.2, 0.16 + hash(Math.round(q[2] * 7)) * 0.06).getHex()])
           );
       }
       await rest();
@@ -12502,6 +12554,7 @@ const City = (() => {
     function build(sg) {
       const THREE = T();
       if (!M) M = { pole: new THREE.MeshLambertMaterial({ color: 0x8e9196 }), box: new THREE.MeshLambertMaterial({ color: 0x2b2d31 }), off: new THREE.MeshLambertMaterial({ color: 0x1a1c1f }), g: new THREE.MeshBasicMaterial({ color: 0x19e8a8 }), y: new THREE.MeshBasicMaterial({ color: 0xffb21a }), r: new THREE.MeshBasicMaterial({ color: 0xff2a2a }), line: new THREE.MeshBasicMaterial({ color: 0xf2f2ee }) };
+      if (!M.lin) (M.lin = true), [M.pole, M.box, M.off].forEach((m) => m.color.convertSRGBToLinear()); // 見た目の色 → 描く色
       const g = new THREE.Group();
       const p = at(sg.along + 4), r = Roads.ride(sg.along + 4) || Roads.ride(sg.along - 12);
       const Lft = r ? r.off + 1.6 : 4; // 道の左端の外
@@ -14790,7 +14843,8 @@ void main() {
         if (A && t - a.t0 < 2) A.atk = { t0: t, tg: a.tkey ? live.get(a.tkey) || null : null, foe: a.foe, hit: false };
       }
       // 暗さ(0=昼 1=夜): 夜はふちの光を強め、体もうっすら自分で光る(闇にとけない)
-      const night = lights && lights.hemi ? Math.max(0, Math.min(1, (1.0 - lights.hemi.intensity) / 0.5)) : 0;
+      // (明かりの強さそのものではなく、時間帯の元の値から決める。仕上げの明かりの配分を変えても、昼が夜あつかいにならない)
+      const night = Math.max(0, Math.min(1, (1.0 - ((WD ? World.look() : TIMES[timeMode]) || TIMES.day).hemi[2]) / 0.5));
       if (PMAT) PMAT.uniforms.uA.value = 0.55 + 0.45 * night; // 昼は粒をひかえめに(明るい背景で白く飛ばない)
       if (PMAT && camera && renderer) PMAT.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(((camera.fov || 60) * Math.PI) / 360));
       const first = { you: null, opp: null };
@@ -15862,7 +15916,7 @@ void main() {
   // 設定の「きれいな絵づくり」で入/切。使えない端末(WebGL2なし等)では、入れても今までどおりに描く
   const Pretty = (() => {
     const has = () => typeof Post !== "undefined";
-    const LIGHT = { day: [1.55, 0.68], dusk: [1.5, 0.78], night: [1.2, 0.85] }; // [太陽, 空からの光] の倍率
+    const LIGHT = { day: [1.9, 0.54], dusk: [1.9, 0.72], night: [1.3, 1.0] }; // [太陽, 空からの光] の倍率
     let on = false;
     try {
       const phone = innerWidth < 900 || (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches);

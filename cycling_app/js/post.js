@@ -18,9 +18,9 @@ const Post = (() => {
   // 時間帯ごとの仕上げ。exp=明るさ, con=めりはり, sat=あざやかさ, lift/gain=暗い所・明るい所の色, bloom=にじみの強さ, thr=にじみ始める明るさ,
   // ao=陰の濃さ, vig=四すみの暗さ, haze=太陽の方角のかすみ(色・強さ)
   const LOOK = {
-    day: { exp: 1.25, con: 1.12, sat: 1.2, lift: [0.0, 0.004, 0.012], gain: [1.03, 1.0, 0.95], bloom: 0.12, thr: 1.2, sky: 0.3, ao: 1.0, vig: 0.2, haze: [1.0, 0.93, 0.8, 0.1] },
-    dusk: { exp: 1.2, con: 1.1, sat: 1.15, lift: [0.004, 0.002, 0.02], gain: [1.05, 0.99, 0.93], bloom: 0.25, thr: 0.9, sky: 0.45, ao: 0.95, vig: 0.26, haze: [1.0, 0.62, 0.34, 0.3] },
-    night: { exp: 1.4, con: 1.08, sat: 1.08, lift: [0.0, 0.003, 0.014], gain: [0.98, 1.0, 1.05], bloom: 0.32, thr: 0.85, sky: 0.25, ao: 0.85, vig: 0.3, haze: [0.5, 0.6, 1.0, 0.0] },
+    day: { exp: 1.05, con: 1.05, sat: 1.1, lift: [0.0, 0.004, 0.012], gain: [1.03, 1.0, 0.95], bloom: 0.12, thr: 1.2, sky: 0.3, ao: 1.0, vig: 0.2, haze: [1.0, 0.93, 0.8, 0.1] },
+    dusk: { exp: 1.3, con: 1.06, sat: 1.12, lift: [0.004, 0.002, 0.02], gain: [1.05, 0.99, 0.93], bloom: 0.25, thr: 0.9, sky: 0.45, ao: 0.95, vig: 0.26, haze: [1.0, 0.62, 0.34, 0.3] },
+    night: { exp: 1.55, con: 1.05, sat: 1.08, lift: [0.0, 0.003, 0.014], gain: [0.98, 1.0, 1.05], bloom: 0.32, thr: 0.85, sky: 0.25, ao: 0.85, vig: 0.3, haze: [0.5, 0.6, 1.0, 0.0] },
   };
 
   const VERT = "varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
@@ -30,37 +30,56 @@ const Post = (() => {
     float viewZ(vec2 uv){ float d = texture2D(tDepth, uv).x; float z = d * 2.0 - 1.0; return 2.0 * uNF.x * uNF.y / (uNF.y + uNF.x - z * (uNF.y - uNF.x)); }
     vec3 viewPos(vec2 uv, float z){ return vec3((uv * 2.0 - 1.0) * uTan * z, -z); }
   `;
-  // 1) すきまの陰: まわり12か所の奥行きを見て、その点がどれだけ囲まれているかを数える
+  // 1) すきまの陰: その点から見える空の広さを数える。画面の3つの向きに、左右3か所ずつ奥行きを見て、いちばん高くさえぎる物の角度を出し、
+  //    角度から「見えている空の割合」を式で計算する(地平線の角度を使うやり方)。まっすぐな壁と壁の角で、ちょうど半分になる
+  //    (前は、近くに物がある点を数えて4.2倍していたので、少しの段差でも真っ黒になり、壁の角に黒くぼやけた帯が出ていた)
   const AO_FRAG = `
     varying vec2 vUv; uniform vec2 uPx; uniform vec2 uPxD; uniform float uRad;
     ${DEPTH}
     // 奥行きの絵の「点の真ん中」に合わせる(ずれたまま位置を計算すると、ねた面に縞が出る)
     vec2 snap(vec2 uv){ return (floor(uv / uPxD) + 0.5) * uPxD; }
     float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+    // uv の所にある物が、空をどこまでさえぎるか(視線の向きから測った角度の cos)。lo: 面そのものの傾きでさえぎられる所
+    float hz(vec2 uv, vec3 P, vec3 V, vec3 N, float lo, float bias){
+      vec2 u = snap(uv);
+      vec3 v = viewPos(u, viewZ(u)) - P;
+      float l = length(v) + 1e-4;
+      v /= l;
+      // 遠い物ほど効かせない。平らな面は陰にしない(遠くほど、奥行きの粗さの分をゆるく)
+      float w = clamp((uRad - l) / (uRad * 0.65), 0.0, 1.0) * smoothstep(bias, bias + 0.1, dot(N, v));
+      return mix(lo, max(lo, dot(v, V)), w);
+    }
     void main(){
       vec2 uv0 = snap(vUv);
       float z = viewZ(uv0);
-      vec3 P = viewPos(uv0, z);
+      if (z > 150.0) { gl_FragColor = vec4(1.0, z, 0.0, 1.0); return; } // 遠くは陰をつけない(奥行きが粗くなるので)
+      vec3 P = viewPos(uv0, z), V = normalize(-P);
       // 面の向きは、となりの点との差から(左右・上下それぞれ、奥行きの差が小さいほうを使う。物の縁で向きが乱れないように)
       vec2 dx = vec2(uPxD.x, 0.0), dy = vec2(0.0, uPxD.y);
       float zl = viewZ(uv0 - dx), zr = viewZ(uv0 + dx), zd = viewZ(uv0 - dy), zu = viewZ(uv0 + dy);
       vec3 ddx = abs(zl - z) < abs(zr - z) ? P - viewPos(uv0 - dx, zl) : viewPos(uv0 + dx, zr) - P;
       vec3 ddy = abs(zd - z) < abs(zu - z) ? P - viewPos(uv0 - dy, zd) : viewPos(uv0 + dy, zu) - P;
       vec3 N = normalize(cross(ddx, ddy));
-      float rpx = clamp(uRad / (z * uTan.y * 2.0), 0.004, 0.11); // 画面の高さに対する半径
-      float a0 = ign(gl_FragCoord.xy) * 6.2831853, occ = 0.0;
+      float rpx = clamp(uRad / (z * uTan.y * 2.0), 0.004, 0.16); // 画面の高さに対する半径
+      float n0 = ign(gl_FragCoord.xy), n1 = ign(gl_FragCoord.yx + 37.5), vis = 0.0, bias = 0.04 + 0.01 * z;
       vec2 asp = vec2(uTan.y / uTan.x, 1.0);
-      for (int i = 0; i < 12; i++) {
-        float fi = (float(i) + 0.5) / 12.0, a = a0 + float(i) * 2.3999632, r = sqrt(fi) * rpx;
-        vec2 uv2 = snap(uv0 + vec2(cos(a), sin(a)) * r * asp);
-        float z2 = viewZ(uv2);
-        vec3 v = viewPos(uv2, z2) - P;
-        float l2 = dot(v, v), l = sqrt(l2) + 1e-4;
-        float k = max(0.0, dot(N, v) / l - 0.06 - 0.01 * z); // 平らな面は陰にしない(遠くほど、奥行きの粗さの分をゆるく)
-        occ += k * (1.0 / (1.0 + l2 / (uRad * uRad * 0.6))) * step(l, uRad * 2.5);
+      for (int s = 0; s < 3; s++) {
+        float phi = (float(s) + n0) * 1.04719755;
+        vec2 om = vec2(cos(phi), sin(phi));
+        vec3 D = vec3(om, 0.0), O = D - dot(D, V) * V, A = normalize(cross(O, V)), pN = N - A * dot(N, A);
+        float lp = length(pN) + 1e-5, cN = clamp(dot(pN, V) / lp, 0.0, 1.0), n = (dot(O, pN) < 0.0 ? -1.0 : 1.0) * acos(cN), sn = sin(n);
+        float l1 = cos(n + 1.5707963), l0 = cos(n - 1.5707963), h1 = l1, h0 = l0;
+        for (int k = 0; k < 3; k++) {
+          float r = (float(k) + n1) / 3.0;
+          vec2 o = om * asp * rpx * (r * r + 0.012);
+          h1 = max(h1, hz(uv0 + o, P, V, N, l1, bias));
+          h0 = max(h0, hz(uv0 - o, P, V, N, l0, bias));
+        }
+        float a1 = acos(clamp(h1, -1.0, 1.0)), a0 = -acos(clamp(h0, -1.0, 1.0));
+        vis += lp * (2.0 * cN + 2.0 * (a0 + a1) * sn - cos(2.0 * a0 - n) - cos(2.0 * a1 - n)) * 0.25;
       }
-      float ao = clamp(1.0 - occ / 12.0 * 4.2, 0.0, 1.0);
-      ao = mix(ao, 1.0, smoothstep(70.0, 150.0, z)); // 遠くは陰をつけない(奥行きが粗くなるので)
+      float ao = clamp(vis / 3.0, 0.0, 1.0);
+      ao = mix(ao, 1.0, smoothstep(70.0, 150.0, z));
       gl_FragColor = vec4(ao, z, 0.0, 1.0);
     }`;
   // 陰のぼかし(奥行きが近い所どうしだけ混ぜる。物の輪郭をまたがない)
@@ -139,6 +158,8 @@ const Post = (() => {
           ao += a.r * wi; w += wi;
         }
         ao /= w;
+        // まわりの面ではね返って届く光の分だけ、陰をうすくする(明るさ4割ほどの壁・道どうしのとき)
+        ao = max(ao, ((ao * 0.484 - 1.276) * ao + 1.792) * ao);
         dbg = ao;
         float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
         ao = mix(1.0, ao, uAO * (1.0 - smoothstep(2.0, 5.0, lum))); // 光っている所(窓・ライト)は暗くしない
