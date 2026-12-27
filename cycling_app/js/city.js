@@ -1494,7 +1494,7 @@ const City = (() => {
     r.fillRect(31, 0, 2, 128);
     mats = {
       bld: new THREE.MeshLambertMaterial({ map: tex(wall), emissiveMap: tex(glow), emissive: 0xffffff, emissiveIntensity: 0.85, vertexColors: true }),
-      road: new THREE.MeshLambertMaterial({ map: tex(rd), vertexColors: true }),
+      road: roadFade(new THREE.MeshLambertMaterial({ map: tex(rd), vertexColors: true })),
       area: Xing.holeMat(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })),
       pcol: new THREE.MeshLambertMaterial({ vertexColors: true }),
       fac: facadeMats(tex),
@@ -1543,6 +1543,12 @@ const City = (() => {
   // (前は影がまったく落ちず、どの面も日なたと同じ明るさで、切り絵を立てたように平らに見えた)。
   // 影の地図は自分のまわり160m四方だけなので、ほかの物の影は約60〜95mで、なめらかに消す(太陽に背を向けた面は、遠くでも暗いまま)
   const photoShadeU = { value: 0.42 }; // 影の所を暗くする割合(時間帯で変える。setTime)
+  // 地面の、影の所に残る光(空からの光だけになった明るさ。赤・緑・青)。道の面の影と同じ濃さにする(時間帯で変える。setTime)
+  const GROUND_SKY = { day: [0.42, 0.48, 0.56], dusk: [0.565, 0.604, 0.727], night: [0.78, 0.8, 0.84] };
+  const groundSkyU = { value: GROUND_SKY.day.slice() };
+  // 近くの舗装に掛ける色。夕方の道は、低い太陽の色に染まって見える(写真の地面は、うすくしか染めていない)ので、近くだけ道にそろえる
+  const GROUND_NEAR = { day: [1, 1, 1], dusk: [0.85, 0.67, 0.64], night: [0.8, 0.84, 0.96] };
+  const groundNearU = { value: GROUND_NEAR.day.slice() };
   // 夕方と夜の街灯の光。写真の壁と地面の写真は、ライトで照らさない材質(昼の光まで写真に写っている)なので、
   // 近くの街灯(NLW 本)の位置を材質へ渡して、灯具に近い所だけ、電球色の光で写真の色を見せる(ほかは暗いまま)。
   // 灯具の位置は、カメラの少し先に近い順。遠いものは強さをなめらかに0へ(入れかわりで、ぱっと変わらない)
@@ -5118,7 +5124,7 @@ const City = (() => {
       return null;
     }
     // ---- メッシュを作る ----
-    let M = null;
+    let M = null, GT = null; // GT: アスファルトの絵・でこぼこ・雲もよう(道の外の地面でも使う。groundTex)
     function mats() {
       if (M) return M;
       const THREE = T();
@@ -5229,6 +5235,7 @@ const City = (() => {
           .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n roughnessFactor = clamp(roughnessFactor * (0.8 + 0.34 * rdA.b - 0.1 * smoothstep(0.66, 0.8, rdB.g)), 0.25, 1.0);");
       };
       asphMat.customProgramCacheKey = () => "asph2";
+      GT = { asph, asphN, macro };
       // 縁石: コンクリートのブロック(長さ0.6m)のつなぎ目と、よごれ
       const curbT = tex((c) => {
         c.fillStyle = "#a9a8a2";
@@ -7066,6 +7073,7 @@ const City = (() => {
       }
       for (const p of polys) addPoly(p), rest.due() && (await rest());
       t.rect = tileRect(x, y);
+      Land.touch(t.rect, true); // 地面の印(側溝を描く道か)も、この道の形を見て決める
       await measureRect(t.rect, rest);
       t.polys = polys; // (道幅を測り終えてから。stateAt が "ok" になる)
       t.born = ++born;
@@ -7083,6 +7091,9 @@ const City = (() => {
       plantTrees,
       kindAt,
       mats,
+      groundTex: () => (mats(), GT),
+      // 走り出す前に描いておく見本: 自販機(数が少ないので、走っている途中で初めて見えた瞬間に、影の描き方が新しく作られていた)
+      samples: () => [[propMats().vendBody, "c"]],
       // ルート上の交差点の区間 [始まり, 終わり](m)
       crossings,
       stateAt,
@@ -9199,7 +9210,7 @@ const City = (() => {
         Object.assign(sh.uniforms, U);
         sh.vertexShader = "varying vec2 vLandW;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nvLandW = (modelMatrix * vec4(transformed, 1.0)).xz;");
         sh.fragmentShader =
-          "#define LAND_MASK 1\nvarying vec2 vLandW;\nuniform sampler2D uLandM;\nuniform vec4 uLandC;\n" +
+          `#define LAND_MASK ${MP}.0\n` + "varying vec2 vLandW;\nuniform sampler2D uLandM;\nuniform vec4 uLandC;\n" +
           sh.fragmentShader.replace(
             "#include <clipping_planes_fragment>",
             `if (uLandC.w > 0.5) {
@@ -9231,7 +9242,9 @@ const City = (() => {
       let cnt = 0;
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalCompositeOperation = "source-over";
-      c.clearRect(0, 0, MP, MP);
+      // 下地は不透明の黒にする(透明のままだと、ふちの濃淡が透明度のほうに入ってしまい、読み出した色ではふちが階段のようにギザギザになる)
+      c.fillStyle = "#000";
+      c.fillRect(0, 0, MP, MP);
       c.setTransform(k, 0, 0, k, MP / 2 - px * k, MP / 2 - pz * k);
       const L = [];
       for (const t of tiles.values()) if (t.group && t.group.userData.land) L.push(t.group.userData.land);
@@ -9248,41 +9261,65 @@ const City = (() => {
       dry(c);
       yield;
       // 水の穴は、護岸の線より少し内側まで(穴のふちが、護岸の天端の下にかくれるように)
-      c.globalCompositeOperation = "destination-out";
+      c.strokeStyle = "#000";
       c.lineWidth = 0.7;
       for (const l of L) for (const pts of l.water) (path(pts), c.closePath(), c.stroke());
       // 橋の所は地面(橋の床)を残す
       for (const l of L) for (const [pts, w] of l.bridge) ((c.lineWidth = w), path(pts), c.stroke());
-      c.globalCompositeOperation = "source-over";
-      c.strokeStyle = "#0f0";
       dry(c);
       yield;
+      // 車道。まず全部を緑 160 で引き、次に「ふちに側溝を描く所」だけを緑 255 で引き直す(側溝は、写真の地面の材質 groundDetail が描く)。
+      // 側溝を描くのは、道の詳しい形(Roads)がふちまで届いていない所だけ。Roads の道(種類4)には、もう側溝が付いている
+      const bare = []; // [点の列, 幅]
+      const pick = (pts, w) => {
+        let run = null;
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const a = pts[i], e = pts[i + 1], D = Math.hypot(e[0] - a[0], e[1] - a[1]);
+          if (D < 0.01) continue;
+          const nx = ((e[1] - a[1]) / D) * (w / 2 + 0.5), nz = (-(e[0] - a[0]) / D) * (w / 2 + 0.5), n = Math.ceil(D / 12);
+          for (let s = 0; s < n; s++) {
+            const x = a[0] + ((e[0] - a[0]) * (s + 0.5)) / n, z = a[1] + ((e[1] - a[1]) * (s + 0.5)) / n;
+            const q = [a[0] + ((e[0] - a[0]) * (s + 1)) / n, a[1] + ((e[1] - a[1]) * (s + 1)) / n];
+            if (Math.abs(x - px) < FR && Math.abs(z - pz) < FR && Roads.kindAt(x, z) !== 4 && Roads.kindAt(x + nx, z + nz) < 0 && Roads.kindAt(x - nx, z - nz) < 0) {
+              if (!run) bare.push([(run = [[a[0] + ((e[0] - a[0]) * s) / n, a[1] + ((e[1] - a[1]) * s) / n]]), w]);
+              run.push(q);
+            } else run = null;
+          }
+        }
+      };
+      c.strokeStyle = "#00a000";
       for (const l of L)
         for (const [pts, w] of l.road) {
-          (c.lineWidth = w), path(pts), c.stroke();
+          (c.lineWidth = w), path(pts), c.stroke(), pick(pts, w);
           if (++cnt % 24 === 0) dry(c), yield;
         }
       // 走る道
       if (route) {
-        c.lineWidth = 9;
-        c.beginPath();
-        let on = false;
+        let run = [];
+        const flush = () => {
+          if (run.length > 1) (c.lineWidth = 9), path(run), c.stroke(), pick(run, 9);
+          run = [];
+        };
         for (const q of route.xy) {
-          const far = Math.abs(q[0] - px) > MS * 0.6 || Math.abs(q[1] - pz) > MS * 0.6;
-          if (far) {
-            on = false;
-            continue;
-          }
-          if (on) c.lineTo(q[0], q[1]);
-          else c.moveTo(q[0], q[1]), (on = true);
+          if (Math.abs(q[0] - px) > MS * 0.6 || Math.abs(q[1] - pz) > MS * 0.6) flush();
+          else run.push(q);
         }
-        c.stroke();
+        flush();
+      }
+      dry(c);
+      yield;
+      c.strokeStyle = "#0f0";
+      for (const [pts, w] of bare) {
+        (c.lineWidth = w), path(pts), c.stroke();
+        if (++cnt % 24 === 0) dry(c), yield;
       }
       // 建物の輪郭(青): 地面の航空写真のうち、屋根が写っている所。写真の地面の材質が、ここを舗装に置きかえる(groundDetail)
       //  ・走る道に重なって外した建物(cut): 建物は建てないのに、写真には屋根が写っていて、道ぞいの地面に屋根の絵がべったり見える。
       //    輪郭と、その外へ 2.5m まで(写真の屋根は、建物の高さのぶん横へずれて写るので)。
-      //    敷地ごとに、アスファルト(青 255: 駐車場のような所)かコンクリート(青 180)にする
-      //  ・建てた建物: 写真の屋根が、ずれとひさしの分だけ建物の外へはみ出して地面に見える。輪郭の外へ 1.2m(青 110: コンクリート)
+      //    敷地ごとに、アスファルト(駐車場のような所)かコンクリートにする
+      //  ・建てた建物: 写真の屋根が、ずれとひさしの分だけ建物の外へはみ出して地面に見える。輪郭の外へ 1.2m(コンクリート)
+      // 青はどれも 255(ふちは、青が半分の所。マスの大きさ 0.8m より細かく、まっすぐに出る)。
+      // アスファルトの敷地には、赤を青の 60/255 だけ混ぜる(青との比で見るので、ふちで薄くなっても種類は変わらない)
       // 別の絵に描いてから、青だけを足す(赤=水・緑=道の印はそのまま)。近く(写真の屋根が気になる範囲)の建物だけ描く
       if (!bcv) (bcx = page()), (bcv = bcx.canvas);
       dry(c);
@@ -9334,7 +9371,7 @@ const City = (() => {
       };
       yield;
       // 建てた建物のまわり(先に描く。外した建物の敷地が重なったら、そちらを上に)
-      b.strokeStyle = "rgb(0,0,110)";
+      b.strokeStyle = "rgb(0,0,255)";
       b.lineWidth = 2.4;
       // foot: [種類, 足もとy, 選びの値, 点の数 n, x0, z0, …]
       for (const t of PL) {
@@ -9358,7 +9395,7 @@ const City = (() => {
       b.lineWidth = 5;
       dry(b);
       yield;
-      const lot = (x, z) => (b.fillStyle = b.strokeStyle = hash(Math.round(x * 3) * 7 + Math.round(z * 3) * 131) < 0.6 ? "rgb(0,0,255)" : "rgb(0,0,180)");
+      const lot = (x, z) => (b.fillStyle = b.strokeStyle = hash(Math.round(x * 3) * 7 + Math.round(z * 3) * 131) < 0.6 ? "rgb(60,0,255)" : "rgb(0,0,255)");
       for (const t of PL) {
         const cut = t.cut;
         if (cut)
@@ -9391,7 +9428,8 @@ const City = (() => {
       if (!tex) return;
       // 区画ができた・消えたとき(dirty)は、続けて何度も描き直さないよう、1秒に1回まで(実物の建物の区画は次々に届くため)
       const t0 = performance.now();
-      if (!job && ((dirty && t0 - drawnT > 1000) || !ctr || Math.hypot(p.x - ctr[0], p.z - ctr[1]) > 250)) (dirty = false), (jobC = [p.x, p.z]), (job = redraw(p.x, p.z));
+      if (!dirty && soon.length && soon.some((r) => p.x > r[0] - 150 && p.x < r[2] + 150 && p.z > r[1] - 150 && p.z < r[3] + 150)) dirty = true;
+      if (!job && ((dirty && t0 - drawnT > 1000) || !ctr || Math.hypot(p.x - ctr[0], p.z - ctr[1]) > 250)) (dirty = false), (soon.length = 0), (jobC = [p.x, p.z]), (job = redraw(p.x, p.z));
       if (job) {
         const ms = riding() ? share(2) : 40;
         while (job && performance.now() - t0 < ms) if (job.next().done) job = null;
@@ -9420,7 +9458,10 @@ const City = (() => {
     }
     // 区画ができた・消えた: 次のコマで印を描き直す
     // r: 実物の建物の区画の四角。印に描くのは真ん中から FR m までの建物だけなので、そこにかからない区画なら描き直さない
-    const touch = (r) => {
+    // later: 道の形の区画。側溝が見えるのは近くだけなので、150m まで近づいてから描き直す(その前に、250m ごとの描き直しが来れば、それで済む)
+    const soon = [];
+    const touch = (r, later) => {
+      if (later && r) return void soon.push(r);
       const c = (job && jobC) || ctr; // 描いている途中なら、その絵の真ん中
       if (!r || !c || (r[0] < c[0] + FR + 40 && r[2] > c[0] - FR - 40 && r[1] < c[1] + FR + 40 && r[3] > c[1] - FR - 40)) dirty = true;
     };
@@ -13086,8 +13127,19 @@ const City = (() => {
     const THREE = T();
     return new THREE.Color(PHOTO_GROUND).multiply(new THREE.Color(photoTint));
   }
+  // 地図の線から描いた道。写真に重ねているときは、近く(地面を舗装の絵にしている所。groundDetail)では消す(二重の帯に見えるため)
+  const roadNearU = { value: 0 };
+  function roadFade(m) {
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uRdNear = roadNearU;
+      sh.fragmentShader = "uniform float uRdNear;\n" + sh.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n diffuseColor.a *= mix(uRdNear, 1.0, smoothstep(40.0, 85.0, length(vViewPosition)));");
+    };
+    m.customProgramCacheKey = () => "roadfade";
+    return m;
+  }
   function photoStyle() {
     // 写真があるときは、描いた道をうすくして写真の道を見せる。公園などの色ぬりは消す
+    roadNearU.value = photoOn ? 0 : 1;
     mats.road.transparent = true;
     mats.road.opacity = photoOn ? 0.28 : 1;
     mats.road.depthWrite = !photoOn;
@@ -13121,9 +13173,74 @@ const City = (() => {
     return o === scene;
   };
   const unseen = (g) => g.children.some((c) => reveal.includes(c)); // まだ見せていない物が残っているか
-  // 地面の航空写真は、近くで見るとぼやける。細かいざらつき(砂・アスファルトの粒)を重ねて、近くでも面に見えるようにする
+  // 道の外の地面。遠くは航空写真、近くは舗装の絵にする。
+  // 写真は 1目が約60cm なので、自転車の高さから見ると、ぼけた灰色の面と白いしみにしか見えなかった(すぐ横の道は石の粒まで見えるのに)。
+  // 近く(約40mまで。85mで写真に戻す)は、写真の色を大きくならして「草・土・舗装」と明るさだけを読み取り、
+  // 道と同じアスファルトの粒・コンクリートの目地・ひび・補修の跡を、場所(世界の x,z)から描く。太陽の影も落とす。
   let detailTex = null;
-  function groundDetail(mat, tileM) {
+  const GROUND_GLSL = `uniform sampler2D uDetail; uniform float uDetailRep;
+    uniform sampler2D uGAsph; uniform sampler2D uGAsphN; uniform sampler2D uGMacro; uniform vec2 uGDir; uniform vec3 uGSky; uniform vec3 uGNear;
+    varying vec3 vLampP;
+    #if __VERSION__ >= 300
+      #define gTex(s, uv, gx, gy) textureGrad(s, uv, gx, gy)
+    #else
+      #define gTex(s, uv, gx, gy) texture2D(s, uv)
+    #endif
+    #ifdef LAND_MASK
+      // 印を、まわり4点の重みつき平均(3次の B スプライン)でなめらかに読む。ふつうに読むと、ななめのふちが波打つ
+      vec4 gMask(sampler2D s, vec2 uv) {
+        vec2 t = uv * LAND_MASK - 0.5, i = floor(t), f = t - i, f2 = f * f, f3 = f2 * f;
+        vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
+        vec2 g0 = w0 + w1, g1 = w2 + w3, a = (i - 0.5 + w1 / g0) / LAND_MASK, b = (i + 1.5 + w3 / g1) / LAND_MASK;
+        return g0.y * (g0.x * texture2D(s, a) + g1.x * texture2D(s, vec2(b.x, a.y))) + g1.y * (g0.x * texture2D(s, vec2(a.x, b.y)) + g1.x * texture2D(s, b));
+      }
+      // なめらかに読んだ印の値(ふちで 0.5)から、ふちまでの長さ(m。内側が +)。1.6m より遠くは頭打ち
+      float gDist(float v) { v = clamp(v, 0.005, 0.995); return 0.296 * log(v / (1.0 - v)); }
+    #endif
+    float gRnd(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    // 近くの舗装。w: 世界の x,z(m)、gx・gy: 画素1つぶんの動き、con: コンクリートの割合、fine: 細い線(目地・ひび)を描く強さ。nw: 面の向き(返す)
+    vec3 gPave(vec2 w, vec2 gx, vec2 gy, vec3 mA, vec3 mB, float con, float fine, out vec3 nw) {
+      float px = max(max(length(gx), length(gy)) * 0.5, 0.002); // 画素の大きさ(m)
+      vec2 st = vec2(dot(w, uGDir), dot(w, vec2(-uGDir.y, uGDir.x))); // 通りにそった向き・横切る向き
+      // --- アスファルト: 道と同じ粒の絵を、向きを変えた2枚でまぜる
+      const mat2 R = mat2(0.4774, 0.6006, -0.6006, 0.4774);
+      vec2 ua = w / 3.0, ga = gx / 3.0, gb = gy / 3.0;
+      float k2 = smoothstep(0.42, 0.58, mB.b);
+      vec3 as = mix(gTex(uGAsph, ua, ga, gb).rgb, gTex(uGAsph, R * ua + 0.19, R * ga, R * gb).rgb, k2);
+      vec3 nt = mix(gTex(uGAsphN, ua, ga, gb).xyz, gTex(uGAsphN, R * ua + 0.19, R * ga, R * gb).xyz, k2) * 2.0 - 1.0;
+      float gr = dot(as, vec3(0.333)) / 0.11 - 1.0; // 粒の明るさのむら(コンクリートでも、弱めて使う)
+      vec3 mC = gTex(uGMacro, w * 0.29 + 0.71, gx * 0.29, gy * 0.29).rgb; // こまかいむら(大きさ 1m〜数cm)
+      as *= 3.3 * (0.76 + 0.36 * mA.r + 0.24 * (mB.r - 0.5));
+      as = mix(as, as * vec3(1.09, 1.04, 0.96) + 0.02, smoothstep(0.35, 0.8, mA.g)); // 古くて白っぽくなった所
+      as *= 1.0 - 0.32 * smoothstep(0.64, 0.8, mB.g) * smoothstep(0.38, 0.6, mA.b); // 油・水のしみ
+      // 四角い補修の跡(新しくて黒い)と、管を埋めた細長い跡。通りの向きにそろえる。ふちには、つなぎ目のタール
+      vec2 pc = floor(st / 9.0), pf = st - (pc + 0.5) * 9.0;
+      float h0 = gRnd(pc), h1 = gRnd(pc + 17.3), h2 = gRnd(pc + 41.7), h3 = gRnd(pc + 73.1);
+      vec2 hs = vec2(0.6 + 2.2 * h1 * h1, 0.45 + 1.3 * h2), pd = abs(pf - (vec2(h2, h3) - 0.5) * (8.4 - 2.0 * hs)) - hs;
+      float sd = h0 < 0.4 ? max(pd.x, pd.y) : 9.0, tr = floor(st.y / 14.0), sg = floor(st.x / 37.0 + gRnd(vec2(tr, 3.0)));
+      float td = gRnd(vec2(tr, sg)) < 0.38 ? abs(st.y - (tr + 0.15 + 0.7 * gRnd(vec2(tr, 9.0))) * 14.0) - 0.36 : 9.0;
+      float dd = min(sd, td), wob = (mB.r - 0.5) * 0.05, aa = px * 0.75;
+      dd += wob;
+      float ins = 1.0 - smoothstep(-aa, aa, dd), seam = (1.0 - smoothstep(0.014, 0.014 + aa, abs(dd))) * min(1.0, 0.028 / px);
+      as *= mix(1.0, sd < td ? 0.66 + 0.3 * h3 : 0.8, ins);
+      as *= 1.0 - 0.55 * seam;
+      // --- コンクリート: 目地(縦 3.6m・横 2.7m)で区切った板。板ごとに少し色がちがい、目地のきわは黒ずむ
+      vec2 js = vec2(3.6, 2.7), jc = floor(st / js), jf = abs(fract(st / js) - 0.5) * js, jd = js * 0.5 - jf;
+      float je = min(jd.x, jd.y) + wob * 0.2;
+      vec3 co = vec3(0.49, 0.482, 0.455) * (0.92 + 0.14 * gRnd(jc + 5.0)) * (0.72 + 0.3 * mA.g + 0.36 * (mB.g - 0.5) + 0.16 * mC.r);
+      co *= 1.0 - 0.17 * smoothstep(0.6, 0.72, mC.g) * smoothstep(0.35, 0.7, mB.b); // 小さなしみ
+      co *= 1.0 + 0.3 * gr; // 砂の粒
+      co *= 1.0 - 0.2 * smoothstep(0.55, 0.8, mB.r) - 0.16 * (1.0 - smoothstep(0.0, 0.35, je)) * (0.4 + mB.b);
+      co *= 1.0 - 0.62 * fine * (1.0 - smoothstep(0.006, 0.006 + aa, je)) * min(1.0, 0.016 / px);
+      co = mix(co, co * vec3(0.8, 0.86, 0.68), smoothstep(0.6, 0.85, mB.g) * smoothstep(0.45, 0.7, mA.b) * 0.7); // うすい苔
+      vec3 c = mix(as, co, con);
+      // --- ひび: 雲もようの等高線(くねくねした細い線)。ひびの多い所と、ほとんど無い所がある
+      float cn = abs(mB.g - 0.5) / max(length(vec2(dFdx(mB.g), dFdy(mB.g))), 1e-4); // 線までの画素の数
+      c *= 1.0 - 0.5 * fine * (1.0 - smoothstep(0.35, 1.1, cn)) * min(1.0, 0.012 / px) * smoothstep(0.5, 0.68, mA.r) * (1.0 - ins);
+      nw = normalize(vec3(nt.x, max(nt.z, 0.3), nt.y) * vec3(1.0 - 0.7 * con, 1.0, 1.0 - 0.7 * con));
+      return c;
+    }`;
+  function groundDetail(mat, tileM, dir) {
     const THREE = T();
     if (!detailTex) {
       const cv = document.createElement("canvas");
@@ -13143,54 +13260,141 @@ const City = (() => {
     }
     const rep = Math.max(8, Math.round(tileM / 2.2)); // 1枚の模様が約2.2m
     lampInit();
-    const day = new THREE.Color(PHOTO_GROUND); // 昼の地面の写真の色(街灯の近くは、この色に電球色を掛けて見せる)
+    const day = new THREE.Color(PHOTO_GROUND), G = Roads.groundTex(); // day: 昼の地面の写真の色(街灯の近くは、この色に電球色を掛けて見せる)
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uDetail = { value: detailTex };
       sh.uniforms.uDetailRep = { value: rep };
+      sh.uniforms.uGAsph = { value: G.asph };
+      sh.uniforms.uGAsphN = { value: G.asphN };
+      sh.uniforms.uGMacro = { value: G.macro };
+      sh.uniforms.uGDir = { value: dir };
+      sh.uniforms.uGSky = groundSkyU;
+      sh.uniforms.uGNear = groundNearU;
       Object.assign(sh.uniforms, lampU);
-      sh.vertexShader = "varying vec3 vLampP;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nvLampP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-      sh.fragmentShader = "uniform sampler2D uDetail;\nuniform float uDetailRep;\nvarying vec3 vLampP;\n" + LAMP_GLSL + "\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      // 面の向きは、いつも真上とみなす(影の計算に使うだけ。形のデータを軽くするため、向きは持たせていない)
+      sh.vertexShader = "varying vec3 vLampP;\n" + sh.vertexShader
+        .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0.0, 1.0, 0.0);")
+        .replace("#include <project_vertex>", "#include <project_vertex>\nvLampP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      sh.fragmentShader = GROUND_GLSL + "\n" + LAMP_GLSL + "\n" + sh.fragmentShader
+        .replace("#include <map_fragment>", `#include <map_fragment>
+        vec3 gN = vec3(0.0, 1.0, 0.0);
+        float gLampK = 0.82; // 街灯の光で見せる明るさ(舗装の絵は、写真より明るい色なので弱める)
         #ifdef USE_MAP
+          vec2 gw = vLampP.xz, gdx = dFdx(gw), gdy = dFdy(gw);
+          // --- 遠く: 航空写真。
           // 写真に焼き込まれた影(建物の影の空き地など)は、空の光だけで照らされて青みがかった暗い灰色になっていて、
           // 低い角度から見ると、青黒いしみ(水面や反射のよう)に見える(この画面では影を自分で落とすので、二重にもなる)。
           // 青みがかった暗めの所(=影)だけ、青みを抜いて明るくする(木の緑・屋根の赤などの色は残す)
+          vec3 gP = sampledDiffuseColor.rgb;
           {
-            vec3 sc = sampledDiffuseColor.rgb;
+            vec3 sc = gP;
             float tl = dot(sc, vec3(0.2126, 0.7152, 0.0722));
             float shd = smoothstep(0.012, 0.05, sc.b - sc.r) * smoothstep(0.012, 0.04, sc.b - sc.g * 0.85) * (1.0 - smoothstep(0.14, 0.26, tl));
             shd = max(shd, 1.0 - smoothstep(0.02, 0.06, tl)); // とても暗い所(真っ黒な影)も
             vec3 lift = mix(vec3(tl) * vec3(1.04, 1.0, 0.92), sc, 0.25) * clamp(0.2 / max(tl, 0.01), 1.0, 2.4);
-            diffuseColor.rgb = diffuse * mix(sc, lift, shd * 0.8);
+            gP = mix(sc, lift, shd * 0.8);
           }
+          gP *= 0.8 + 0.28 * texture2D(uDetail, vUv * uDetailRep).r + 0.14 * texture2D(uDetail, vUv * uDetailRep * 0.23 + 0.37).r;
+          // --- Land の印: 青 = 写真に屋根が写っている所(外した建物の敷地・建てた建物のまわり)、緑 = 車道(1.0 = ふちに側溝を描く道 / 0.63 = 描かない道)。
+          // gLot: 敷地か、gCon: コンクリートの割合、gLotD: 敷地のふちまでの長さ(m)、gGutD: 側溝を描く道のふちから内側へ何m、gGutA: 道にそった長さ
+          float gD = length(vViewPosition), gNear = 1.0 - smoothstep(40.0, 85.0, gD), gLot = 0.0, gCon = 0.0, gLotD = 9.0, gGutD = 9.0, gGutA = 0.0;
+          float gPx = max(max(length(gdx), length(gdy)) * 0.5, 0.002), gAA = gPx * 0.75; // 画素の大きさ(m)と、ふちのぼかし
           #ifdef LAND_MASK
-          // 建物の輪郭の所(Land の印の青。道に重なって外した建物・建てた建物のまわり): 写真には屋根が写っていて、
-          // 地面に屋根の絵(瓦の筋・色)がべったり貼られて見える。そこだけ、コンクリートの舗装に置きかえる。木や芝の緑は写真のまま
-          if (uLandC.w > 0.5) {
-            vec2 bq = (vLandW - uLandC.xy) / uLandC.z + 0.5;
-            if (bq.x > 0.002 && bq.x < 0.998 && bq.y > 0.002 && bq.y < 0.998) {
-              vec3 s0 = sampledDiffuseColor.rgb;
-              float veg = smoothstep(0.01, 0.04, s0.g - max(s0.r, s0.b) * 0.97);
-              // 青の強さ: 0.43 = 建物のまわり(コンクリート) / 0.71 = 外した建物の敷地(コンクリート) / 1.0 = 同(アスファルト)
-              float bv = texture2D(uLandM, bq).b;
-              float pv = smoothstep(0.16, 0.38, bv) * (1.0 - veg);
-              if (pv > 0.001) {
-                // 汚れのむら(数mの大きさ)と、細かいむら。アスファルトは暗く、少し青みのある灰色
-                float m1 = texture2D(uDetail, vLandW * 0.0015 + 0.21).r, m2 = texture2D(uDetail, vLandW * 0.0068 + 0.64).r;
-                float asp = smoothstep(0.84, 0.95, bv);
-                vec3 pave = mix(vec3(0.37, 0.362, 0.345), vec3(0.2, 0.203, 0.212), asp) * (0.74 + 0.3 * m1 + 0.16 * m2);
-                diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * pave, pv);
+            if (uLandC.w > 0.5) {
+              vec2 bq = (vLandW - uLandC.xy) / uLandC.z + 0.5;
+              if (bq.x > 0.002 && bq.x < 0.998 && bq.y > 0.002 && bq.y < 0.998) {
+                vec4 gm = gNear > 0.0 ? gMask(uLandM, bq) : texture2D(uLandM, bq);
+                float dL = gDist(gm.b), dR = gDist(gm.g), t = clamp(gPx * 0.16, 0.004, 0.1);
+                float road = smoothstep(-gAA, gAA, dR);
+                gLot = smoothstep(-gAA, gAA, dL);
+                gCon = gLot * (1.0 - road) * (1.0 - smoothstep(0.118 - t, 0.118 + t, gm.r / max(gm.b, 0.02)));
+                gLotD = abs(dL) + road * 9.0;
+                if (gNear > 0.0 && dR > -0.1 && dR < 0.75) {
+                  // 印の値の傾き(画面の上の変わり方から、地面の上の向きに直す)= ふちに直角の向き
+                  vec2 dg = vec2(dFdx(gm.g), dFdy(gm.g)), gr = vec2(gdy.y * dg.x - gdx.y * dg.y, gdx.x * dg.y - gdy.x * dg.x) * sign(gdx.x * gdy.y - gdx.y * gdy.x);
+                  gr /= max(length(gr), 1e-9);
+                  if (texture2D(uLandM, bq + gr * 1.6 / uLandC.z).g > 0.83) {
+                    gGutD = dR;
+                    // 継ぎ目は、道にそった長さで決める(向きは、通りの向きから 22.5度きざみ)
+                    float an = atan(dot(gr, vec2(-uGDir.y, uGDir.x)), dot(gr, uGDir));
+                    an = floor(an / 0.3927 + 0.5) * 0.3927;
+                    gGutA = dot(vLandW, mat2(uGDir, vec2(-uGDir.y, uGDir.x)) * vec2(-sin(an), cos(an)));
+                  }
+                }
               }
             }
-          }
           #endif
-          float dA = texture2D(uDetail, vUv * uDetailRep).r, dB = texture2D(uDetail, vUv * uDetailRep * 0.23 + 0.37).r;
-          diffuseColor.rgb *= 0.8 + 0.28 * dA + 0.14 * dB;
-          // 夕方と夜: 街灯の真下のまわりだけ、写真の地面を電球色の光で見せる(ほかは時間帯の暗さのまま)
-          if (uLampK > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(diffuse, vec3(0.002)) * vec3(${day.r.toFixed(4)}, ${day.g.toFixed(4)}, ${day.b.toFixed(4)}) * vec3(1.0, 0.9, 0.74) * 0.82, lampLit(vLampP, vec3(0.0, 1.0, 0.0)));
-        #endif`);
+          gNear = max(gNear, gLot); // (屋根が写っている所は、遠くでも舗装にする)
+          if (gNear > 0.002) {
+            vec3 mA = gTex(uGMacro, gw * 0.0137, gdx * 0.0137, gdy * 0.0137).rgb, mB = gTex(uGMacro, gw.yx * 0.071 + 0.37, gdx.yx * 0.071, gdy.yx * 0.071).rgb;
+            // 写真を大きくならした色(約5m)。写真のふちの近くは、となりの写真とつながるように、ならす幅をせまくする
+            #if __VERSION__ >= 300
+              vec2 eb = min(vUv, 1.0 - vUv) * vec2(textureSize(map, 0));
+              vec3 gL = textureLod(map, vUv, clamp(log2(max(min(eb.x, eb.y), 0.5) * 2.0), 0.0, 3.0)).rgb;
+            #else
+              vec3 gL = sampledDiffuseColor.rgb;
+            #endif
+            gL *= vec3(1.05, 1.0, 0.92); // 写真の青みを抜く
+            float tl = dot(gL, vec3(0.2126, 0.7152, 0.0722)), wB = 1.0 - gLot;
+            float veg = wB * smoothstep(0.09, 0.15, (gL.g - max(gL.r, gL.b)) / (tl + 0.02) + (mB.b - 0.5) * 0.16);
+            float soil = wB * (1.0 - veg) * smoothstep(0.34, 0.42, (gL.r - gL.b) / (tl + 0.02) + (mB.r - 0.5) * 0.3);
+            float fine = 1.0 - smoothstep(16.0, 42.0, gD);
+            float n1 = gTex(uDetail, gw / 1.9, gdx / 1.9, gdy / 1.9).r, n2 = gTex(uDetail, gw.yx / 7.3 + 0.4, gdx.yx / 7.3, gdy.yx / 7.3).r;
+            vec3 c = gPave(gw, gdx, gdy, mA, mB, gCon, fine, gN) * clamp(1.0 + (tl - 0.24) * 0.7 * wB, 0.84, 1.2);
+            // 車道のふちの側溝(コンクリートのふた。幅 45cm、60cm ごとに継ぎ目)
+            if (gGutD < 1.0) {
+              float on = smoothstep(-gAA, gAA, gGutD) * (1.0 - smoothstep(0.45 - gAA, 0.45 + gAA, gGutD)), jt = 0.3 - abs(fract(gGutA / 0.6) - 0.5) * 0.6;
+              vec3 gc = vec3(0.5, 0.492, 0.465) * (0.84 + 0.3 * mB.g) * (0.88 + 0.24 * n1) * (0.94 + 0.12 * gRnd(vec2(floor(gGutA / 0.6 + 0.5), 3.0)));
+              gc *= 1.0 - 0.5 * fine * (1.0 - smoothstep(0.005, 0.005 + gAA, jt)) * min(1.0, 0.012 / gPx);
+              c = mix(c, gc, on) * (1.0 - 0.5 * fine * (1.0 - smoothstep(0.01, 0.01 + gAA, min(abs(gGutD), abs(gGutD - 0.45)))) * min(1.0, 0.02 / gPx));
+            }
+            // 舗装の種類の境目: 細いすき間と、ところどころに、すき間から生えた草
+            {
+              float ed = (1.0 - smoothstep(0.01, 0.01 + gAA, gLotD)) * min(1.0, 0.02 / gPx), wd = 1.0 - smoothstep(0.02, 0.12, gLotD + (n2 - 0.5) * 0.12);
+              c *= 1.0 - 0.6 * ed * fine;
+              c = mix(c, vec3(0.13, 0.18, 0.065) * (0.45 + 0.9 * n1), wd * smoothstep(0.5, 0.56, mB.b * 0.7 + n2 * 0.3) * smoothstep(0.5, 0.62, mA.g) * 0.9);
+            }
+            // 土・砂利 と 草
+            if (soil > 0.0) c = mix(c, vec3(0.43, 0.365, 0.285) * (0.62 + 0.5 * n1 + 0.26 * n2) * (0.8 + 0.4 * mA.r), soil);
+            if (veg > 0.0) c = mix(c, vec3(0.15, 0.215, 0.085) * (0.4 + 0.75 * n1 + 0.5 * n2) * (0.62 + 0.75 * mB.r) * mix(vec3(1.0), vec3(1.35, 1.15, 0.8), smoothstep(0.5, 0.8, mA.r)), veg);
+            gN = normalize(mix(gN, vec3((n1 - 0.5) * 0.5, 1.0, (n2 - 0.5) * 0.5), max(veg, soil)));
+            // この色は、写真に掛ける青みがかった色(PHOTO_GROUND)を打ち消して、見た目どおりの灰色にする
+            gP = mix(gP, c * vec3(${(day.g / day.r).toFixed(4)}, 1.0, ${(day.g / day.b).toFixed(4)}), gNear);
+            gN = normalize(mix(vec3(0.0, 1.0, 0.0), gN, gNear));
+          }
+          gLampK = mix(0.82, 0.5, gNear);
+          diffuseColor.rgb = diffuse * gP * mix(vec3(1.0), uGNear, gNear);
+        #endif`)
+        // ライトでは照らさない(写真に、昼の光まで写っているため)。太陽の影と、粒のでこぼこの陰だけをつける
+        .replace("#include <lights_lambert_fragment>", "").replace("#include <lights_fragment_begin>", "").replace("#include <lights_fragment_maps>", "").replace("#include <lights_fragment_end>", "")
+        .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>")
+        .replace("vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;", `
+        float gSun = mix(getShadowMask(), 1.0, smoothstep(62.0, 78.0, length(vViewPosition)));
+        #if NUM_DIR_LIGHTS > 0
+          vec3 gUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+          gSun *= clamp(dot(normalize((viewMatrix * vec4(gN, 0.0)).xyz), directionalLights[0].direction) / max(dot(gUp, directionalLights[0].direction), 0.2), 0.3, 1.6);
+        #endif
+        vec3 outgoingLight = diffuseColor.rgb * (uGSky + (1.0 - uGSky) * gSun);
+        // 夕方と夜: 街灯の真下のまわりだけ、地面を電球色の光で見せる(ほかは時間帯の暗さのまま)
+        if (uLampK > 0.0) outgoingLight = mix(outgoingLight, diffuseColor.rgb / max(diffuse, vec3(0.002)) * vec3(${day.r.toFixed(4)}, ${day.g.toFixed(4)}, ${day.b.toFixed(4)}) * vec3(1.0, 0.9, 0.74) * gLampK, lampLit(vLampP, vec3(0.0, 1.0, 0.0)));`);
     };
-    mat.customProgramCacheKey = () => "gdetail3" + rep;
+    mat.customProgramCacheKey = () => "gdetail5";
+    mat.extensions = { derivatives: true }; // (古い WebGL1 でも dFdx を使えるように)
     return mat;
+  }
+  // (x, z) の近くの通りの向き(3度きざみ。1枚ごとに少しずつ違うと、写真のつなぎ目で目地や補修の跡がずれるため)
+  function streetDir(x, z) {
+    let best = 1e18, a = 0;
+    const xy = (route && route.xy) || [];
+    for (let i = 0; i + 1 < xy.length; i++) {
+      const p = xy[i], q = xy[i + 1], ex = q[0] - p[0], ez = q[1] - p[1], l2 = ex * ex + ez * ez;
+      if (l2 < 1) continue;
+      const u = Math.max(0, Math.min(1, ((x - p[0]) * ex + (z - p[1]) * ez) / l2)), d = (x - p[0] - ex * u) ** 2 + (z - p[1] - ez * u) ** 2;
+      if (d < best) (best = d), (a = Math.atan2(ez, ex));
+    }
+    const st = Math.PI / 60;
+    a = Math.round((((a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2)) / st) * st; // 縦横は同じ模様なので、直角のぶんは無視してよい
+    return new (T().Vector2)(Math.cos(a), Math.sin(a));
   }
   let photoMore = 0;
   function wantPhotos(along) {
@@ -13243,7 +13447,8 @@ const City = (() => {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
       geo.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
-      const mesh = new THREE.Mesh(geo, Land.maskMat(Xing.holeMat(groundDetail(new THREE.MeshBasicMaterial({ color: photoGroundColor(), polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6 }), Math.hypot(b[0] - a[0], b[1] - a[1])))));
+      const mesh = new THREE.Mesh(geo, Land.maskMat(Xing.holeMat(groundDetail(new THREE.MeshLambertMaterial({ color: photoGroundColor(), polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6 }), Math.hypot(b[0] - a[0], b[1] - a[1]), streetDir((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)))));
+      mesh.receiveShadow = true;
       mesh.visible = false;
       mesh.userData.g3hide = true;
       photos.set(key, mesh);
@@ -16112,6 +16317,8 @@ void main() {
     scene.traverse((o) => o.isMesh && o.material && (o.material.isMeshBasicMaterial || o.material.isMeshLambertMaterial) && o.material.map && o.userData.photo && o.material.color.setHex(c.photo));
     // 実物の建物の写真の壁: 影の所を暗くする割合(夜は月あかりだけなので、ほとんど暗くしない)
     photoShadeU.value = timeMode === "night" ? 0.12 : timeMode === "dusk" ? 0.3 : 0.42;
+    groundSkyU.value = GROUND_SKY[timeMode].slice();
+    groundNearU.value = GROUND_NEAR[timeMode].slice();
     // 地面の航空写真も、壁の写真と同じ割合で暗くする
     for (const m of photos.values()) m.material.color.copy(photoGroundColor());
     const sel = $("ct-tod");
@@ -16329,7 +16536,7 @@ void main() {
     }
     buildGoal();
     // 車・人・電車の形と、あとから出てくる物の見本は、待っている間に作っておく(走り出してから作ると、その瞬間に引っかかる)
-    if (!WD) Traffic._tpl(), Trains.prep(), Warm.sample([...Crowd.samples(), ...Land.samples()]);
+    if (!WD) Traffic._tpl(), Trains.prep(), Warm.sample([...Crowd.samples(), ...Land.samples(), ...Roads.samples()]);
     hudDuel();
     // 最初の街が出るまで待つ(長くても40秒。出なければ道の線だけで走り出す)。異世界のコースは、もうできているので待たない
     sim.paused = true;
