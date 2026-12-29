@@ -236,6 +236,12 @@ void main(){
       for (const g of old.values()) this.gims.remove(g), g.traverse((o) => o.geometry && o.geometry.dispose());
       this.gm = now;
     }
+    // 描く準備(js/city.js の Warm)のための、見えない見本。初めて台が出てくるのは走り出してからなので、
+    // これがないと、そのときに描き方が作られて、いっしゅん引っかかる
+    sample() {
+      this.smp();
+      for (const o of [this.ramp(30, 34, -1, 1, 1), this.pad(36, 0, 1, 1)]) (o.visible = false), this.root.add(o);
+    }
     ramp(s0, s1, d0, d1, h) {
       const T = this.THREE, N = 18, W = 6, V = new T.Vector3(), g = new T.Group(), top = [], uv = [], ix = [], sd = [], su = [], q = [];
       const y = (u) => h * (0.3 * u + 0.7 * u * u);

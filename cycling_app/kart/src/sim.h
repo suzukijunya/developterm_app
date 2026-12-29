@@ -110,7 +110,7 @@ struct Sim {
   void thinkItem(Racer& r, Input& q, F km, F h);
   // 行って終わりのコース(open.cpp)
   void movers(Racer& r, F h);
-  F openLane(Racer& r, F& want, F lo, F hi, bool& hurry);
+  F openLane(Racer& r, F& want, F& lo, F& hi, bool& hurry);
   static F tightK(F k);
   F tightAt(F s) const;
   F cornerV(F s, F wm, F dec) const;

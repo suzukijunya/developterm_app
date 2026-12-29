@@ -222,9 +222,14 @@ F Sim::cornerV(F s, F wm, F dec) const {
   return cap;
 }
 
-// 相手が、車や人をよける・きつい角の手前で速さを落とす。want: 行きたい横の場所 lo・hi: 道の中の、行ける左と右の限り。返り値: 出してよい速さ
-F Sim::openLane(Racer& r, F& want, F lo, F hi, bool& hurry) {
+// 相手が、車や人をよける・きつい角の手前で速さを落とす。want: 行きたい横の場所 lo・hi: 道の中の、行ける左と右の限り(せまいすき間を抜けるときは、広げる)。返り値: 出してよい速さ
+F Sim::openLane(Racer& r, F& want, F& lo, F& hi, bool& hurry) {
   F v = std::max(4.f, r.v), cap = 1e9f;
+  // 車 m の横の x に、ほかの車や人がいるか
+  auto shut = [&](F x, const Mover& m) {
+    for (int j = 0; j < nmv; j++) { const Mover& o = mv[j]; if (&o != &m && o.type != 4 && std::fabs(t->diff(m.s, o.s)) < m.hl + o.hl + 1.5f && std::fabs(o.d - x) < o.hw + .5f) return true; }
+    return false;
+  };
   for (int pass = 0; pass < 2; pass++)
     for (int i = 0; i < nmv; i++) {
       const Mover& m = mv[i];
@@ -233,11 +238,20 @@ F Sim::openLane(Racer& r, F& want, F lo, F hi, bool& hurry) {
       if (a < -m.hl - 1.2f || a > 8 + cl * 1.6f) continue;
       F need = m.hw + (m.type == 1 ? 1.0f : m.type == 4 ? .55f : .95f), L = m.d - need, R_ = m.d + need;
       if (want <= L || want >= R_) { if ((r.d - m.d) * (want - m.d) > 0 || a > 12) continue; } // もう、よけた側にいる
-      bool okL = L > lo, okR = R_ < hi;
+      bool car = m.type == 1, okL = L > lo && !(car && shut(L, m)), okR = R_ < hi && !(car && shut(R_, m));
       if (okL && okR) want = std::fabs(L - r.d) < std::fabs(R_ - r.d) ? L : R_;
       else if (okL) want = L;
       else if (okR) want = R_;
-      else if (m.type == 1 && a > 0) cap = std::min(cap, std::max(0.f, m.v + (a - m.hl - 3) * 1.1f)); // 抜けられない: 後ろにつく
+      else if (car) { // ゆったりとは抜けられない: 体の幅だけ空いていれば、ゆっくり抜ける。それも無理なら、後ろにつく
+        const Smp& e = t->at(m.s);
+        F n2 = m.hw + .5f, l2 = Track::lo(e, .42f), h2 = Track::hi(e, .42f), xl = (l2 + m.d - n2) * .5f, xr = (h2 + m.d + n2) * .5f;
+        bool tl = m.d - n2 >= l2 && !shut(xl, m), tr = m.d + n2 <= h2 && !shut(xr, m);
+        if (tl || tr) {
+          want = tl && (!tr || std::fabs(xl - r.d) < std::fabs(xr - r.d)) ? xl : xr;
+          lo = std::min(lo, want), hi = std::max(hi, want);
+          if (a > 0) cap = std::min(cap, 7 + std::max(0.f, m.v) + std::max(0.f, a - m.hl - 4) * .9f);
+        } else if (a > 0) cap = std::min(cap, std::max(0.f, m.v + (a - m.hl - 3) * 1.1f));
+      }
       hurry = true;
     }
   const BikeDef& B = BIKES[r.bike];

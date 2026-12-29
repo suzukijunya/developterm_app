@@ -4,12 +4,14 @@
 //   2) 明るい所のにじみ(街灯・窓の明かり・ライト・太陽のまわり)
 //   3) フィルムのような色の出し方・時間帯ごとの色あい・四すみを少し暗く・色の段々を消す細かいノイズ
 //   4) 速さのぶれ(レースが motion() で強さを渡したときだけ): 進む先の一点から外へ、画面のはしほど長く流す
+//   5) ぬれた道(「雨の夜」のとき wet() で渡されたときだけ): 道の点から光をはね返した先を、描き終わった画面の中で探して映す
 // をかけて画面に出す。街そのものの描き方(形・枚数・遠くの省略)は変えない。
 // WebGL2 と小数の描き先が使えない端末、シェーダーが作れなかった端末では何もしない(今までどおりの描き方に戻る)。
 const Post = (() => {
   let R = null, T = null, ok = null, want = false, why = "";
   let W = 0, H = 0, sceneRT = null, aoRT = null, aoRT2 = null, bloomD = [], bloomU = [], quad = null, qScene = null, qCam = null, M = null;
   // 速さのぶれ: 強さ(0〜0.15。画面のはしで、流れの中心までの長さの何割を流すか)・進む向き(世界の向き)・流さない近さ(m)
+  let wetRT = null, wetC = [], wetO = null; // ぬれた道: 描き先・縦に縮めた絵4枚・いまの値(wet() で渡された物。null なら使わない)
   let mbRT = null, mbAmt = 0, mbKeep = 2, mbForce = false, mbNow = 0, mbKeepRT = false, tinyRT = null;
   const mbDir = [1, 0, 0];
   let prevTM = 0, inFrame = false, time = "day", passes = 0;
@@ -19,8 +21,9 @@ const Post = (() => {
   // ao=陰の濃さ, vig=四すみの暗さ, haze=太陽の方角のかすみ(色・強さ)
   const LOOK = {
     day: { exp: 1.05, con: 1.05, sat: 1.1, lift: [0.0, 0.004, 0.012], gain: [1.03, 1.0, 0.95], bloom: 0.12, thr: 1.2, sky: 0.3, ao: 1.0, vig: 0.2, haze: [1.0, 0.93, 0.8, 0.1] },
-    dusk: { exp: 1.3, con: 1.06, sat: 1.12, lift: [0.004, 0.002, 0.02], gain: [1.05, 0.99, 0.93], bloom: 0.25, thr: 0.9, sky: 0.45, ao: 0.95, vig: 0.26, haze: [1.0, 0.62, 0.34, 0.3] },
+    dusk: { exp: 1.24, con: 1.06, sat: 1.14, lift: [0.004, 0.002, 0.02], gain: [1.05, 0.99, 0.93], bloom: 0.25, thr: 1.12, sky: 0.45, ao: 0.95, vig: 0.26, haze: [1.0, 0.62, 0.34, 0.3] },
     night: { exp: 1.55, con: 1.05, sat: 1.08, lift: [0.0, 0.003, 0.014], gain: [0.98, 1.0, 1.05], bloom: 0.32, thr: 0.85, sky: 0.25, ao: 0.85, vig: 0.3, haze: [0.5, 0.6, 1.0, 0.0] },
+    rain: { exp: 1.6, con: 1.03, sat: 1.14, lift: [0.0012, 0.0014, 0.003], gain: [1.01, 1.0, 1.0], bloom: 0.42, thr: 0.85, sky: 0.2, ao: 0.85, vig: 0.32, haze: [0.5, 0.6, 1.0, 0.0] },
   };
 
   const VERT = "varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
@@ -125,10 +128,156 @@ const Post = (() => {
       s = s * 2.0 + texture2D(tSrc, vUv + uPx * vec2(-1.0, -1.0)).rgb + texture2D(tSrc, vUv + uPx * vec2(1.0, -1.0)).rgb + texture2D(tSrc, vUv + uPx * vec2(-1.0, 1.0)).rgb + texture2D(tSrc, vUv + uPx * vec2(1.0, 1.0)).rgb;
       gl_FragColor = vec4(s / 12.0 + texture2D(tAdd, vUv).rgb, 1.0);
     }`;
+  // 5) ぬれた道。道の面(uAt を通り、向きが uUp の平らな面)の近くで上を向いた所だけを、水でぬれた色にして、まわりの景色を映す。
+  //    水たまり(鏡に近い。雨つぶの波紋が広がる)と、ぬれたアスファルト(ざらざらなので、光が縦に長くのびる)を、街の中の位置から決めたもようで分ける。
+  //    映る物は、はね返った光の道すじを画面の上でたどり、奥行きの絵に当たった所の色。画面の外の物は映せないので、uOut の色にする。
+  //    縦にのびる光は、縦の向きにだけ縮めた絵(tC0〜tC3)を、はね返る先の上下に7か所読んで作る(横にはにじまない)
+  const WET_LAMPS = 15; // js/city.js の NLW + 1
+  const WET_FRAG = `#define WET_LAMPS ${WET_LAMPS}
+    varying vec2 vUv; uniform sampler2D tColor, tAO, tC0, tC1, tC2, tC3;
+    uniform mat4 uVW; uniform vec3 uUp, uAt, uOut; uniform vec4 uWet; uniform float uCov; uniform vec2 uPxD; uniform vec4 uLampW[WET_LAMPS];
+    ${DEPTH}
+    float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+    float h12(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    vec3 h32(vec2 p){ vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33); return fract((q.xxy + q.yzz) * q.zyx); }
+    float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h12(i), h12(i + vec2(1.0, 0.0)), f.x), mix(h12(i + vec2(0.0, 1.0)), h12(i + 1.0), f.x), f.y); }
+    // 雨つぶの波紋: ます目ごとに1つ、広がって消える輪。輪の斜面の向きを返す
+    vec2 ripple(vec2 p, float t){
+      vec2 r = vec2(0.0);
+      for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        vec2 q = p * (2.3 + fi * 1.1) + fi * 19.7, c = floor(q);
+        vec3 h = h32(c + fi * 37.0);
+        float u = t * (1.1 + 0.7 * h.z) + h.x * 9.0, n = floor(u), k = u - n;
+        vec3 g = h32(c + n * 7.3 + fi * 11.0);
+        vec2 d = q - c - 0.5 - (g.xy - 0.5) * 0.36;
+        float l = length(d) + 1e-4, R = 0.02 + k * 0.29;
+        r += d / l * sin((l - R) * 62.0) * smoothstep(0.075, 0.0, abs(l - R)) * (1.0 - k) * (1.0 - k) * step(0.25, g.z);
+      }
+      return r;
+    }
+    vec3 tap(vec2 u, float l){
+      u = clamp(u, vec2(0.001), vec2(0.999));
+      if (l < 1.0) return mix(texture2D(tC0, u).rgb, texture2D(tC1, u).rgb, l);
+      if (l < 2.0) return mix(texture2D(tC1, u).rgb, texture2D(tC2, u).rgb, l - 1.0);
+      return mix(texture2D(tC2, u).rgb, texture2D(tC3, u).rgb, min(1.0, l - 2.0));
+    }
+    // 街灯などの明かりが、ぬれた面のこまかいざらつきで、こちらへ縦に長くのびる光(GGX の式)。wp: 街の中の位置、v: こちらへの向き、a: ざらつき
+    vec3 lampSpec(vec3 wp, vec3 v, vec3 n, float a){
+      vec3 s = vec3(0.0); float nv = max(dot(n, v), 0.03);
+      for (int i = 0; i < WET_LAMPS - 1; i++) {
+        vec3 l = uLampW[i].xyz - wp; float d2 = dot(l, l), w = uLampW[i].w;
+        if (d2 > 3600.0 || w == 0.0) continue;
+        float d = sqrt(d2 + 1e-3); l /= d;
+        float nl = dot(n, l); if (nl < 0.004) continue;
+        vec3 h = normalize(l + v);
+        float nh = max(dot(n, h), 0.0), lh = max(dot(l, h), 0.0), r = min(1.0, a + (w < 0.0 ? 1.6 : 0.25) / d), r2 = r * r, q = nh * nh * (r2 - 1.0) + 1.0; // r: 明かりの大きさの分だけ、ぼかす
+        float D = r2 / (3.1416 * q * q) * (a * a) / r2, G = 0.5 / (nl * sqrt(nv * nv * (1.0 - r2) + r2) + nv * sqrt(nl * nl * (1.0 - r2) + r2)), F = 0.02 + 0.98 * pow(1.0 - lh, 5.0);
+        float e = abs(w) * (0.03 + 0.97 * smoothstep(-0.05, 0.42, l.y)) / (1.0 + d2 / 42.0) * (1.0 - smoothstep(2000.0, 3600.0, d2));
+        float q2 = e * D * G * F * nl * 6.0;
+        s += (w < 0.0 ? vec3(0.86, 0.94, 1.0) * 0.6 : vec3(1.0, 0.86, 0.66)) * (q2 / (1.0 + q2 * 0.55)); // 明るい所ほど、ゆるく頭打ちにする(白くとばないように)
+      }
+      return s * uLampW[WET_LAMPS - 1].x;
+    }
+    void main(){
+      vec3 c0 = texture2D(tColor, vUv).rgb;
+      gl_FragColor = vec4(c0, 1.0);
+      if (texture2D(tDepth, vUv).x >= 0.9999999) return;
+      float z = viewZ(vUv);
+      if (z > 240.0) return;
+      vec3 P = viewPos(vUv, z);
+      float lim = 0.34 + max(0.0, z - 14.0) * 0.075, wet = (1.0 - smoothstep(lim, lim * 1.5, abs(dot(P - uAt, uUp)))) * (1.0 - smoothstep(130.0, 240.0, z));
+      if (wet < 0.004) return;
+      vec2 dx = vec2(uPxD.x, 0.0), dy = vec2(0.0, uPxD.y);
+      float zl = viewZ(vUv - dx), zr = viewZ(vUv + dx), zd = viewZ(vUv - dy), zu = viewZ(vUv + dy);
+      vec3 ax = abs(zl - z) < abs(zr - z) ? P - viewPos(vUv - dx, zl) : viewPos(vUv + dx, zr) - P;
+      vec3 ay = abs(zd - z) < abs(zu - z) ? P - viewPos(vUv - dy, zd) : viewPos(vUv + dy, zu) - P;
+      wet *= smoothstep(0.78, 0.94, dot(normalize(cross(ax, ay)), uUp)) * uWet.x;
+      if (wet < 0.004) return;
+      vec3 V = P / length(P);
+      vec2 g = (uVW * vec4(P, 1.0)).xz;
+      // 水たまりのもよう: 大きなくぼみと、小さなくぼみ
+      float big = vn(g * 0.21) * 0.62 + vn(g * 0.53 + 7.0) * 0.38, pud = smoothstep(0.545, 0.64, big + (vn(g * 2.3 + 3.0) - 0.5) * 0.10);
+      // fw: 1画素が、道の上で何m か。アスファルトのつぶ(gr)と波紋(rk)は、画素より細かくなる遠さでは消す(砂あらしのような点々になるので)
+      float fw = z * uTan.y * 2.0 * uPxD.y / max(0.12, -dot(V, uUp)), rk = smoothstep(0.045, 0.010, fw) * (uCov > 0.0 ? smoothstep(uCov - 1.5, uCov + 1.5, z) : 1.0), gk = smoothstep(0.024, 0.006, fw);
+      float gr = gk > 0.0 ? (vn(mod(g, 64.0) * 62.0) - 0.5) * gk : 0.0;
+      vec2 rp = rk > 0.0 ? ripple(g, uWet.y) * rk : vec2(0.0);
+      rp = rp * mix(0.03, 0.17, pud) + (vec2(vn(g * 1.7 + 1.0), vn(g * 1.7 + 23.0)) - 0.5) * 0.012;
+      vec3 n = normalize(uUp + vec3(rp.x, 0.0, rp.y) * mat3(uVW));
+      vec3 r = reflect(V, n);
+      float up = dot(r, uUp);
+      if (up < 0.012) r = normalize(r + uUp * (0.012 - up));
+      // はね返った光を、画面の上のまっすぐな線としてたどる(奥行きは 1/距離 で直線になる)
+      float L = r.z > 0.0 ? min(170.0, (z - 0.4) / r.z) : 170.0;
+      vec3 E = P + r * L;
+      float ze = -E.z, ia = 1.0 / z, ib = 1.0 / ze;
+      vec2 b = E.xy / (ze * uTan) * 0.5 + 0.5, dl = b - vUv;
+      float tm = 1.0;
+      if (dl.y > 0.0) tm = min(tm, (1.0 - vUv.y) / dl.y); else if (dl.y < 0.0) tm = min(tm, -vUv.y / dl.y);
+      if (dl.x > 0.0) tm = min(tm, (1.0 - vUv.x) / dl.x); else if (dl.x < 0.0) tm = min(tm, -vUv.x / dl.x);
+      // oc: 手前の物(張り出したベランダなど)の裏へ入った所。そのまま最後まで出てこなければ、本当に映る物は見えないので、その手前の物の色で間に合わせる
+      float j = ign(gl_FragCoord.xy), lo = 0.0, hi = -1.0, oc = -1.0, zp = z, sp = z;
+      for (int i = 0; i < 28; i++) {
+        float q = (float(i) + 0.3 + 0.7 * j) / 28.0, t = tm * q * mix(q, 1.0, 0.55), zc = 1.0 / mix(ia, ib, t), zs = viewZ(vUv + dl * t);
+        if (zc > zs + 0.015 + zs * 0.002) {
+          if (zc < zs + 0.5 + zs * 0.02 + max(0.0, zc - zp)) { hi = t; break; }
+          if (oc < 0.0) oc = t;
+        } else {
+          // この1歩の間に、建物の屋根の線などをこえた: 間を細かく見直す(見落とすと、線のきわに点々が出る)
+          if (zs > sp * 1.04 + 0.4 && zc > sp) {
+            float a = lo, e = t;
+            for (int m = 0; m < 4; m++) {
+              float h = 0.5 * (a + e), zh = 1.0 / mix(ia, ib, h), sh = viewZ(vUv + dl * h);
+              if (sh > sp * 1.04 + 0.4) e = h; else if (zh > sh + 0.015) { hi = h; break; } else a = h;
+            }
+            if (hi > 0.0) break;
+          }
+          lo = t; oc = -1.0;
+        }
+        zp = zc; sp = zs;
+      }
+      if (hi < 0.0) hi = oc;
+      vec2 uh = b; float k = 1.0, seen = 1.0;
+      if (hi > 0.0) {
+        for (int i = 0; i < 5; i++) { float t = 0.5 * (lo + hi); if (1.0 / mix(ia, ib, t) > viewZ(vUv + dl * t) + 0.01) hi = t; else lo = t; }
+        uh = vUv + dl * hi;
+        float zh = 1.0 / mix(ia, ib, hi), la = hi * z / ((1.0 - hi) * ze + hi * z); // la: 光の道のりの中での割合
+        k = clamp(la * L / zh, 0.0, 1.3);
+      } else {
+        // 当たらない: 遠くの空か、画面の外。画面の上へ外れた分だけ、外の色に寄せる
+        if (tm < 1.0) { uh = vUv + dl * tm; seen = exp(-max(0.0, r.z > -0.05 ? 3.0 : (r.y / (-r.z * uTan.y)) * 0.5 - 0.5) * 2.2); }
+        if (viewZ(clamp(uh, vec2(0.001), vec2(0.999))) < min(9.0, z * 0.8)) seen *= 0.25; // 目の前の選手に隠れて見えない所
+      }
+      float sg = mix(0.085, 0.010, pud), sv = sg * k / uTan.y; // 縦のひろがり(画面の高さに対する割合)
+      float pxs = sv * 0.62 / uPxD.y, lv = clamp(log2(max(pxs, 1.0) / 4.0), 0.0, 3.0), o0 = ign(gl_FragCoord.yx + 41.3) - 0.5, ws = 0.0;
+      vec3 rc = vec3(0.0);
+      for (int i = -3; i <= 3; i++) {
+        float o = (float(i) + o0) * 0.62, w = exp(-0.5 * o * o);
+        rc += tap(uh + vec2(0.0, o * sv), lv) * w; ws += w;
+      }
+      rc /= ws;
+      rc = mix(texture2D(tColor, clamp(uh, vec2(0.001), vec2(0.999))).rgb, rc, smoothstep(0.6, 3.0, pxs));
+      rc = mix(uOut, min(rc, vec3(7.0)), seen);
+      // 水の面で はね返る割合: 浅い角度ほど強い。ざらざらな面では、少し弱い
+      float cs = max(-dot(V, n), 0.0), ce = min(1.0, cs + sg * 0.55), F = 0.02 + 0.98 * pow(1.0 - ce, 5.0);
+      F *= mix(uWet.z * (1.0 + gr * 1.5), 1.0, pud);
+      float ao = texture2D(tAO, vUv).r;
+      mat3 M3 = mat3(uVW);
+      vec3 ls = lampSpec((uVW * vec4(P, 1.0)).xyz, -(M3 * V), M3 * n, mix(0.20, 0.055, pud)) * uWet.w * (1.0 + gr * 1.6);
+      vec3 c = c0 * mix(0.55 + gr * 0.12, 0.34, pud) * ao + (rc * min(F, 1.0) + ls) * mix(1.0, ao, 0.35);
+      gl_FragColor = vec4(mix(c0, c, wet), 1.0 - wet); // a: あとで陰をかける割合(ここでは、もうかけた)
+    }`;
+  // 街の絵を、縦横 1/4 に縮める(明るすぎる点は、おさえる)・縦だけを半分に縮める
+  const SHRINK_FRAG = `
+    varying vec2 vUv; uniform sampler2D tSrc; uniform vec2 uPx; uniform float uMax;
+    void main(){
+      vec3 s = min(texture2D(tSrc, vUv + uPx * vec2(-1.0, -1.0)).rgb, uMax) + min(texture2D(tSrc, vUv + uPx * vec2(1.0, -1.0)).rgb, uMax) + min(texture2D(tSrc, vUv + uPx * vec2(-1.0, 1.0)).rgb, uMax) + min(texture2D(tSrc, vUv + uPx * vec2(1.0, 1.0)).rgb, uMax);
+      gl_FragColor = vec4(s * 0.25, 1.0);
+    }`;
   // 3) 仕上げ: 陰をかける → にじみを足す → フィルムの色の出し方 → 色あい → 四すみ → 画面の色(sRGB)に直す → 段々を消すノイズ
   const FINAL_FRAG = `
     varying vec2 vUv; uniform sampler2D tColor; uniform sampler2D tAO; uniform sampler2D tBloom;
-    uniform vec2 uPxAO; uniform float uExp, uCon, uSat, uBloom, uAO, uVig, uDbg; uniform vec3 uLift, uGain, uSunV; uniform vec4 uHaze;
+    uniform vec2 uPxAO; uniform float uExp, uCon, uSat, uBloom, uAO, uVig, uDbg, uWetA; uniform vec3 uLift, uGain, uSunV; uniform vec4 uHaze;
     ${DEPTH}
     vec3 RRTAndODTFit(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
     // three.js の ACESFilmicToneMapping と同じ式(切ったときと明るさがそろうように)
@@ -140,7 +289,8 @@ const Post = (() => {
     vec3 toSRGB(vec3 c){ return mix(pow(c, vec3(0.41666)) * 1.055 - 0.055, c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308)))); }
     float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
     void main(){
-      vec3 c = texture2D(tColor, vUv).rgb;
+      vec4 ca = texture2D(tColor, vUv);
+      vec3 c = ca.rgb;
       float d = texture2D(tDepth, vUv).x, z = viewZ(vUv);
       bool sky = d >= 0.9999999;
       vec3 bloom = texture2D(tBloom, vUv).rgb * uBloom;
@@ -162,7 +312,7 @@ const Post = (() => {
         ao = max(ao, ((ao * 0.484 - 1.276) * ao + 1.792) * ao);
         dbg = ao;
         float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        ao = mix(1.0, ao, uAO * (1.0 - smoothstep(2.0, 5.0, lum))); // 光っている所(窓・ライト)は暗くしない
+        ao = mix(1.0, ao, uAO * (1.0 - smoothstep(2.0, 5.0, lum)) * mix(1.0, ca.a, uWetA)); // 光っている所(窓・ライト)は暗くしない。ぬれた道は、もうかけてある
         c *= mix(vec3(ao), vec3(1.0), vec3(0.0, 0.015, 0.05) * (1.0 - ao)); // 陰は少しだけ青く(空の光が回りこむ分)
         // 太陽の方角の、遠くのかすみ(空気が光って見える分)
         vec3 ray = normalize(vec3((vUv * 2.0 - 1.0) * uTan, -1.0));
@@ -246,7 +396,9 @@ const Post = (() => {
       bright: mat(BRIGHT_FRAG, { tColor: { value: sceneRT.texture }, tDepth: { value: sceneRT.depthTexture }, uThr: { value: 1 }, uExp: { value: 1 }, uSky: { value: 0.3 }, uPx: { value: new V2() } }),
       down: mat(DOWN_FRAG, { tSrc: { value: null }, uPx: { value: new V2() } }),
       up: mat(UP_FRAG, { tSrc: { value: null }, tAdd: { value: null }, uPx: { value: new V2() } }),
-      fin: mat(FINAL_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tBloom: { value: bloomU[0].texture }, uPxAO: { value: new V2() }, uExp: { value: 1.25 }, uCon: { value: 1 }, uSat: { value: 1 }, uBloom: { value: 0.1 }, uAO: { value: 0.8 }, uVig: { value: 0.2 }, uDbg: { value: 0 }, uLift: { value: new T.Vector3() }, uGain: { value: new T.Vector3(1, 1, 1) }, uSunV: { value: new T.Vector3(0, 1, 0) }, uHaze: { value: new T.Vector4(1, 1, 1, 0) } }),
+      fin: mat(FINAL_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tBloom: { value: bloomU[0].texture }, uPxAO: { value: new V2() }, uExp: { value: 1.25 }, uCon: { value: 1 }, uSat: { value: 1 }, uBloom: { value: 0.1 }, uAO: { value: 0.8 }, uWetA: { value: 0 }, uVig: { value: 0.2 }, uDbg: { value: 0 }, uLift: { value: new T.Vector3() }, uGain: { value: new T.Vector3(1, 1, 1) }, uSunV: { value: new T.Vector3(0, 1, 0) }, uHaze: { value: new T.Vector4(1, 1, 1, 0) } }),
+      wet: mat(WET_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tC0: { value: null }, tC1: { value: null }, tC2: { value: null }, tC3: { value: null }, uVW: { value: new T.Matrix4() }, uUp: { value: new T.Vector3(0, 1, 0) }, uAt: { value: new T.Vector3() }, uOut: { value: new T.Vector3() }, uWet: { value: new T.Vector4(0, 0, 0.6, 0) }, uCov: { value: 0 }, uPxD: { value: new V2() }, uLampW: { value: Array.from({ length: WET_LAMPS }, () => new T.Vector4()) } }),
+      shr: mat(SHRINK_FRAG, { tSrc: { value: null }, uPx: { value: new V2() }, uMax: { value: 9 } }),
       mb: mat(MB_FRAG, { ...dep(), tSrc: { value: null }, uC: { value: new V2(0.5, 0.5) }, uAmt: { value: 0 }, uAsp: { value: 1 }, uKeep: { value: 2 } }),
     };
     const g = new T.BufferGeometry();
@@ -263,6 +415,7 @@ const Post = (() => {
     H = h;
     sceneRT.setSize(w, h);
     if (mbRT) mbRT.setSize(w, h);
+    if (wetRT) wetSize();
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
     aoRT.setSize(hw, hh);
     aoRT2.setSize(hw, hh);
@@ -274,6 +427,42 @@ const Post = (() => {
       bh = Math.max(1, Math.ceil(bh / 2));
     }
   }
+  function wetSize() {
+    wetRT.setSize(W, H);
+    for (let i = 0; i < 4; i++) wetC[i].setSize(Math.max(1, Math.ceil(W / 4)), Math.max(1, Math.ceil(H / (4 << i))));
+  }
+  function dropWet() {
+    for (const t of [wetRT, ...wetC]) t.dispose();
+    (wetRT = null), (wetC = []);
+  }
+  // ぬれた道を描いて、その絵を返す(街の絵のかわりに、このあとの仕上げで使う)
+  function wetPass(camera) {
+    const HF = T.HalfFloatType, u = M.wet.uniforms, o = wetO, e = camera.matrixWorldInverse.elements;
+    if (!wetRT) {
+      wetRT = rt(4, 4, HF, T.LinearFilter);
+      for (let i = 0; i < 4; i++) wetC.push(rt(2, 2, HF, T.LinearFilter));
+      wetSize();
+    }
+    let src = sceneRT, px = [1 / W, 1 / H];
+    for (let i = 0; i < 4; i++) {
+      M.shr.uniforms.tSrc.value = src.texture;
+      M.shr.uniforms.uPx.value.set(i ? 0 : px[0], i ? 0.5 / src.height : px[1]);
+      pass(M.shr, wetC[i]);
+      u["tC" + i].value = (src = wetC[i]).texture;
+    }
+    const [x, y, z] = o.p, [a, b, c] = o.n;
+    u.uVW.value.copy(camera.matrixWorld);
+    u.uAt.value.set(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]);
+    u.uUp.value.set(e[0] * a + e[4] * b + e[8] * c, e[1] * a + e[5] * b + e[9] * c, e[2] * a + e[6] * b + e[10] * c).normalize();
+    u.uOut.value.fromArray(o.out || [0.03, 0.035, 0.05]);
+    u.uCov.value = o.cover || 0; // 高架の下など: カメラからここまでは、雨つぶの波紋を出さない(m)
+    u.uWet.value.set(o.k == null ? 1 : o.k, o.t || 0, o.gain == null ? 0.6 : o.gain, o.lamp ? (o.streak == null ? 1 : o.streak) : 0);
+    if (o.lamp) u.uLampW.value = o.lamp;
+    u.uPxD.value.set(1 / W, 1 / H);
+    u.tAO.value = aoRT2.texture;
+    pass(M.wet, wetRT);
+    return wetRT;
+  }
   function pass(m, target) {
     quad.material = m;
     R.setRenderTarget(target);
@@ -284,7 +473,7 @@ const Post = (() => {
   function chain(camera) {
     const L = LOOK[time] || LOOK.day, hw = aoRT.width, hh = aoRT.height;
     const tan = Math.tan(((camera.fov || 60) * Math.PI) / 360);
-    for (const m of [M.ao, M.fin, M.mb]) {
+    for (const m of [M.ao, M.fin, M.mb, M.wet]) {
       m.uniforms.uNF.value.set(camera.near, camera.far);
       m.uniforms.uTan.value.set(tan * camera.aspect, tan);
     }
@@ -296,6 +485,10 @@ const Post = (() => {
     M.blur.uniforms.tAO.value = aoRT.texture;
     M.blur.uniforms.uPx.value.set(1 / hw, 1 / hh);
     pass(M.blur, aoRT2);
+    if (!wetO && wetRT) dropWet(); // 雨の夜をやめたら、絵の置き場を返す
+    const base = wetO ? wetPass(camera) : sceneRT; // 5) ぬれた道(にじみの前に。道に映った明かりも、にじむように)
+    M.bright.uniforms.tColor.value = M.fin.uniforms.tColor.value = base.texture;
+    M.fin.uniforms.uWetA.value = wetO ? 1 : 0;
     // 2) にじみ
     M.bright.uniforms.uPx.value.set(1 / W, 1 / H);
     M.bright.uniforms.uThr.value = L.thr;
@@ -369,10 +562,11 @@ const Post = (() => {
     if (typeof Post.onFail === "function") Post.onFail(msg);
   }
   function dispose() {
-    for (const t of [sceneRT, aoRT, aoRT2, mbRT, tinyRT, ...bloomD, ...bloomU]) t && t.dispose();
+    for (const t of [sceneRT, aoRT, aoRT2, mbRT, tinyRT, wetRT, ...wetC, ...bloomD, ...bloomU]) t && t.dispose();
     for (const t of [sceneRT, tinyRT]) t && t.depthTexture && t.depthTexture.dispose();
     if (M) for (const k in M) M[k].dispose();
-    sceneRT = aoRT = aoRT2 = mbRT = tinyRT = M = null;
+    sceneRT = aoRT = aoRT2 = mbRT = tinyRT = wetRT = M = null;
+    wetC = [];
     bloomD = [];
     bloomU = [];
     W = H = 0;
@@ -386,16 +580,19 @@ const Post = (() => {
     resize(8, 8);
     const cam = new T.PerspectiveCamera(60, 1, 0.3, 1400);
     cam.updateMatrixWorld();
-    const info = R.info.autoReset;
+    const info = R.info.autoReset, wet0 = wetO;
     R.info.autoReset = false;
     R.setRenderTarget(sceneRT);
     R.clear();
     const fbOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-    mbForce = true; // 速さのぶれのシェーダーも、ここで一度作って確かめる
+    mbForce = true; // 速さのぶれと、ぬれた道のシェーダーも、ここで一度作って確かめる
+    wetO = { p: [0, -1, 0], n: [0, 1, 0], k: 1, t: 0 };
     try {
       if (fbOk) chain(cam);
     } finally {
       mbForce = false;
+      wetO = wet0;
+      if (!wetO && wetRT) dropWet();
       // 確かめるために作った描き先は、ぶれを使うまで持たない(シティデュエルでは使わない。4Kでは約30MB)
       if (mbRT && !(mbAmt > 0.001)) (mbRT.dispose(), (mbRT = null));
     }
@@ -445,6 +642,10 @@ const Post = (() => {
     // 速さのぶれを使うレースでは、描き先を先に作っておく(初めてダッシュした瞬間に、大きな絵の置き場を作って引っかからないように)
     motionReady(v) {
       mbKeepRT = !!v;
+    },
+    // ぬれた道(毎コマ呼ぶ。null で切る)。o: { p: 道の上の1点(街の中の位置)、n: 道の面の向き、t: 時刻(秒)、k: ぬれ具合 0〜1、gain: ぬれたアスファルトの映り込みの強さ、out: 画面の外の色 }
+    wet(o) {
+      wetO = o || null;
     },
     // 街を描く先と同じ形式の、小さな描き先(city.js の Warm が、描く準備を先に済ませるのに使う)。使っていないときは null
     tiny: () => (want && ok === true ? tinyRT || (tinyRT = sceneTarget(16, 16)) : null),

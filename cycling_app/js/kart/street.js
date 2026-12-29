@@ -9,7 +9,7 @@ const Race = (() => {
   const G = (KT.G = { mode: "load", ph: -1, fade: 0, fadeTo: 0 }), opt = KT.loadOpts(), sel = KT.loadSel();
   if (Q.has("setup") || !sel.course) sel.course = 1;
   opt.view ??= 0;
-  const MAGMA = sel.course === 2, TOD = ["day", "dusk", "night"];
+  const MAGMA = sel.course === 2, TOD = ["day", "dusk", "night", "rain"];
   World.pick(MAGMA ? "magma" : "");
   // 乗り手8人(KT.RIDERS と同じ順): 自転車の型の番号・ジャージ・差し色・フレームの色・背の高さ・体の横幅
   const TYPE = ["aero", "sprint", "all", "crit", "heavy"];
@@ -22,6 +22,7 @@ const Race = (() => {
     day: [[0.62, 0.78, 1], [0.34, 0.33, 0.31], [0.95, 0.97, 1], 1],
     dusk: [[0.75, 0.5, 0.42], [0.2, 0.17, 0.16], [0.62, 0.5, 0.48], 1],
     night: [[0.05, 0.06, 0.1], [0.06, 0.055, 0.05], [0.2, 0.21, 0.26], 1],
+    rain: [[0.055, 0.06, 0.085], [0.06, 0.055, 0.055], [0.2, 0.21, 0.26], 1],
     magma: [[0.3, 0.12, 0.07], [0.55, 0.17, 0.04], [0.5, 0.34, 0.28], 1],
   };
   // 落ちてくる物の音(js/hazard.js の音の名前 → KT.Audio の音・大きさ・高さ)
@@ -55,7 +56,7 @@ const Race = (() => {
       hold: (h) => (C.sim.paused = h),
       key: (k) => k === "KeyV" && ((opt.view = (opt.view + 1) % 3), KT.store.set("kart_opts", opt), true),
       set: (k, v) => { if (k === "tod") C.setTime(TOD[v]); if (k === "perf") perf(v); },
-      extra: () => [...(MAGMA ? [] : [{ k: "tod", t: "時間", a: [[0, "昼"], [1, "夕方"], [2, "夜"]] }]), { k: "view", t: "視点", a: [[0, "うしろ"], [1, "自分の目"], [2, "ハンドル"]] }],
+      extra: () => [...(MAGMA ? [] : [{ k: "tod", t: "時間", a: [[0, "昼"], [1, "夕方"], [2, "夜"], [3, "雨の夜"]] }]), { k: "view", t: "視点", a: [[0, "うしろ"], [1, "自分の目"], [2, "ハンドル"]] }],
     });
     perf(opt.perf), au.build();
   })());
@@ -72,6 +73,7 @@ const Race = (() => {
     opt.tod = Math.max(0, TOD.indexOf(C.timeMode()));
     parts = new KT.Parts3({ THREE: T, x, scene: C.scene, H: top });
     for (const k of [false, true]) { const p = parts.part.find((q) => !!q.clear === k); if (p) parts.mesh(p, 1); } // 描く準備(js/city.js の Warm)を、走り出す前に済ませる
+    parts.sample();
     // 選手: 自分はガレージの自転車と乗り手。相手7人は、同じ作りで、色と体格を変える(できあがるまでは、簡単な形)
     (C.rival.noClone = true), (B.length = 0), B.push(C.me, C.rival);
     for (let i = 2; i < 8; i++) { const b = C.makeBiker(0x555555, 0x222222); C.scene.add(b.g), B.push(b); }
@@ -218,7 +220,7 @@ const Race = (() => {
     const dt = clamp(real, 0.001, 0.1);
     movers(), x.kt_step(dt, G.then ? 0 : P.steer(), G.then ? 0 : (G.btn = P.buttons()), opt.assist, opt.auto), hits(), see(), P.tick(V, rc, dt);
     WR ? rocks(dt) : walls();
-    au.update(V, { menu: false, run: G.ph >= 1 && (G.ph < 3 || V[25] < 4), ped: P.pedal(V), crowd: 0, rain: 0 }, dt);
+    au.update(V, { menu: false, run: G.ph >= 1 && (G.ph < 3 || V[25] < 4), ped: P.pedal(V), crowd: 0, rain: !WR && C.timeMode() === "rain" ? 1 : 0 }, dt);
     (s.along = clamp(R[0].s, 0, road.n - 2)), (s.v = Math.abs(R[0].v)), (s.rAlong = R[1].s), (s.rV = Math.abs(R[1].v)), (s.done = false);
   }
 
@@ -240,6 +242,18 @@ const Race = (() => {
     }
     const m = (x.kt_ptr(9) >> 2) + clamp(Math.floor(R[0].s), 0, road.n - 2) * 19, h = Math.hypot(f[m + 3], f[m + 5]) || 1, g = B[0].g.position;
     return { x: g.x, y: f[o + 22] + B[0].dl, z: g.z, tx: f[m + 3] / h, tz: f[m + 5] / h };
+  }
+
+  // 8人の足もと(雨の夜の、タイヤの水しぶき): [x, y, z, 地面からの高さ, 向き x, z, 速さ] × 8
+  const SPR = new Float32Array(56);
+  function spray() {
+    if (!V) return null;
+    const f = P.f32, o = x.kt_ptr(46) >> 2;
+    for (let i = 0; i < 8; i++) {
+      const a = o + i * 28, h = Math.hypot(f[a + 6], f[a + 8]) || 1; // 6〜8: 自転車の前の向き
+      SPR.set([f[a + 9], f[a + 10] + (B[i].dl || 0), f[a + 11], f[a + 23] > 0 ? f[a + 10] - f[a + 22] : 9, f[a + 6] / h, f[a + 8] / h, Math.abs(rc[i * 16 + 11])], i * 7);
+    }
+    return SPR;
   }
 
   // ---------- カメラ ----------
@@ -371,7 +385,7 @@ const Race = (() => {
   }
   return {
     on: () => on, load, start, msg, fail: (h) => hud && hud.error(h + (MAGMA ? "" : '<br><br><a href="street.html?setup">道のりを選び直す</a>')), tick, place, camera, draw, block, cover,
-    held: () => G.mode === "load", waiting: () => G.mode === "load" || G.ph < 2, chase: () => !K.fp,
+    held: () => G.mode === "load", frozen: () => !!G.hold, spray, waiting: () => G.mode === "load" || G.ph < 2, chase: () => !K.fp,
     racers: () => R, wide: (al) => road.wide(al), lim: (al, dir) => road.lim(al, dir), dirty: (a0, a1) => road && road.dirty(a0, a1), where: (t) => hud.where(t), objs: () => [...B.map((b) => b.g), parts.root],
     _st: () => ({ G, P, x, S, C, road, parts, B, R, L, K, hud, au, sel, opt, V, rc, HR, mvE }),
   };

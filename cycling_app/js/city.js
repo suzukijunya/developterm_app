@@ -2172,7 +2172,7 @@ const City = (() => {
   const GROUND_SKY = { day: [0.42, 0.48, 0.56], dusk: [0.565, 0.604, 0.727], night: [0.78, 0.8, 0.84] };
   const groundSkyU = { value: GROUND_SKY.day.slice() };
   // 近くの舗装に掛ける色。夕方の道は、低い太陽の色に染まって見える(写真の地面は、うすくしか染めていない)ので、近くだけ道にそろえる
-  const GROUND_NEAR = { day: [1, 1, 1], dusk: [0.85, 0.67, 0.64], night: [0.8, 0.84, 0.96] };
+  const GROUND_NEAR = { day: [1, 1, 1], dusk: [0.85, 0.67, 0.64], night: [0.8, 0.84, 0.96], rain: [0.95, 0.94, 0.95] };
   const groundNearU = { value: GROUND_NEAR.day.slice() };
   // 夕方と夜の街灯の光。写真の壁と地面の写真は、ライトで照らさない材質(昼の光まで写真に写っている)なので、
   // 近くの街灯(NLW 本)の位置を材質へ渡して、灯具に近い所だけ、電球色の光で写真の色を見せる(ほかは暗いまま)。
@@ -2180,11 +2180,11 @@ const City = (() => {
   // 道・壁・選手・車・人・木など、ライトで照らす材質は、three.js のライトの計算そのものに街灯を足す(lampInit)。
   // 下を通ると、光が体や車体の上を流れて見える。(前は、道の上に光の絵の円い板を置くだけだった。
   // 平らな板なので、道が少しでも盛り上がるとそこでまっすぐ切れ、上を通る選手や車は暗いままだった)
-  const NLW = 10;
+  const NLW = 14;
   // 昼は、この計算をシェーダーに組み込まない(昼の速さを変えないため)。組み込むかどうかの印は、光らない点のライト lights.lamp:
   // 夕方と夜だけ見える物にする → three.js が数えるライトの数(NUM_POINT_LIGHTS)が 1 になり、材質が自動で「街灯あり」に作り直される。
   // (この画面では、本物の点のライトは使わない。使うときは、下の lampInit で消している計算を戻すこと)
-  const lampU = { uLampW: { value: null } }; // [0〜NLW-1]: xyz=灯具の位置(街の中)、w=強さ。[NLW].x: 全体の強さ
+  const lampU = { uLampW: { value: null } }; // [0〜NLW-1]: xyz=灯具の位置(街の中)、w=強さ(マイナスは、白い光 = 店や自販機の明かり)。[NLW].x: 全体の強さ
   const LAMP_GLSL = `uniform vec4 uLampW[${NLW + 1}];
     // 灯具から、この点へ届く光の強さ。dl: 入=灯具までの向き(m) 出=長さを1にした向き。
     // 本物のLEDの街灯と同じで、下だけを照らす(灯具より上の階の壁や窓には、ほとんど届かない)
@@ -2199,7 +2199,7 @@ const City = (() => {
       float lit = 0.0;
       for (int i = 0; i < ${NLW}; i++) {
         vec3 dl = uLampW[i].xyz - wp;
-        float a = lampAmt(uLampW[i].w, dl);
+        float a = lampAmt(abs(uLampW[i].w), dl);
         lit += a * (0.08 + 0.92 * max(dot(n, dl), 0.0));
       }
       return clamp(lit * 1.7 * uLampW[${NLW}].x, 0.0, 1.0);
@@ -2210,7 +2210,7 @@ const City = (() => {
     {
       vec3 lmP = cameraPosition - vViewPosition * mat3(viewMatrix); // この点の、街の中の位置
       vec3 lmS = reflectedLight.directSpecular;
-      float lmA = 0.0;
+      vec3 lmA = vec3(0.0);
       #ifdef STANDARD
         float lmR = material.roughness;
         material.roughness = max(lmR, 0.3);
@@ -2222,15 +2222,16 @@ const City = (() => {
       #endif
       for (int i = 0; i < ${NLW}; i++) {
         vec3 dl = uLampW[i].xyz - lmP;
-        float a = lampAmt(uLampW[i].w, dl) * uLampW[${NLW}].x;
+        float a = lampAmt(abs(uLampW[i].w), dl) * uLampW[${NLW}].x;
         if (a < 0.002) continue;
+        vec3 lmC0 = uLampW[i].w < 0.0 ? vec3(0.86, 0.94, 1.0) : vec3(1.0, 0.88, 0.7);
         directLight.direction = mat3(viewMatrix) * dl;
-        directLight.color = vec3(1.0, 0.88, 0.7) * (a * 4.4);
+        directLight.color = lmC0 * (a * 4.4);
         directLight.visible = true;
         RE_Direct(directLight, geometry, material, reflectedLight);
-        lmA += a;
+        lmA += lmC0 * a;
       }
-      reflectedLight.indirectDiffuse += material.diffuseColor * vec3(1.0, 0.88, 0.7) * (lmA * 0.11);
+      reflectedLight.indirectDiffuse += material.diffuseColor * lmA * 0.11;
       // 映り込みは明るさに上限をつける(窓ガラスに映った灯具が、白くとんで大きくにじまないように)
       reflectedLight.directSpecular = lmS + min(reflectedLight.directSpecular - lmS, vec3(0.4));
       #ifdef STANDARD
@@ -2243,7 +2244,14 @@ const City = (() => {
     }
   #endif
   `;
-  const lampObjs = new Set(); // 街灯の灯具の点(にじむ光)。区画を作るときに入れる
+  const lampObjs = new Set(); // 街灯の灯具の点(にじむ光)と、店・自販機の明かり(userData.glow = [x, y, z, 強さ, …])。区画を作るときに入れる
+  // 店・自販機の明かりを、物 g の子として置く。L: [[x, y, z, 強さ(マイナスは白い光)], …](g から見た位置)
+  function addGlow(g, L) {
+    const o = new (T().Object3D)();
+    o.userData.glow = L.flat();
+    g.add(o);
+    lampObjs.add(o);
+  }
   let lampAll = [], lampT = 0;
   const lampSel = [];
   // 灯具の位置の入れ物を作り、three.js のライトの計算に街灯を足す。どの材質を描くよりも前に、1回だけ呼ぶ(init3D)
@@ -2260,7 +2268,7 @@ const City = (() => {
   }
   function lampsUpdate(real, cam) {
     lampInit();
-    const k = WD ? 0 : timeMode === "night" ? 1 : timeMode === "dusk" ? 0.5 : 0, uL = lampU.uLampW.value;
+    const k = WD ? 0 : timeMode === "night" ? 1 : timeMode === "dusk" ? 0.2 : 0, uL = lampU.uLampW.value; // 夕方は、まだ日が出ているので、街灯の光はほんのり(0.5 では、白い服や壁が白くとんで光って見えた)
     uL[NLW].x = k;
     if (!k) return;
     // 灯具の位置を集め直す(0.7秒ごと)。街から外れたままの物は、約15秒で名簿から消す
@@ -2277,9 +2285,10 @@ const City = (() => {
         o.userData.gone = 0;
         if (!vis) continue;
         o.updateWorldMatrix(true, false);
-        const a = o.geometry.attributes.position.array, e = o.matrixWorld.elements;
-        for (let i = 0; i + 2 < a.length; i += 3) lp.push(e[0] * a[i] + e[4] * a[i + 1] + e[8] * a[i + 2] + e[12], e[1] * a[i] + e[5] * a[i + 1] + e[9] * a[i + 2] + e[13], e[2] * a[i] + e[6] * a[i + 1] + e[10] * a[i + 2] + e[14]);
+        const gl = o.userData.glow, a = gl || o.geometry.attributes.position.array, e = o.matrixWorld.elements, n = gl ? 4 : 3;
+        for (let i = 0; i + 2 < a.length; i += n) lp.push(e[0] * a[i] + e[4] * a[i + 1] + e[8] * a[i + 2] + e[12], e[1] * a[i] + e[5] * a[i + 1] + e[9] * a[i + 2] + e[13], e[2] * a[i] + e[6] * a[i + 1] + e[10] * a[i + 2] + e[14], gl ? a[i + 3] : 1);
       }
+      if (!WD) Kit.shopLights(lp, cam.position); // 建物の1階の、明かりのついた店
       lampAll = lp;
     }
     const ss = (a, b, x) => {
@@ -2289,8 +2298,8 @@ const City = (() => {
     const el = cam.matrixWorld.elements, fx = -el[8], fz = -el[10], fl = Math.hypot(fx, fz) || 1;
     const ox = el[12] + (fx / fl) * 18, oz = el[14] + (fz / fl) * 18;
     lampSel.length = 0;
-    for (let i = 0; i + 2 < lampAll.length; i += 3) {
-      const d = Math.hypot(lampAll[i] - ox, lampAll[i + 2] - oz);
+    for (let i = 0; i + 3 < lampAll.length; i += 4) {
+      const d = Math.hypot(lampAll[i] - ox, lampAll[i + 2] - oz) + 14 * (1 - Math.min(1, Math.abs(lampAll[i + 3]))); // 弱い明かりは、近くにあるときだけ選ぶ
       if (d < 80) lampSel.push(d, i);
     }
     for (let j = 0; j < NLW; j++) {
@@ -2302,7 +2311,7 @@ const City = (() => {
       }
       const d = lampSel[best], i = lampSel[best + 1];
       (lampSel[best] = lampSel[j * 2]), (lampSel[best + 1] = lampSel[j * 2 + 1]), (lampSel[j * 2] = d), (lampSel[j * 2 + 1] = i);
-      uL[j].set(lampAll[i], lampAll[i + 1], lampAll[i + 2], 1 - ss(55, 78, d));
+      uL[j].set(lampAll[i], lampAll[i + 1], lampAll[i + 2], lampAll[i + 3] * (1 - ss(55, 78, d)));
     }
     // NLW 本より多いときは、選んだ中でいちばん遠いあたりを弱めて、次の1本との入れかわりを目立たなくする
     if (lampSel.length > NLW * 2) {
@@ -2510,6 +2519,43 @@ const City = (() => {
       float s = tt / 0.45;
       return vec3((1.0 + 0.18 * fLine(s, 0.03)) * (1.0 - 0.2 * fLine(s + 0.06, 0.03)));
     }
+    // 夜の窓。p: 部屋の中の場所(横・高さ m)、R: 部屋の幅・高さ・奥行き(m)、d: 目からの向き(横・上・奥)、r: 窓ごとの乱数、px: 画面の1点の幅(m)
+    // 閉めたカーテンやすりガラスごしの明かり: 布のひだと、照明に近い上の方が明るいこと
+    vec3 facCur(vec2 p, float H, float r, float px) {
+      float fine = smoothstep(0.07, 0.02, px);
+      float fold = 1.0 + fine * (0.2 * sin(p.x * 44.0 + 1.8 * sin(p.x * 9.0 + r * 40.0)) + 0.08 * sin(p.x * 97.0 + r * 90.0));
+      return mix(vec3(0.62, 0.55, 0.46), vec3(0.55, 0.6, 0.56), step(0.72, fract(r * 91.3))) * fold * (0.7 + 0.55 * p.y / H);
+    }
+    // カーテンを開けた部屋: 壁・天井の丸い照明・床・棚・額
+    vec3 facRoom(vec2 p, vec3 R, vec3 d, float r, float px) {
+      float k = fract(r * 23.7);
+      vec3 cur = facCur(p, R.y, r, px);
+      if (k < 0.45) return cur;
+      float fine = smoothstep(0.07, 0.02, px), tb = R.z / d.z, ts = (d.x > 0.0 ? R.x - p.x : p.x) / max(abs(d.x), 1e-4), tv = (d.y > 0.0 ? R.y - p.y : p.y) / max(abs(d.y), 1e-4), t = min(tb, min(ts, tv));
+      vec3 q = vec3(p + d.xy * t, d.z * t), w = q - vec3(R.x * 0.5, R.y - 0.1, R.z * 0.4), c;
+      if (t == tv) c = d.y > 0.0 ? vec3(0.78) : vec3(0.36, 0.23, 0.14);
+      else {
+        c = mix(vec3(0.78, 0.74, 0.66), vec3(0.6, 0.66, 0.62), step(0.8, fract(r * 5.3)));
+        float u = (t == tb ? q.x : q.z + 9.0) / 1.3 + r * 3.0, a = fract(u), b = fHash(vec2(floor(u), floor(r * 777.0)));
+        if (b < 0.5 && a > 0.1 && a < 0.9 && q.y < 1.0 + b * 1.8) {
+          vec2 g = vec2(u * 10.0, q.y * 3.3), e = floor(g);
+          c = mix(vec3(0.3, 0.24, 0.18), mix(vec3(0.16, 0.1, 0.06), 0.1 + 0.6 * vec3(fHash(e), fHash(e + 7.1), fHash(e + 13.7)), step(0.14, fract(g.y)) * step(0.1, fract(g.x))), fine);
+        } else if (b > 0.7 && a > 0.25 && a < 0.7 && abs(q.y - 1.55) < 0.24) c = vec3(0.2, 0.24, 0.3);
+      }
+      c *= 0.3 + 1.4 / (1.0 + dot(w, w) * 0.55);
+      if (t == tv && d.y > 0.0) c += 5.0 * (1.0 - smoothstep(0.26, 0.32, length(w.xz)));
+      return k < 0.7 ? mix(c, cur, 0.6) : c; // レースのカーテンごし / 開いている
+    }
+    // マンションの入口の広間: 木の板の壁・石の床・天井に並ぶ照明
+    vec3 facLobby(vec2 p, vec3 R, vec3 d) {
+      float tb = R.z / d.z, ts = (d.x > 0.0 ? R.x - p.x : p.x) / max(abs(d.x), 1e-4), tv = (d.y > 0.0 ? R.y - p.y : p.y) / max(abs(d.y), 1e-4), t = min(tb, min(ts, tv));
+      vec3 q = vec3(p + d.xy * t, d.z * t), c;
+      float sp = 1.0 - smoothstep(0.07, 0.11, length(fract(q.xz / 1.2) - 0.5)); // 照明の並び
+      if (t == tv) c = d.y > 0.0 ? vec3(0.62, 0.6, 0.55) + 6.0 * sp : vec3(0.4, 0.37, 0.33) * (0.9 + 0.1 * step(0.03, min(fract(q.x / 0.6), fract(q.z / 0.6)))) + 0.5 * exp(-9.0 * dot(fract(q.xz / 1.2) - 0.5, fract(q.xz / 1.2) - 0.5));
+      else if (t == tb) c = vec3(0.4, 0.25, 0.14) * (0.72 + 0.28 * step(0.2, fract(q.x / 0.12))) * (0.7 + 1.1 * exp(-3.0 * pow(fract(q.x / 1.2) - 0.5, 2.0) * 4.0) * smoothstep(-0.2, 1.0, q.y / R.y));
+      else c = vec3(0.62, 0.57, 0.49) * (0.75 + 0.35 * q.y / R.y);
+      return c * vec3(1.0, 0.9, 0.76);
+    }
     // 外壁の素材の模様(建物ごとに選ぶ): サイディングの継ぎ目・タイル・ALCの板・打ち放しの穴など
     float wallTex(float xm, float y, float st, float h) {
       float v = floor(h * 3.0);
@@ -2544,6 +2590,13 @@ const City = (() => {
             `#include <map_fragment>
         float facGlass = 0.0;
         vec3 facGF = vec3(0.0);
+        // 目からの向きを、壁にそって横(uv.x が増える方)・上・奥に分けた物と、画面の1点が壁の上で何m か(夜の窓の中を描くのに使う)
+        vec3 facV = vFw - cameraPosition, facT0 = vec3(-vFn.z, 0.0, vFn.x);
+        float facD = length(facV), facW = length(fwidth(facV / facD));
+        float facSg = dFdx(vUv.x) * dot(dFdx(vFw), facT0) + dFdy(vUv.x) * dot(dFdy(vFw), facT0) < 0.0 ? -1.0 : 1.0;
+        facV /= facD;
+        vec3 facDr = vec3(dot(facV, facT0) * facSg, facV.y, max(-dot(facV, vFn), 0.04));
+        float facPx = facW * facD * 0.7 / max(facDr.z, 0.3);
         #ifdef USE_MAP
           // uv.y が負の大きな値: 印(-105=傾いた屋根 -101=色だけ -102=ガラス)。壁の uv.x は街の座標から出すので負にもなる(印には使えない)
           if (vUv.y < -104.5) {
@@ -2562,7 +2615,20 @@ const City = (() => {
               diffuseColor.rgb = diffuse * gc;
               facGlass = gm.r;
               // 夜: 1階の店のガラス・入口・看板は光る(区画ごとに、ついている店とそうでない店)
-              facGF = gc * gm.g * step(0.22, fHash(vec2(floor(guv.x * 4.0), vBh * 97.0)));
+              // (印の絵は、ガラスが白、看板が緑。前はガラスも看板とみなして、昼の空を塗った窓の絵が、夜に水色に光っていた)
+              facGF = gc * max(0.0, gm.g - gm.r) * step(0.22, fHash(vec2(floor(guv.x * 4.0), vBh * 97.0)));
+              // 家とマンションの1階の窓。夜は、明かりのついた窓(カーテンごし)・入口の広間・暗い窓に分ける
+              if (gm.r > 0.02) {
+                float gu = guv.x * 3.0, gn = floor(gu), gU = uFw / uGk / 3.0, gx = (gu - gn) * gU, gm3 = mod(gn, 3.0);
+                bool man = uSt > 0.5 && uSt < 1.5, lob = (man || (uSt > 2.5 && uSt < 3.5)) && gm3 > 0.5 && gm3 < 1.5;
+                float bar = lob ? 0.0 : smoothstep(0.44, 0.58, dot(gc, vec3(0.2126, 0.7152, 0.0722))); // 面格子の棒
+                facGlass *= 1.0 - bar;
+                if (emissive.r > 0.01) {
+                  float gr = fHash(vec2(gn * 2.0 + (man && gx > 3.6 ? 1.0 : 0.0), floor(vBh * 256.0) + 3.0));
+                  if (lob) facGF += 0.34 * facGlass * facLobby(vec2(gx, vFh), vec3(gU, 2.75, 4.6), facDr);
+                  else if (gr > 0.46) facGF += facGlass * facCur(vec2(gx, vFh), 2.4, gr, facPx) * (fract(gr * 37.0) < 0.6 ? vec3(1.0, 0.72, 0.42) : vec3(0.86, 0.95, 1.0)) * (0.5 + 0.7 * fract(gr * 11.0));
+                }
+              }
             } else if (vUv.y > 96.0) {
               // 窓の入らない細い壁: 1階の無地の絵をくり返す
               facGlass = 0.0;
@@ -2586,9 +2652,12 @@ const City = (() => {
           vec2 wc = vec2(floor(fract(vUv.x) * uCell.x + uCell.y) + floor(vUv.x) * 7.0, floor(vUv.y * 2.0));
           float r = fHash(wc + vBh * 131.0);
           float on = step(0.4, r);
-          float br = 0.35 + 0.6 * fract(r * 17.3);
+          float br = 0.5 + 0.75 * fract(r * 17.3);
           vec3 tint = mix(vec3(1.0, 0.8, 0.55), vec3(0.72, 0.82, 0.95), step(0.82, fract(r * 7.1)));
           totalEmissiveRadiance *= on * br * tint;
+          // 窓の中: カーテンのひだ・部屋・照明(遠くの小さな窓では、ならした明るさ)
+          if (on > 0.5 && emissive.r > 0.01 && facPx < 0.25) totalEmissiveRadiance *= mix(facRoom(vec2(fract(vUv.x * uCell.x + uCell.y) * uFw / uCell.x, fract(vUv.y * 2.0) * 3.0), vec3(uFw / uCell.x, 2.6 + 0.4, 3.6), facDr, fract(r * 3.7 + vBh), facPx), vec3(0.62), smoothstep(0.12, 0.25, facPx));
+          else totalEmissiveRadiance *= 0.62;
         }`
           )
           // ガラスの所: つるつるで、鏡に近い(まわりの景色が映る)。色も暗いガラスの色にする
@@ -2606,12 +2675,13 @@ const City = (() => {
         // 地面の近くは、はね返りの汚れで少し暗く
         if (vWall > 0.5 && vUv.y > -50.0) diffuseColor.rgb *= 0.8 + 0.2 * smoothstep(0.0, 1.6, vFh);
         roughnessFactor = mix(roughnessFactor, 0.05, facGlass);
-        metalnessFactor = mix(metalnessFactor, 0.92 * uRefl, facGlass);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.6, 0.68), facGlass * 0.7);`
+        metalnessFactor = mix(metalnessFactor, 0.92, facGlass);
+        // 夜(uRefl 0.45)は、暗いガラス。まわりの明かりが、うすく映る(前は、昼の空の色の絵が、街灯に照らされて水色に見えていた)
+        diffuseColor.rgb = uRefl < 0.9 ? mix(diffuseColor.rgb, vec3(0.2, 0.22, 0.25), facGlass * 0.97) : mix(diffuseColor.rgb, vec3(0.52, 0.6, 0.68), facGlass * 0.7);`
           )
           .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "fac10";
+    m.customProgramCacheKey = () => "fac11";
     return m;
   }
   // ---------- 建物の細部の部品(窓枠・庇・室外機・手すり・階段など) ----------
@@ -3059,7 +3129,7 @@ const City = (() => {
             `#include <metalnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.06, kGlass);
         metalnessFactor = mix(metalnessFactor, 0.9 * uRefl, kGlass);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.62, 0.68), kGlass * 0.6);`
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.62, 0.68) * (uRefl < 0.9 ? 0.4 : 1.0), kGlass * (uRefl < 0.9 ? 1.0 : 0.6)); // 夜は暗いガラス`
           )
           .replace(
             "#include <emissivemap_fragment>",
@@ -3070,7 +3140,7 @@ const City = (() => {
           )
           .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "kit5";
+    m.customProgramCacheKey = () => "kit6";
     return (kitMatL = m);
   }
   // ワーカーの書き出し(1つぶん15個の数)を描く。
@@ -3354,9 +3424,26 @@ const City = (() => {
       refs.set(r.id, r);
       return o;
     };
+    // 夜に明かりのついている店の正面(部品 FRONT)の、前の道に落ちる明かりを out に足す([x, y, z, 強さ] の並び)。近くの店どうしは、7m ごとに1つにまとめる
+    function shopLights(out, eye) {
+      const P = pools && pools[KIT.FRONT][0], A = P && P.A, i0 = out.length;
+      if (!P) return;
+      for (const b of P.b) {
+        if (b.e.dead) continue;
+        for (let p = b.s * F, k = 0; k < b.n; k++, p += F) {
+          const ty = Math.round(A[p + 16]), x = A[p + 12], z = A[p + 14];
+          if (Math.abs(x - eye.x) > 120 || Math.abs(z - eye.z) > 120 || (A[p + 18] < 0.22 && ty < 9.5)) continue; // 遠い・閉まっている店(材質 kitMat と同じ決まり)
+          const l = Math.hypot(A[p + 8], A[p + 10]) || 1, X = x + (A[p + 8] / l) * 1.3, Z = z + (A[p + 10] / l) * 1.3, w = ty < 1.5 || ty === 4 ? 0.5 : -0.55; // 飲食店は電球色、ほかは白
+          let near = false;
+          for (let i = i0; i < out.length && !near; i += 4) if (Math.abs(out[i + 1] - A[p + 13] - 2.3) < 2 && Math.hypot(out[i] - X, out[i + 2] - Z) < 7) (near = true), (out[i + 3] = Math.sign(out[i + 3]) * Math.min(0.85, Math.abs(out[i + 3]) + 0.12));
+          if (!near) out.push(X, A[p + 13] + 2.3, Z, w);
+        }
+      }
+    }
     return {
       init,
       update,
+      shopLights,
       // a: 部品の並び(渡したあとは使えなくなる)。now: すぐに出す(立ち上がる動きなし)。par: これから置く先(先に調べておく)
       add(a, now, par) {
         const id = ++seq;
@@ -4226,6 +4313,8 @@ const City = (() => {
       g.userData.shop = kind;
       const site = [0, 0, depth * 0.5 + 3];
       all.push(site);
+      // 店の前の道に落ちる明かり(コンビニ・スーパー・ガソリンスタンドは、とくに明るい)
+      addGlow(g, { conv: [[-3.6, 2.9, 1.6, -0.8], [3.6, 2.9, 1.6, -0.8]], super: [[-7, 3.2, 1.8, -0.75], [0, 3.2, 1.8, -0.75], [7, 3.2, 1.8, -0.75]], gas: [[-4.5, 4.8, -4.5, -1.1], [4.5, 4.8, -4.5, -1.1]], koban: [[0.3, 2.8, 1.2, -0.5]] }[kind] || [[0, 2.8, 1.4, -0.45]]);
       const fit = { g, site, p, nx, nz, edge, depth, fw: { conv: 14, super: 24, gas: 22, koban: 5.6, post: 9, bank: 11 }[kind] || 10, cov: false };
       refit(fit);
       if (!fit.cov) fits.push(fit);
@@ -7083,6 +7172,7 @@ const City = (() => {
       const vend = props.filter((p) => p.kind === "vend");
       inst(new THREE.BoxGeometry(1.0, 1.83, 0.7), pm.vendBody, vend, (p) => at(p, 0, 0.915, 0.2), (p) => (p.r < 0.5 ? 0xe6e6e2 : p.r < 0.75 ? 0xb0242a : 0x24549c));
       inst(new THREE.PlaneGeometry(0.94, 1.76), pm.vend, vend, (p) => at(p, 0, 0.92, -0.155, Math.PI));
+      if (vend.length) addGlow(g, vend.map((p) => [p.x - p.ox * 0.9, H(p.x, p.z) + 1.75, p.z - p.oz * 0.9, -0.34]));
       // カーブミラー(オレンジの柱と、ふちつきの丸い鏡)
       const mir = props.filter((p) => p.kind === "mirror");
       inst(new THREE.CylinderGeometry(0.045, 0.045, 2.9, 8), pm.orange, mir, (p) => at(p, 0, 1.45, 0.1));
@@ -7610,8 +7700,10 @@ const City = (() => {
           }
         }
         yield;
-        // 街灯: 電柱の半分ほどに、道の上へ張り出した腕とLEDの灯具。夕方・夜は灯具が光り、足もとの道を丸く照らす
-        const lit = poles.filter((p) => p.rx != null && hash(Math.round(p.x * 7) * 13 + Math.round(p.z * 5)) < 0.55).concat(slamps);
+        // 街灯: 電柱に、道の上へ張り出した腕とLEDの灯具。夕方・夜は灯具が光り、足もとの道を丸く照らす
+        // (となりの街灯と 19m はあける。電柱がこみあった所で全部につけると、道も壁も昼のように明るくなってしまう)
+        const lit = slamps.slice();
+        for (const p of poles) if (p.rx != null && !lit.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 19)) lit.push(p);
         if (lit.length) {
           const LM = lampMats();
           const bk = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.06, 1.3), m.dark, lit.length);
@@ -8515,7 +8607,7 @@ const City = (() => {
   // 女の人・子ども・お年寄りも、同じ Rocketbox のモデル(MIT)を使う(assets/people/)。男の人の2体がそろってから、あとから読み込んで足していく
   const Crowd = (() => {
     const N_WALK = 24, N_PEDAL = 24, STRIDE = 1.22; // 1周期のコマ数・歩く1周期で進む距離(m)
-    let THREE = null, started = false, ready = false, srcM = null, srcR = null, pumping = false;
+    let THREE = null, started = false, ready = false, failed = false, srcM = null, srcR = null, pumping = false;
     const anims = {}, mats = {}, jobs = [], allMats = [];
     // 足すモデル: h 身長(m)、cm 元のモデルの身長(cm)。kinds: 作っておく歩き方。mama: ママチャリに乗る
     const EXTRA = {
@@ -8563,12 +8655,13 @@ const City = (() => {
           const men = plan();
           jobs.push(() => {
             ready = true;
+            if (wet) planUmb(null);
             men();
             loadExtra(img, glb);
           });
           pump();
         })
-        .catch((e) => console.warn("crowd", e && e.message));
+        .catch((e) => ((failed = true), console.warn("crowd", e && e.message)));
     }
     // 女の人・子ども・お年寄りのモデルを、1体ずつ読み込んで、コマを作る(届いた順)
     function loadExtra(img, glb) {
@@ -8581,6 +8674,7 @@ const City = (() => {
             rg.tex = { body: bo, head: he, bodyN: bn, headN: hn, mask: mk, hair: op, glasses: gl };
             X[key] = { key, e, rg, anims: {}, mats: {}, ready: false };
             planExtra(X[key]);
+            jobs.push(() => wet && planUmb(X[key]));
             jobs.push(() => (X[key].ready = true));
             planCheer(X[key].anims, X[key].K, [rg], e.old ? ["clap", "wave"] : CHEER, { k: X[key].k, ka: rg.rest.R_Foot.p.y / srcM.rest.R_Foot.p.y });
             pump();
@@ -8599,7 +8693,7 @@ const City = (() => {
       } catch (e) {
         // 作れなければ、いままでの簡単な形のまま
         console.warn("crowd", e && e.message);
-        jobs.length = 0;
+        (jobs.length = 0), (failed = !ready);
       }
       pumping = false;
       Perf.busy += performance.now() - t0;
@@ -9067,7 +9161,7 @@ const City = (() => {
     // fi: コマ(N_WALK で立ち止まり)。opt: { k 脚の長さの比(男の人の基準 = 1), hold 手をつなぐ位置 }
     function walkPose(kind, opt = {}) {
       // ka: 足首の高さの比(足首から足の裏まで。モデルごとに違う)
-      const k = opt.k || 1, ka = opt.ka || k, old = kind === "old" || kind === "oldR", G = old ? GAIT_OLD : GAIT;
+      const k = opt.k || 1, ka = opt.ka || k, old = kind === "old" || kind === "oldR" || kind === "oldU", G = old ? GAIT_OLD : GAIT;
       return (rg, fi) => {
         const stand = fi >= N_WALK, ph = fi / N_WALK;
         const feet = {}, hands = {};
@@ -9111,6 +9205,11 @@ const City = (() => {
           for (const sd of ["R", "L"]) o.hands[sd] = { swing: (stand ? 0.05 : (sd === "R" ? -1 : 1) * sw * 0.16) + 0.08, bend: 0.4, grip: 0.5 };
           // 右手で杖(や袋)を持つ: 手は体の少し前に止める
           if (kind === "oldR") o.hands.R = { swing: stand ? 0.2 : 0.2 - sw * 0.06, bend: 0.55, grip: 1.0 };
+        }
+        if (kind === "umb" || kind === "oldU") {
+          // 右手で傘をさす: ひじを曲げて、手を胸の前(肩より少し下)に止める
+          const S = rg.rest.R_UpperArm.p, zs = rg.side.R;
+          o.hands.R = { W: V3((old ? 0.36 : 0.2) * k, S.y + (bob - (old ? 0.3 : 0.25)) * k, zs * 0.13 * k), pole: V3(-0.35, -1, zs * 0.45), hdir: V3(0.35, 0.9, -zs * 0.12).normalize(), grip: 1.0 };
         }
         pose(rg, o);
       };
@@ -9362,6 +9461,42 @@ const City = (() => {
       P.bag = (c, kind) => ({ bone: "R_Grip", geo: mk(kind === "paper" ? [{ geo: rb(0.26, 0.3, 0.11, 0.004), m: M4(0, -0.2, 0), c }, { geo: new THREE.TorusGeometry(0.045, 0.004, 4, 10, Math.PI), m: M4(0, -0.05, 0), c: 0x6a5030 }] : kind === "tote" ? [{ geo: rb(0.32, 0.3, 0.05, 0.01), m: M4(0, -0.28, 0, 0, 0.3, 0), c }, { geo: new THREE.TorusGeometry(0.08, 0.008, 4, 10, Math.PI), m: M4(0, -0.13, 0, 0, 0.3, 0), c }] : [{ geo: new THREE.SphereGeometry(0.13, 10, 8), m: M4(0, -0.24, 0, 0, 0, 0, 0.95, 1.2, 0.6), c }, { geo: new THREE.SphereGeometry(0.06, 8, 6), m: M4(0.0, -0.06, 0, 0, 0, 0, 0.5, 1.2, 0.5), c }]) });
       // 傘(閉じて、先を下に)
       P.umbrella = (c) => ({ bone: "R_Grip", geo: mk([{ geo: new THREE.CylinderGeometry(0.012, 0.012, 0.75, 6), m: M4(0.05, -0.38, 0, 0, 0, 0.12), c: 0x2a2a2a }, { geo: new THREE.ConeGeometry(0.045, 0.55, 8), m: M4(0.07, -0.5, 0, Math.PI, 0, 0.12, 1, 1, 1), c }, { geo: new THREE.TorusGeometry(0.035, 0.009, 5, 10, Math.PI), m: M4(0.0, 0.02, 0, 0, 0, Math.PI), c: 0x5a3a22 }]) });
+      // 傘(開いて、右手で持つ)。原点は手の位置で、柄は少し後ろ(頭の上)へかたむける。top: 布(透けるビニール傘か、色のついた傘)、bone: 骨と柄。s: 大きさの比
+      P.umbOpen = (c, clear, s, zs) => {
+        const R = 0.53 * s, TOP = 0.9 * s, D = 0.2 * s, N = 8, lean = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-zs * 0.1, 0, 0.15)), pos = [], nor = [], idx = [];
+        // 1枚の布の面: q 骨から骨まで(0〜1)、v 中心からふちまで(0〜1)。骨と骨の間は、少しへこむ
+        const pt = (a, q, v) => {
+          const u = 1 - (2 * q - 1) ** 2, an = ((a + q) / N) * Math.PI * 2, rr = R * v * (1 - 0.075 * u * v * v), y = TOP - D * (0.12 * v + 0.88 * v * v) - 0.022 * s * u * v * v;
+          return V3(Math.cos(an) * rr, y, Math.sin(an) * rr);
+        };
+        for (let a = 0; a < N; a++) {
+          const b = pos.length / 3;
+          for (let i = 0; i <= 6; i++)
+            for (let j = 0; j <= 7; j++) {
+              const q = i / 6, v = 0.03 + 0.97 * (j / 7), p0 = pt(a, q, v), du = pt(a, q + 0.02, v).sub(pt(a, q - 0.02, v)), dv = pt(a, q, v + 0.02).sub(pt(a, q, v - 0.02)), n = du.cross(dv).normalize();
+              if (n.y < 0) n.negate();
+              pos.push(p0.x, p0.y, p0.z), nor.push(n.x, n.y, n.z);
+              if (i < 6 && j < 7) idx.push(b + i * 8 + j, b + i * 8 + j + 1, b + (i + 1) * 8 + j, b + (i + 1) * 8 + j, b + i * 8 + j + 1, b + (i + 1) * 8 + j + 1);
+            }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+        g.setIndex(idx);
+        const top = mk([{ geo: g, m: lean, c }]), parts = [], rib = clear ? 0xe8eaec : 0x8a8d92, grip = clear ? 0xf2f2f0 : 0x2a211a;
+        const rod = (a, b, r, col) => {
+          const d = b.clone().sub(a), cg = new THREE.CylinderGeometry(r, r, d.length(), 5, 1);
+          parts.push({ geo: cg, m: lean.clone().multiply(new THREE.Matrix4().compose(a.clone().addScaledVector(d, 0.5), new THREE.Quaternion().setFromUnitVectors(V3(0, 1, 0), d.normalize()), V3(1, 1, 1))), c: col });
+        };
+        rod(V3(0, -0.02, 0), V3(0, TOP + 0.05 * s, 0), 0.006, clear ? 0xdadcde : 0x3a3c40);
+        rod(V3(0, -0.1, 0), V3(0, 0.05, 0), 0.0125, grip);
+        parts.push({ geo: new THREE.TorusGeometry(0.03, 0.0115, 6, 10, Math.PI), m: lean.clone().multiply(M4(0.03, -0.1, 0, Math.PI, 0, 0)), c: grip });
+        for (let a = 0; a < N; a++) {
+          for (let k = 0; k < 4; k++) rod(pt(a, 0, 0.02 + k * 0.245).add(V3(0, -0.004, 0)), pt(a, 0, 0.02 + (k + 1) * 0.245).add(V3(0, -0.004, 0)), 0.0026, rib);
+          rod(V3(0, TOP - 0.3 * s, 0), pt(a, 0, 0.5).add(V3(0, -0.006, 0)), 0.002, rib); // 受け骨
+        }
+        return [{ bone: "R_Grip", geo: top, mat: clear ? P.mat.vinyl : P.mat.umb }, { bone: "R_Grip", geo: mk(parts), mat: P.mat.shiny }];
+      };
       // スマホ(左手の中): 手の向きに付ける
       P.phone = () => ({ bone: "L_Phone", geo: mk([{ geo: rb(0.072, 0.15, 0.009, 0.004), c: 0x101214 }, { geo: new THREE.PlaneGeometry(0.064, 0.138), m: M4(0, 0, 0.0047), c: 0x3a5470 }]) });
       // マスク(顔)
@@ -9374,7 +9509,7 @@ const City = (() => {
       P.randoseru = (c, K) => ({ bone: "Spine2", fit: true, geo: mk([{ geo: rb(0.19, 0.36, 0.3, 0.05), m: M4(-0.085, -0.19, 0), c }, { geo: rb(0.03, 0.3, 0.3, 0.02), m: M4(0.002, -0.14, 0), c }]).applyMatrix4(K.bag.back) });
       // 通学の黄色い帽子(頭。つばつき)
       P.kidhat = (c) => ({ bone: "Head", geo: mk([{ geo: new THREE.SphereGeometry(0.128, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), m: M4(-0.008, 1.63, 0, 0, 0, 0.08, 1.12, 0.9, 0.98), c }, { geo: new THREE.CylinderGeometry(0.2, 0.2, 0.008, 20, 1, false, Math.PI * 0.1, Math.PI * 0.8), m: M4(0.0, 1.63, 0, 0, 0, 0.12, 0.85, 1, 0.82), c }]) });
-      P.mat = { cloth: cl(), shiny: cl(0, { roughness: 0.35 }) };
+      P.mat = { cloth: cl(), shiny: cl(0, { roughness: 0.35 }), umb: umbMats()[0], vinyl: umbMats()[1] };
       return P;
     }
     // ---- 自転車(+x 前) ----
@@ -9581,6 +9716,40 @@ const City = (() => {
       for (const j of [0x1a1b1e, 0x1f4fa0, 0xb81c24, 0xf0f0f0, 0x1d7a4a, 0xe8a020]) jobs.push(() => mats.sport.push(material(sportBody({ jersey: j }), srcR.tex.bodyN, 0.6)));
       jobs.push(() => (P = props()));
       return () => planCheer(anims, KA, both, [...CHEER, "give"]);
+    }
+    // ---- 雨の日 ----
+    // 傘をさして歩く形は、雨の夜を選んだときにだけ作る。x: 女の人・子ども・お年寄り(null なら男の人)
+    let wet = false;
+    function planUmb(x) {
+      const L = x ? x.anims : anims, kind = x && x.e.old ? "oldU" : "umb", rgs = x ? [x.rg] : [srcM, srcR], k = x ? x.k : 1;
+      if (L[kind] || L.umbBusy) return;
+      L.umbBusy = true;
+      const fr = { frames: [], n: N_WALK, kit: x ? x.K : anims.walk.kit, stride: (kind === "oldU" ? GAIT_OLD.stride : STRIDE) * k }, fn = walkPose(kind, x ? { k, ka: x.rg.rest.R_Foot.p.y / srcM.rest.R_Foot.p.y } : {});
+      for (let i = 0; i <= N_WALK; i++) jobs.push(() => fr.frames.push(bakeFrame(fr.kit, rgs, fn, i)));
+      jobs.push(() => ((L[kind] = fr), (L.umbBusy = false)));
+    }
+    // done: 形ができたら呼ぶ(もう歩いている人に、傘を持たせる・たたませるため)
+    function rain(v, done) {
+      const ch = wet !== v;
+      wet = v;
+      if (!ready) return;
+      if (v) {
+        planUmb(null);
+        for (const x of Object.values(X)) if (x.ready) planUmb(x);
+      }
+      if (ch && done) jobs.push(done);
+      pump();
+    }
+    // 本物の人体モデルが、まだ届いていないか(それまでは人を出さない。前は、読みこみが遅いと、箱を組んだ簡単な人が歩いていた)
+    const waiting = () => started && !failed && (!ready || (wet && !anims.umb));
+    // 傘の布の材質: [色のついた布, 透明のビニール]
+    const umbMats = () => [{ roughness: 0.42 }, { roughness: 0.16, transparent: true, opacity: 0.3, depthWrite: false }].map((o) => new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, side: THREE.DoubleSide, ...o }));
+    // 傘をさす人の割合は9割。色: 透明のビニール傘が多く、男の人は黒や紺、小学生は黄色
+    const umbUp = (L, rnd) => wet && !!L && rnd() < 0.92;
+    function umbrella(who, rnd, s, zs) {
+      const pick = (a) => a[Math.floor(rnd() * a.length) % a.length], q = rnd(), clear = q < { m: 0.42, f: 0.42, kid: 0.12, old: 0.15 }[who];
+      const c = clear ? 0xdfeaf0 : pick({ m: [0x15161a, 0x15161a, 0x1c2740, 0x2c2e33], f: [0x1c2740, 0xb9a88c, 0x6d1f2b, 0x8fa3b8, 0xd9c3c6, 0x2c2e33], kid: [0xf2c81e, 0xf2c81e, 0x2458a8, 0xd2564f], old: [0x15161a, 0x4a2430, 0x2d3a55, 0x5d5a48] }[who]);
+      return P.umbOpen(c, clear, s, zs);
     }
     // ---- 女の人・子ども・お年寄り ----
     // 服の組み合わせ(top 上着、bot ズボン・スカート、shoe 靴。null はもとのまま)。o: もとの服のまま
@@ -9831,7 +10000,7 @@ const City = (() => {
     function pedMan(rnd, force, mv = gaitOf) {
       const pick = (a) => a[Math.floor(rnd() * a.length) % a.length];
       const r = rnd();
-      const kind = force || (r < 0.16 ? "phone" : r < 0.36 ? "carry" : "walk");
+      const kind = force || (umbUp(anims.umb, rnd) ? "umb" : r < 0.16 ? "phone" : r < 0.36 ? "carry" : "walk");
       const A = anims[kind];
       const hair = rnd() < 0.6;
       const body = pick(mats.body);
@@ -9856,6 +10025,7 @@ const City = (() => {
         const k = rnd();
         add(k < 0.35 ? P.bag(0xf4f4f0, "plastic") : k < 0.65 ? P.bag(0xb08a5a, "paper") : k < 0.85 ? P.bag(pick([0x2a2c30, 0x6a5a48, 0xc8c0b0]), "tote") : P.umbrella(pick([0x1a1b1f, 0x2a3a5a, 0x7a1c22, 0xe0e0e0])));
       }
+      if (kind === "umb") for (const q of umbrella("m", rnd, 1, srcM.side.R)) add(q, q.mat);
       if (kind === "give") add(P.bag(pick([0xf4f4f0, 0xe8b830, 0x2f6fd0]), "tote"));
       const b2 = kind === "give" ? 1 : rnd();
       if (b2 < (body.tag === "student" ? 0.7 : 0.25)) wear(A.kit, mesh, add, "pack", pick([0x1c1d20, 0x2a3550, 0x3a3a3a, 0x6a3a2a]));
@@ -9865,7 +10035,7 @@ const City = (() => {
       const tall = 0.94 + rnd() * 0.1, wide = 0.95 + rnd() * 0.1;
       g.scale.set(tall * wide, tall, tall * wide);
       const gait = mv((f, w) => setPose(mesh, acc, A, f, w), A.n, STRIDE * tall, rnd());
-      g.userData.size = [0.75, 0.75];
+      g.userData.size = kind === "umb" ? [0.95, 0.95] : [0.75, 0.75];
       g.userData.crowd = true;
       return { obj: g, step: gait };
     }
@@ -9971,7 +10141,7 @@ const City = (() => {
       const mom = xr("f05", "f02");
       if (!force && (r < 0.3 || (!W.length && !O.length))) return pedMan(rnd);
       // 手をつないだ親子
-      if (who === "pair" || (!force && r >= 0.66 && r < 0.73 && mom.length && K.length)) {
+      if (who === "pair" || (!force && !wet && r >= 0.66 && r < 0.73 && mom.length && K.length)) {
         const mx = force ? X[kind] : pick(mom), kx = force ? X[force.split("/")[2]] : pick(K);
         if (!mx || !kx || !mx.ready || !kx.ready) return pedMan(rnd);
         const f1 = figure(mx, "lead", rnd, { tag: ["casual"] }), f2 = figure(kx, "held", rnd, { tag: ["kid"] });
@@ -9987,8 +10157,9 @@ const City = (() => {
         // お年寄り: ゆっくり、背中を丸めて。半分は杖か買い物袋を右手に
         x = who ? X[who] : O.length ? pick(O) : null;
         if (!x || !x.ready) return pedMan(rnd);
-        kind = kind || (rnd() < 0.55 ? "oldR" : "old");
+        kind = kind || (umbUp(x.anims.oldU, rnd) ? "oldU" : rnd() < 0.55 ? "oldR" : "old");
         f = figure(x, kind, rnd);
+        if (kind === "oldU") for (const q of umbrella("old", rnd, 0.95, x.rg.side.R)) f.add(q, q.mat);
         if (kind === "oldR") {
           if (rnd() < 0.6) f.add(P.cane(f.A.gripY + 0.01, pick([0x3a2a1e, 0x2a2a2c, 0x5a4a3a])), P.mat.shiny);
           else f.add(P.bag(pick([0xf4f4f0, 0xe8e4dc, 0x4a5a6a, 0x6a5a48]), pick(["plastic", "tote"])));
@@ -10002,7 +10173,9 @@ const City = (() => {
         x = who ? X[who] : pick(K);
         if (!x || !x.ready) return pedMan(rnd);
         const teen = who ? kind !== "small" : r < 0.66 || rnd() < 0.3;
-        f = figure(x, "walk", rnd, { tag: teen ? ["student"] : ["kid", "student"] });
+        const up = !force && umbUp(x.anims.umb, rnd);
+        f = figure(x, up || kind === "umb" ? "umb" : "walk", rnd, { tag: teen ? ["student"] : ["kid", "student"] });
+        if (up || kind === "umb") for (const q of umbrella(teen ? "f" : "kid", rnd, 0.88, x.rg.side.R)) f.add(q, q.mat);
         if (teen) {
           tall = 1.05 + rnd() * 0.08; // 150〜160cm
           if (rnd() < 0.75) f.wear("pack", pick([0x1c1d20, 0x2a3550, 0x3a3a3a, 0x24242a]));
@@ -10016,9 +10189,10 @@ const City = (() => {
         // 女の人: 通勤・買い物・普段
         x = who ? X[who] : pick(W);
         if (!x || !x.ready) return pedMan(rnd);
-        kind = kind || (r < 0.37 ? "phone" : r < 0.47 ? "carry" : "walk");
+        kind = kind || (umbUp(x.anims.umb, rnd) ? "umb" : r < 0.37 ? "phone" : r < 0.47 ? "carry" : "walk");
         if (!x.anims[kind]) kind = "walk";
         f = figure(x, kind, rnd, { tag: ["casual", "suit"] });
+        if (kind === "umb") for (const q of umbrella("f", rnd, 0.95, x.rg.side.R)) f.add(q, q.mat);
         if (kind === "phone") f.add(P.phone(), P.mat.shiny);
         if (kind === "carry") {
           const q = rnd();
@@ -10031,7 +10205,7 @@ const City = (() => {
         tall = 0.95 + rnd() * 0.08;
       }
       f.g.scale.setScalar(tall);
-      return walker([{ f, tall, ph: rnd() }], vk, [0.75, 0.75]);
+      return walker([{ f, tall, ph: rnd() }], vk, /^(umb|oldU)$/.test(kind) || f.A === x.anims.umb ? [0.95, 0.95] : [0.75, 0.75]);
     }
     // 自転車の人: { obj, step(dt, v) }
     function cyclist(rnd, force) {
@@ -10151,10 +10325,11 @@ const City = (() => {
       const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
       t.needsUpdate = true;
       const L = [material(t, t, 0.8), cardMaterial(t), glassMaterial(t), bandMat(0x1a1a1c), new THREE.MeshStandardMaterial({ vertexColors: true })];
+      if (wet) L.push(...umbMats()); // 傘の布
       allMats.length -= 2; // (見本は、夜の明るさの調整に入れない)
       return L.map((m, i) => [m, i < 4 ? "s" : "m"]);
     }
-    return { load, ped, fan, cyclist, drop, setNight, samples, ready: () => ready, _anims: anims, _X: X, _extra: () => Object.keys(X).filter((k) => X[k].ready), _jobs: () => jobs.length, _flush: () => { while (jobs.length) jobs.shift()(); ready = true; } };
+    return { load, ped, fan, cyclist, drop, setNight, samples, rain, waiting, ready: () => ready, _anims: anims, _X: X, _extra: () => Object.keys(X).filter((k) => X[k].ready), _jobs: () => jobs.length, _flush: () => { while (jobs.length) jobs.shift()(); ready = true; } };
   })();
 
   // ---------- 地面の形: 川・池(護岸と水面)・公園(芝生・柵・植え込み・園路・木)・駐車場・地上の線路・校庭 ----------
@@ -13320,7 +13495,7 @@ const City = (() => {
         (e.bo = T + (d + m) * f), (e.bv = (e.bv - w * m) * f);
       }
       const hs = dt * Math.min(1, v / 2);
-      ease2(e, "sh", e.shift || 0, 7, hs);
+      ease2(e, "sh", e.shift || 0, 7, e.kind === "ped" ? dt * Math.min(0.7, Math.max(0.3, v / 2)) : hs); // 歩く人は、ゆっくりでも横へ寄れる
       if (e.wk == null) (e.wk = e.wkA = block); // 出てきたばかりの車は、はじめから よけた位置
       else ease2(e, "wk", block, 6, hs);
       e.off = e.bo + e.sh + e.wk;
@@ -13331,8 +13506,9 @@ const City = (() => {
     function raceSpawn(dt) {
       const me = sim.along, nar = width(me + 200) < 5.5, n = (k) => list.filter((e) => e.kind === k).length;
       const add = (kind, al, dir) => {
+        if (kind !== "car" && Crowd.waiting()) return;
         const gap = kind === "car" ? 14 : 2;
-        if (al < 30 || al > goalLen() - 10 || list.some((o) => o.kind === kind && Math.abs(o.along - al) < gap) || Race.racers().some((r) => Math.abs(r.s - al) < gap + 4)) return;
+        if (al < 30 || al > goalLen() - 10 || list.some((o) => Math.abs(o.along - al) < (o.kind === kind ? gap : kind === "ped" && o.kind === "bike" ? 2 : 6)) || Race.racers().some((r) => Math.abs(r.s - al) < gap + 4)) return;
         if (kind === "car") for (let x = -4; x < 40; x += 4) if (width(al + dir * x) < 4.4) return;
         spawn(kind, al, dir);
       };
@@ -13341,31 +13517,111 @@ const City = (() => {
       if (n("ped") < 14 && rnd() < dt * 0.9) add("ped", me + 150 + rnd() * 100, rnd() < 0.5 ? 1 : -1);
     }
     // 車が出してよい速さ: 遅い選手・止まっている選手の手前で待つ。細い道では、選手が近づいたら はしで止まる。車が入れないほど細い道の手前でも止まる
-    function raceCap(e, v) {
+    function raceCap(e, v, dt) {
       const hw = halfW(e), near = halfL(e) + 2.6;
       for (const r of Race.racers()) {
         const a = (r.s - (e.ks == null ? e.along : e.ks)) * e.dir;
         if (a < 0 || (e.kd == null ? Math.abs(r.off - e.off) : Math.abs(r.d - e.kd)) > hw + 0.6 || (e.dir < 0 && !r.fin && r.v > 3)) continue; // 向こうから来る選手は、よけてくれる
         v = Math.min(v, Math.max(0, r.v * e.dir + (a - near) * 0.9));
       }
-      if (e.W < 6.5) for (const r of Race.racers()) if (e.along - r.s > -6 && e.along - r.s < 55) return 0;
+      if (e.W < 6.5) {
+        let by = false, stuck = false;
+        for (const r of Race.racers()) { const a = e.along - r.s; if (a > -6 && a < 55) (by = true), (stuck = stuck || (a > 0 && a < 14 && r.v < 2.5 && !r.fin)); }
+        e.jam = Math.max(0, (e.jam || 0) + (stuck ? dt : -0.4 * dt)); // 選手が後ろで詰まったら、先へ進んで道をあける
+        if (by && !(e.dir > 0 && (e.off < e.bo - 0.4 || e.jam > 1.2))) return 0; // 右へふくらんでいる間は止まらず、はしへもどってから止まる
+      }
       for (let x = 2; x < 20; x += 3) if (width(e.along + e.dir * x) < 4.4) return Math.min(v, Math.max(0, (x - 3) * 0.9));
       // ジャンプ台の横は、車1台分しか空いていない: 向こう向きの車がいる間は、手前で待つ
-      for (let x = 0; x < 28; x += 4) {
-        if (Race.block(e.along + e.dir * x) == null) continue;
-        if (x > 4 && list.some((o) => o.kind === "car" && o.dir !== e.dir && (o.along - e.along) * e.dir > -2 && (o.along - e.along) * e.dir < 60)) v = Math.min(v, Math.max(0, (x - 7) * 0.9));
-        break;
-      }
+      e.wait = false;
+      if (e.dir > 0)
+        for (let x = 0; x < 36; x += 4) {
+          if (Race.block(e.along + x) == null) continue;
+          if (x > 4 && e.off > e.bo - 0.5 && list.some((o) => o.kind === "car" && o.dir < 0 && o.along - e.along > -5 && o.along - e.along < 70)) (e.wait = true), (v = Math.min(v, Math.max(0, (x - 12) * 0.9)));
+          break;
+        }
+      else
+        for (const o of list) {
+          const d = e.along - o.along;
+          if (o.kind !== "ped" && o.dir > 0 && o.off != null && d > 0 && d < 40 && Math.abs(o.off - e.off) < hw + bodyR(o) + 0.25) v = Math.min(v, Math.max(0, (d - halfL(e) - bodyL(o) - 2.5) * 0.9));
+        }
       return v;
     }
     // 左のはしのジャンプ台を、右へよける幅(マイナス)
     function raceBlock(e) {
+      if (e.wait) return 0; // 向こうから来る車を待つ間は、車線の中で
       const h = (e.kind === "car" ? halfW(e) : 0.35) + 0.45, o = e.bo == null ? laneOff(e, roadAt(e.along, Q)) : e.bo;
       let m = 0;
       for (const a of [-3, 3, 12, 24]) {
         const b = Race.block(e.along + a);
         if (b != null) m = Math.min(m, b - h - o);
       }
+      return m;
+    }
+    // ---------- 街の中の物どうしの よけ合い(体が重なったまま通り抜けないように) ----------
+    // 体の横の半分の幅(手をつないだ親子は広い)と、前後の半分の長さ
+    const bodyR = (e) => (e.kind === "car" ? halfW(e) : e.kind === "bike" ? 0.3 : (e.obj.userData.size || [0, 0])[1] > 1 ? 0.5 : 0.25);
+    const bodyL = (e) => (e.kind === "car" ? halfL(e) : e.kind === "bike" ? 0.85 : 0.22);
+    // 歩く人: 前を行く遅い人・向こうから来る人・止まっている自転車や車を、横へよけて通る。
+    // これから近づく相手ごとに「入れない幅」を出し、空いている所のうち、もとの線にいちばん近い所へ寄る(e.shift)。空きがなければ、後ろについて歩く。返す値は、出してよい速さ
+    const near = [];
+    function walkRound(e, v) {
+      const m = Race.lim(e.along, e.dir), wide = e.W >= 5.5, r = bodyR(e), l = bodyL(e);
+      const lo = Math.min(e.bo, wide ? e.L + 0.5 : Math.min(e.L, m.L - 0.2) - 1.1), hi = Math.max(e.bo, wide ? e.L + 2.7 : Math.min(e.L + 0.1, m.L - 0.2));
+      near.length = 0;
+      for (const o of list) {
+        if (o === e || o.off == null) continue;
+        const d = (o.along - e.along) * e.dir;
+        if (d < -4 || d > 9) continue;
+        const vo = (o.cv || 0) * o.dir * e.dir, g = l + bodyL(o), u = Math.max(0, e.v - vo);
+        if (d < -g - 0.1 || (d < 0 && o.dir === e.dir && o.kind !== "car") || d > g + 0.5 + Math.max(0.3, u * 2.6) || (u < 0.05 && d > g + 0.1)) continue; // 後ろの人・追いつかない人は気にしない
+        near.push({ o, d, vo, g, need: r + bodyR(o) + 0.1 });
+      }
+      if (!near.length) return (e.shift = 0), v;
+      const free = (x) => x >= lo - 1e-3 && x <= hi + 1e-3 && near.every((q) => Math.abs(x - q.o.off) >= q.need - 1e-3);
+      const cost = (x) => {
+        let c = Math.abs(x - e.bo) + 0.5 * Math.abs(x - e.off);
+        // すれ違い: 今のならび順のまま。同じ線の上なら、向こうへ行く人が車道がわ・来る人が建物がわ(2人が同じ方へよけない)
+        for (const q of near) if (q.o.dir !== e.dir && q.o.kind === "ped") { const k = e.off - q.o.off, sd = Math.abs(k) > 0.2 ? Math.sign(k) : -e.dir; if ((x - q.o.off) * sd < 0) c += 0.6; }
+        return c;
+      };
+      let best = null, bc = 1e9;
+      const at = (x) => { if (free(x)) { const c = cost(x); if (c < bc) (bc = c), (best = x); } };
+      at(e.bo);
+      for (const q of near) at(q.o.off + q.need), at(q.o.off - q.need);
+      e.shift = (best == null ? e.off : best) - e.bo;
+      for (const q of near) {
+        if (q.d < 0 || Math.abs(e.off - q.o.off) >= q.need - 0.08) continue; // もう横に並べる
+        const c = q.vo + (q.d - q.g - 0.15) * 1.6;
+        v = Math.min(v, Math.max(best != null && q.o.kind === "ped" && q.o.dir !== e.dir ? 0.4 : 0, c));
+      }
+      return v;
+    }
+    // 車・自転車(選手と同じ向き): 前の人・自転車を、右へふくらんで抜く。車は、向こうから来る車とすれ違うまでは ふくらまない。
+    // すき間ができるまでは、後ろについて走る(e.yv = 出してよい速さ)。m: ジャンプ台をよける幅。返す値は、もとの線からよける幅
+    function swerve(e, v, m) {
+      const q0 = Race.lim(e.along, e.dir), r = bodyR(e), l = bodyL(e), car = e.kind === "car", right = q0.R + r + 0.15, b0 = Math.max(right, e.bo + m), left = car || m < 0 ? Math.max(b0, right) : Math.max(b0, q0.L - 0.35);
+      near.length = 0;
+      for (const o of list) {
+        if (o === e || o.off == null) continue;
+        const d = o.along - e.along, vo = (o.cv || 0) * o.dir, g = l + bodyL(o), on = car && o.kind === "car";
+        if (on ? o.dir > 0 || d < -g || d > g + 6 + (e.v - vo) * 2.2 || e.off < b0 - 0.4 : d < -g - 0.4 || d > g + 1 + Math.max(0.5, (e.v - vo) * 2.4) || (d > g + 0.3 && vo >= e.v)) continue;
+        near.push({ o, d, vo, g, on, need: r + bodyR(o) + (on ? 0.5 : car ? 0.35 : 0.2) });
+      }
+      if (near.length) {
+        let best = null, bc = 1e9;
+        // 細い道で、選手が後ろから来ているときは、道の真ん中へふくらまない(選手の道をふさぐ)
+        const hold = car && e.W < 6.5 && e.off > b0 - 0.4 && Race.racers().some((r) => e.along - r.s > -8 && e.along - r.s < 110);
+        const at = (x) => {
+          if ((hold && x !== b0) || x < right - 1e-3 || x > left + 1e-3 || near.some((q) => Math.abs(x - q.o.off) < q.need - 1e-3)) return;
+          const c = Math.abs(x - b0) + 0.5 * Math.abs(x - e.off);
+          if (c < bc) (bc = c), (best = x);
+        };
+        at(b0);
+        for (const q of near) at(q.o.off - q.need), at(q.o.off + q.need);
+        for (const q of near) if (q.d > 0 && Math.abs(e.off - q.o.off) < q.need - 0.12) v = Math.min(v, Math.max(0, q.on ? (q.d - q.g - 3) * 0.9 : q.vo + (q.d - q.g - 0.45) * 1.2));
+        m = (best == null ? Math.max(right, Math.min(left, e.off)) : best) - e.bo;
+      } else m = b0 - e.bo;
+      e.yv = v;
       return m;
     }
     function update(dt) {
@@ -13416,7 +13672,9 @@ const City = (() => {
             }
           } else e.shift = 0;
         }
-        const block = free ? raceBlock(e) : 0;
+        let block = free ? raceBlock(e) : 0;
+        if (free) (block = swerve(e, v, block)), (v = Math.min(v, e.yv));
+        else if (kart && e.kind === "ped") v = walkRound(e, v);
         // 信号: 車・人・ほかの自転車も、赤と(止まれる)黄色では停止線で止まる
         if (e.dir > 0) v = Math.min(v, Signals.limit(e.along, now, v));
         else
@@ -13432,9 +13690,9 @@ const City = (() => {
         if (e.raceHold > now || e.raceSlow > now) v = 0; // レース: 選手とぶつかった車・人は、少しの間止まる(raceHold は その場で、raceSlow は ブレーキをかけて)
         // 向こうから来る車どうしも、前の車との間をあける
         if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 14) v = Math.min(v, Math.max(0, (o.cv || 0) + (e.along - o.along - 7) * 0.9));
-        if (kart && e.kind === "car") v = raceCap(e, v);
-        // 人・自転車: すぐ前で止まっている人(同じ向き・同じ線)には、入っていかない(信号や、選手の手前で待つ人どうしが、1か所に重ならないように)
-        if (e.kind !== "car" && v > 0)
+        if (kart && e.kind === "car") v = raceCap(e, v, dt);
+        // 人・自転車: すぐ前で止まっている人(同じ向き・同じ線)には、入っていかない(信号や、選手の手前で待つ人どうしが、1か所に重ならないように。レースでは walkRound・swerve)
+        if (!kart && e.kind !== "car" && v > 0)
           for (const o of list) {
             if (o === e || o.kind === "car" || o.dir !== e.dir || (o.cv || 0) > 0.2) continue;
             const d = (o.along - e.along) * e.dir;
@@ -13542,7 +13800,19 @@ const City = (() => {
       }
       return Math.min(1.2, Math.max(0, d));
     }
-    return { update, dodge, forget, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
+    // 歩いている人の体を、その場で作り直す(雨の夜に切りかえたら傘を持たせ、晴れに戻したらたたませる)
+    function redress() {
+      for (const e of list) {
+        const o = e.obj, cp = e.kind === "ped" && Crowd.ped(rnd), t = templates();
+        if (!cp) continue;
+        cp.obj.userData.step = cp.step;
+        cp.obj.traverse((m) => m.isMesh && (m.castShadow = true));
+        if (t.useBlob()) cp.obj.add(t.blob(...cp.obj.userData.size));
+        cp.obj.position.copy(o.position), cp.obj.rotation.copy(o.rotation), cp.step(0, e.cv || 0);
+        scene.add(cp.obj), scene.remove(o), Crowd.drop(o), (e.obj = cp.obj);
+      }
+    }
+    return { update, redress, dodge, forget, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
   })();
 
   // ---------- 信号と交差点 ----------
@@ -16450,6 +16720,10 @@ void main() {
       return "day";
     }
   })();
+  // 雨の夜: 「夜」の仲間。窓・街灯・写真の暗さなどは夜と同じ(timeMode は "night")で、空と空気の色・ぬれた道・雨つぶだけが違う(js/wet.js と js/post.js)
+  let rainy = timeMode === "rain";
+  if (rainy) timeMode = "night";
+  const todKey = () => (rainy ? "rain" : timeMode);
   // ---------- 本格的な映り込み: 自分のまわりの景色を、6方向ぶん撮って「映り込み用の絵」にする ----------
   // 車の塗装・窓ガラス・カーブミラー・路面に、まわりの建物や空が実際に映る。重いので、1コマおきに1方向ずつ撮る
   // (6方向そろうのに12コマ=約0.2秒)。コマ数が足りない端末では自動でやめる。
@@ -17203,7 +17477,7 @@ void main() {
   // 設定の「きれいな絵づくり」で入/切。使えない端末(WebGL2なし等)では、入れても今までどおりに描く
   const Pretty = (() => {
     const has = () => typeof Post !== "undefined";
-    const LIGHT = { day: [1.9, 0.54], dusk: [1.9, 0.72], night: [1.3, 1.0] }; // [太陽, 空からの光] の倍率
+    const LIGHT = { day: [1.9, 0.54], dusk: [1.2, 0.74], night: [1.3, 1.0], rain: [1.0, 1.0] }; // [太陽, 空からの光] の倍率
     let on = false;
     try {
       const phone = innerWidth < 900 || (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches);
@@ -17223,10 +17497,10 @@ void main() {
     // 街の側の合わせ: 明かり(街灯の灯具)は、にじみが出るように「まぶしい明るさ」にする
     function apply() {
       if (!has()) return;
-      Post.setTime(WD ? World.postLook() : timeMode, lights.sun && lights.sun.userData.dir);
+      Post.setTime(WD ? World.postLook() : todKey(), lights.sun && lights.sun.userData.dir);
       if (LAMP) lampTime(timeMode);
       // 日なたと日かげの差をはっきりさせる(太陽を強く、空からの回りこみを弱く)。切のときは元の明るさ。異世界のコースは、ワールドの光のまま
-      const c = WD ? World.look() : TIMES[timeMode] || TIMES.day, k = !WD && Pretty.on() ? LIGHT[timeMode] || [1, 1] : [1, 1];
+      const c = WD ? World.look() : TIMES[todKey()] || TIMES.day, k = !WD && Pretty.on() ? LIGHT[todKey()] || [1, 1] : [1, 1];
       if (lights.sun) lights.sun.intensity = c.sun[1] * k[0];
       if (lights.hemi) lights.hemi.intensity = c.hemi[2] * k[1];
     }
@@ -17250,8 +17524,10 @@ void main() {
   // 写真を貼らない建物(手で作った家・形だけの建物)も、空と月の光を少し弱めて、夜らしい暗さにそろえる
   const TIMES = {
     day: { sky: [[0, "#3f7fd0"], [0.5, "#8fbbe8"], [0.7, "#d6e4f0"], [1, "#e4ebf0"]], fog: 0xc9d6e2, near: 220, far: 1100, hemi: [0xe6efff, 0x8a8478, 1.05], sun: [0xfff4e2, 1.1, [-0.35, 0.8, 0.45]], glow: 0, win: 0, ground: 0x3b3d40, photo: 0xffffff },
-    dusk: { sky: [[0, "#0b1230"], [0.45, "#27306a"], [0.62, "#b0567a"], [0.72, "#f0a060"], [1, "#f0a060"]], fog: 0x6a4a66, near: 120, far: 620, hemi: [0xaab4ff, 0x3a3038, 0.85], sun: [0xffb070, 0.9, [-0.6, 0.35, 0.5]], glow: 0.85, win: 0.75, ground: 0x23272b, photo: 0xb8aab4 },
+    dusk: { sky: [[0, "#0b1230"], [0.45, "#27306a"], [0.62, "#b0567a"], [0.72, "#f0a060"], [1, "#f0a060"]], fog: 0x6a4a66, near: 120, far: 620, hemi: [0xaab4ff, 0x3a3038, 0.85], sun: [0xffa35c, 0.9, [-0.6, 0.35, 0.5]], glow: 0.85, win: 0.75, ground: 0x23272b, photo: 0xb8aab4 },
     night: { sky: [[0, "#02040c"], [0.6, "#0a1430"], [0.75, "#1c2340"], [1, "#2a2a3a"]], fog: 0x141a2c, near: 90, far: 520, hemi: [0x5a6aa0, 0x10121a, 0.4], sun: [0x8aa0ff, 0.2, [0.3, 0.6, -0.4]], glow: 1.1, win: 1, ground: 0x15171a, photo: 0x2c3042 },
+    // 雨の夜: 低い雲が街の明かりを受けて、うすい紫がかった灰色に見える。空気は雨でかすむ
+    rain: { sky: [[0, "#1a1a1d"], [0.5, "#252426"], [0.75, "#373434"], [1, "#4b4644"]], fog: 0x2d2c2e, near: 26, far: 430, hemi: [0x8b8e98, 0x201f21, 0.42], sun: [0x9aa4d0, 0.05, [0.3, 0.6, -0.4]], glow: 1.15, win: 1, ground: 0x161617, photo: 0x2d2e33 },
   };
   let skyFlat = null;
   // 街灯の灯具と、足もとの光の輪(昼は消える)。材質は1つずつにして、時間帯で明るさだけ変える
@@ -17269,6 +17545,16 @@ void main() {
     x.fillStyle = gr;
     x.fillRect(0, 0, 128, 128);
     const tex = new THREE.CanvasTexture(cv);
+    // 灯具のまわりのにじみ: 中心から離れるほど、なめらかに弱くなって消える(上の絵を使うと、丸い板のふちが見える)
+    const cv2 = document.createElement("canvas");
+    cv2.width = cv2.height = 256;
+    const x2 = cv2.getContext("2d"), im = x2.createImageData(256, 256);
+    for (let i = 0; i < 65536; i++) {
+      const r = Math.hypot((i & 255) - 127.5, (i >> 8) - 127.5) / 127.5, e = Math.max(0, 1 - r), v = Math.min(1, (0.02 / (0.02 + r * r) - 0.0196) * e * e * 1.05), nz = hash(i * 1.7) * 0.9;
+      im.data.set([255, 230, 190, Math.floor(v * 255 + nz)], i * 4);
+    }
+    x2.putImageData(im, 0, 0);
+    const glow = new THREE.CanvasTexture(cv2);
     LAMP = {
       head: new THREE.MeshBasicMaterial({ color: 0x55575b }),
       pool: new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, fog: false }),
@@ -17279,7 +17565,7 @@ void main() {
       sh.fragmentShader = "varying float vPoolD;\n" + sh.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n diffuseColor.a *= 0.6 * smoothstep(45.0, 78.0, vPoolD);");
     };
     LAMP.pool.customProgramCacheKey = () => "pool1";
-    LAMP.halo = new THREE.PointsMaterial({ map: tex, size: 2.6, sizeAttenuation: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    LAMP.halo = new THREE.PointsMaterial({ map: glow, size: 5, sizeAttenuation: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     LAMP.pool.visible = LAMP.halo.visible = false;
     return LAMP;
   }
@@ -17289,20 +17575,23 @@ void main() {
     if (on && Pretty.on()) L.head.color.multiplyScalar(m === "night" ? 3.2 : 2.2); // きれいな絵づくり: 灯具をまぶしく(光がにじむ)
     L.pool.opacity = on * 0.6;
     L.halo.opacity = on * 0.85;
+    L.halo.size = rainy ? 7.5 : 5; // 雨の日は、雨つぶに光が散って、にじみが大きい
     L.pool.visible = L.halo.visible = on > 0;
   }
   function setTime(m) {
     // 異世界のコース: 光と空は、そのワールドのもの(暗い世界なので、明かりなどは「夜」の扱い)。選んだ時間帯の保存は変えない
     const wl = WD ? World.look() : null;
-    if (wl) m = "night";
+    rainy = !wl && m === "rain";
+    if (wl || rainy) m = "night";
+    if (!wl) Crowd.rain(rainy, () => Traffic.redress()); // 雨の日は、歩く人が傘をさす
     lampTime(TIMES[m] ? m : "day");
     const THREE = T();
-    const c = wl || TIMES[m] || TIMES.day;
+    const c = wl || (rainy ? TIMES.rain : TIMES[m]) || TIMES.day;
     timeMode = TIMES[m] ? m : "day";
     lights.lamp.visible = !WD && timeMode !== "day";
     if (!wl)
       try {
-        localStorage.setItem("city_time", timeMode);
+        localStorage.setItem("city_time", todKey());
       } catch (e) {}
     // 空: ぐるり360度の絵にして、雲・太陽(夜は月と星)・地平線のかすみを描く。窓や車にも、この空が映る
     const cv = document.createElement("canvas"), SW = 2048, SH = 1024;
@@ -17321,9 +17610,9 @@ void main() {
     if (wl) World.sky(x, SW, SH); // 噴煙の雲・遠くの山なみ(星・月・白い雲は描かない)
     else {
     // 星(夜)
-    if (night) for (let i = 0; i < 700; i++) ((x.fillStyle = `rgba(255,255,${220 + Math.floor(hash(i * 3) * 35)},${0.3 + hash(i * 5) * 0.7})`), x.fillRect(hash(i * 7) * SW, hash(i * 11) * SH * 0.46, hash(i * 13) < 0.1 ? 2 : 1, hash(i * 13) < 0.1 ? 2 : 1));
+    if (night && !rainy) for (let i = 0; i < 700; i++) ((x.fillStyle = `rgba(255,255,${220 + Math.floor(hash(i * 3) * 35)},${0.3 + hash(i * 5) * 0.7})`), x.fillRect(hash(i * 7) * SW, hash(i * 11) * SH * 0.46, hash(i * 13) < 0.1 ? 2 : 1, hash(i * 13) < 0.1 ? 2 : 1));
     // 太陽(月)と、そのまわりの光
-    for (const ox of [0, SW, -SW]) {
+    for (const ox of rainy ? [] : [0, SW, -SW]) {
       const g2 = x.createRadialGradient(sunX + ox, sunY, 0, sunX + ox, sunY, night ? 90 : 420);
       g2.addColorStop(0, night ? "rgba(235,240,255,0.9)" : dusk ? "rgba(255,220,170,1)" : "rgba(255,255,244,1)");
       g2.addColorStop(night ? 0.14 : 0.035, night ? "rgba(235,240,255,0.85)" : dusk ? "rgba(255,200,140,0.95)" : "rgba(255,255,240,0.95)");
@@ -17333,7 +17622,7 @@ void main() {
       x.fillRect(sunX + ox - 430, sunY - 430, 860, 860);
     }
     // 雲: やわらかい丸を重ねたかたまり。上が明るく、下が少し暗い。地平線に近いほど小さく、つぶれて見える
-    const cl = night ? [40, 46, 70] : dusk ? [255, 190, 160] : [255, 255, 255], sh2 = night ? [20, 24, 40] : dusk ? [120, 80, 110] : [176, 188, 204];
+    const cl = rainy ? [92, 84, 90] : night ? [40, 46, 70] : dusk ? [255, 190, 160] : [255, 255, 255], sh2 = rainy ? [30, 29, 36] : night ? [20, 24, 40] : dusk ? [120, 80, 110] : [176, 188, 204];
     for (let i = 0; i < 46; i++) {
       const cx = hash(i * 17 + 3) * SW, v = 0.06 + hash(i * 19 + 5) * 0.4, cy = v * SH, k = 0.35 + v * 1.6, w = (60 + hash(i * 23) * 150) / k, n = 14 + Math.floor(hash(i * 29) * 14);
       for (let pass = 0; pass < 2; pass++)
@@ -17407,13 +17696,26 @@ void main() {
     // 実物の建物の写真の壁: 影の所を暗くする割合(夜は月あかりだけなので、ほとんど暗くしない)
     photoShadeU.value = timeMode === "night" ? 0.12 : timeMode === "dusk" ? 0.3 : 0.42;
     groundSkyU.value = GROUND_SKY[timeMode].slice();
-    groundNearU.value = GROUND_NEAR[timeMode].slice();
+    groundNearU.value = GROUND_NEAR[todKey()].slice();
     // 地面の航空写真も、壁の写真と同じ割合で暗くする
     for (const m of photos.values()) m.material.color.copy(photoGroundColor());
     const sel = $("ct-tod");
-    if (sel) sel.value = timeMode;
+    if (sel) sel.value = todKey();
   }
   let photoTint = 0xffffff;
+  // 雨の夜: 高架の下などで、雨がかからない所が、カメラから先へ何m 続くか(0 = カメラの上に屋根がない)。4コマに1回、上へまっすぐ線をのばして調べる
+  let rainCov = 0;
+  function rainCover(p, n) {
+    if (n % 4) return rainCov;
+    const c = camera.position, dx = p.x - c.x, dz = p.z - c.z, l = Math.hypot(dx, dz), fx = l > 1 ? dx / l : p.tx, fz = l > 1 ? dz / l : p.tz;
+    let d = 0;
+    for (const q of [0, 3, 6, 10, 15, 21, 28, 36]) {
+      const x = c.x + fx * q, z = c.z + fz * q;
+      if (CamHit.cast(x, p.y + 3, z, x, p.y + 13, z) >= 1) break;
+      d = q + 1.5;
+    }
+    return (rainCov = d);
+  }
 
   // 地面: 自分のまわり1.6km四方を、標高にそった網にする(200m動いたら作り直す)
   let groundAt = null;
@@ -17503,7 +17805,8 @@ void main() {
     if (!WD) Kit.init();
     for (const m of [mats.bld, mats.pcol]) popMat(m);
     for (const m of mats.fac) facMat(m);
-    setTime(timeMode);
+    if (!WD && typeof Wet !== "undefined") Wet.init(THREE, scene, lampU.uLampW.value);
+    setTime(todKey());
     const resize = () => {
       const w = el.clientWidth, h = el.clientHeight;
       if (!w || !h) return;
@@ -18763,7 +19066,7 @@ void main() {
     gb: (dt, ped, v, stand) => !!GB && (GB.update(dt, ped, v, false, 0, stand, false), true),
     // 異世界のコース(js/world.js)を走っているときだけ: 区間(テーマ)と、置く仕掛け。実際の街なら null
     world: () => (WD ? World.race() : null),
-    timeMode: () => timeMode,
+    timeMode: () => todKey(),
     setTime: (m) => (setTime(m), ($("ct-tod").value = m)),
     // 街の音に使うもの(js/rideaudio.js)。走る音は js/kart/audio.js が出すので、速さは 0
     ambience: (p) => ({ v: 0, ped: true, sprint: false, paused: sim.paused, tod: timeMode, fast: false, ...nearSound(p) }),
@@ -18966,6 +19269,8 @@ void main() {
     }
     Refl.update(p, s.frameN);
     lampsUpdate(real, camera);
+    // 雨の夜: 雨つぶと、ぬれた道の面(いま道を走っている所の高さとかたむき)
+    if (!WD && typeof Wet !== "undefined") rainy ? Wet.frame({ real, cam: camera, p, H, soft: !Pretty.on(), cover: rainCover(p, s.frameN), hold: s.paused || (kart && Race.frozen && Race.frozen()), res: [renderer.domElement.width, renderer.domElement.height], bikes: kart && Race.spray ? Race.spray() : null }) : Wet.on() && Wet.off();
     Perf.lap("映り込み");
     // 影は数コマに1回だけ作り直す(上の shadowNow と同じコマ)
     if (renderer.shadowMap.enabled) (renderer.shadowMap.autoUpdate = false), (renderer.shadowMap.needsUpdate = shadowNow || (kart && Race.held()));
@@ -19267,7 +19572,7 @@ void main() {
     };
     $("ct-go").onclick = () => (saveLast(), begin());
     if (!RACE_PAGE) bindDuel();
-    $("ct-tod").value = timeMode;
+    $("ct-tod").value = todKey();
     $("ct-tod").onchange = (e) => sim && setTime(e.target.value);
     const gk = $("ct-gkey");
     gk.value = G3.getKey();
