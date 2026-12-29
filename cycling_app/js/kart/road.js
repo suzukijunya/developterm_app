@@ -3,7 +3,7 @@
 // 点の番号 i は、スタートからの道のり i(m)。道の幅や高さのデータは走りながら届くので、変わった所だけを作り直す(dirty → step)
 (() => {
   const KT = (window.KT = window.KT || {});
-  const F = 10, GAP = 8, KEEP = 128, LIFT = 0.068, EDGE = 0.12, MAXW = 17, FILL = 45, WR = 30;
+  const F = 10, GAP = 8, KEEP = 128, WALK = 256, LIFT = 0.068, EDGE = 0.12, MAXW = 17, FILL = 45, WR = 30;
   // 道の種類(js/city.js の Roads.kindAt)ごとの、地面から面までの高さ: 歩道は 17cm、島は 20cm、車道は 6.8cm 上
   KT.lift = (k) => (k === 2 ? 0.172 : k === 3 ? 0.202 : LIFT);
   KT.Road = class {
@@ -93,7 +93,7 @@
       (this.of[i] = off), (this.lm[i * 2] = off + hw + ml), (this.lm[i * 2 + 1] = off - hw - mr);
       const w = Math.min(2.6, hw * 0.7), sl = (C.H(p.x + rx * w, p.z + rz * w) - C.H(p.x - rx * w, p.z - rz * w)) / (2 * w);
       let fl = 0;
-      for (const g of this.kp) if (al >= g[0] && al <= g[1]) fl |= KEEP;
+      for (const g of this.kp) if (al >= g[0] && al <= g[1]) fl |= g[2] || KEEP;
       if (C.gaps) for (const g of C.gaps) if (al > g[0] && al < g[1]) fl |= GAP;
       (o[k] = p.x), (o[k + 1] = C.H(p.x, p.z) + (C.magma ? LIFT : KT.lift(C.kindAt(p.x, p.z)))), (o[k + 2] = p.z), (o[k + 3] = hw), (o[k + 4] = ml), (o[k + 5] = mr), (o[k + 6] = Math.max(-0.12, Math.min(0.12, sl))), (o[k + 7] = fl), (o[k + 8] = 0), (o[k + 9] = 0);
     }
@@ -148,7 +148,7 @@
     keep: () => {
       const k = [];
       if (magma) for (const j of magma.jumps) k.push([j.k0 - 30, j.l1 + 40]);
-      for (const c of S.Roads.crossings() || []) k.push([c[0] - 3, c[1] + 3]);
+      for (const c of S.Roads.crossings() || []) k.push([c[0] - 3, c[1] + 3, WALK]);
       for (const x of S.Trains.xings ? S.Trains.xings() : []) { const g = x.xg || x; if (g && g.al != null) k.push([g.al - 16, g.al + 16]); }
       if (S.Xing.any()) for (const d of S.Xing.list()) k.push([d.s0 - 5, d.s1 + 5]);
       return k;

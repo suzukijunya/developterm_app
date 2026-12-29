@@ -95,14 +95,19 @@ void Track::openLine(int i0, int i1) {
 void Track::openBlock(int b) {
   F s0 = startS + 60 + b * BLOCK, end = goalS - 45;
   auto hs = [&](int k) { return hashf(b * 31 + k, seed * 17 + 5); };
-  // s−a 〜 s+c が、まっすぐで広い所か(kmax: 曲がり具合の上限 w: いる半分の幅)
-  auto good = [&](F q, F a, F c, F kmax, F w) {
+  // q−a 〜 q+c が、まっすぐで広い所か(kmax: 曲がり具合の上限 w: いる半分の幅 body: 仕掛けそのものの長さ。その先は、横断歩道があっても、少し細くてもよい)
+  auto good = [&](F q, F a, F c, F kmax, F w, F body) {
     if (q - a < startS + 20 || q + c > end + 30) return false;
-    for (F x = q - a; x <= q + c; x += 2) { const Smp& e = at(x); if ((e.fl & (FL_GAP | FL_KEEP)) || std::fabs(e.k) > kmax || e.hw < w) return false; }
+    for (F x = q - a; x <= q + c; x += 2) {
+      const Smp& e = at(x);
+      if ((e.fl & (FL_GAP | FL_KEEP)) || ((e.fl & FL_WALK) && x > q - 4 && x < q + body) || std::fabs(e.k) > kmax || e.hw < (x < q + body ? w : w * .8f)) return false;
+    }
     return true;
   };
-  auto find = [&](F q, F rng, F a, F c, F kmax, F w) {
-    for (F o = 0; o <= rng; o += 4) { if (good(q + o, a, c, kmax, w)) return q + o; if (good(q - o, a, c, kmax, w)) return q - o; }
+  // ジャンプ台 r から飛んでいる間の所と、重なるか
+  auto under = [&](const Ramp& r, F x) { return r.s0 > 0 && x > r.s0 - 12 && x < r.s1 + 38; };
+  auto find = [&](F q, F rng, F a, F c, F kmax, F w, F body, auto bad) {
+    for (F o = 0; o <= rng; o += 4) for (F x : {q + o, q - o}) if (!bad(x) && good(x, a, c, kmax, w, body)) return x;
     return OFF_S;
   };
   auto put = [&](Spot& q, F ss, F d, F h) { q.s = ss, q.d = d, q.h = h, q.p = pos(ss, d, h), q.t = 0; };
@@ -113,7 +118,8 @@ void Track::openBlock(int b) {
   for (int i = 0; i < B_COIN; i++) co[i] = {OFF_S, 0, 0, V3(0, -9999, 0), 1e9f};
   pd = {OFF_S, 0, 0, 0}, rp = {OFF_S, OFF_S, 0, 0, 0, 0};
   // 箱の列
-  F q = find(s0 + 40, 60, 6, 12, .022f, 1.5f);
+  const Ramp none = {OFF_S, OFF_S, 0, 0, 0, 0}, &rb = b ? ramps[(b - 1) * B_RAMP] : none;
+  F q = find(s0 + 40, 60, 6, 12, .022f, 1.5f, 99, [&](F x) { return under(rb, x); });
   if (q > 0) {
     F hw = 99;
     for (F x = q - 3; x <= q + 3; x += 1) hw = std::min(hw, at(x).hw);
@@ -124,17 +130,17 @@ void Track::openBlock(int b) {
   // ジャンプ台: 左のはしに置く(車は、右へよけて通れる)
   int nc = 0;
   auto coin = [&](F ss, F d, F h) { if (nc < B_COIN) put(co[nc++], ss, clampf(d, -(at(ss).hw - .7f), at(ss).hw - .7f), h); };
-  if (hs(1) < .62f) {
-    F r0 = find(s0 + 205, 60, 14, 62, .012f, 3.2f);
+  if (hs(1) < .92f) {
+    F r0 = find(s0 + 205, 100, 14, 54, .012f, 2.5f, 9, [&](F x) { return q > 0 && q > x - 12 && q < x + 46; });
     if (r0 > 0) {
       const Smp& e = at(r0 + 3);
-      F w = clampf(e.hw * .72f, 2.8f, 4.2f), d0 = -(e.hw - .2f);
+      F w = clampf(e.hw * .72f, 1.8f, 4.2f), d0 = -(e.hw - .2f);
       rp = {r0, r0 + 6.5f, d0, d0 + w, 1.15f, 1};
       for (int i = 0; i < 4; i++) { F u = i / 3.f; coin(r0 + 9.5f + i * 2.6f, d0 + w * .5f, 2.35f + .9f * (1 - (2 * u - 1) * (2 * u - 1))); }
     }
   }
   // ダッシュ板
-  F ps = find(s0 + 125, 45, 6, 58, .012f, 1.8f);
+  F ps = find(s0 + 125, 45, 6, 58, .012f, 1.8f, 6, [&](F x) { return under(rp, x); });
   if (ps > 0) { F hw = at(ps).hw, w = clampf(hw * .42f, .8f, 1.5f), g = std::max(0.f, hw - w - .35f); pd = {ps, mix(-g, g, hs(2)), 2.6f, w}; }
   // コイン: 走りやすい線の上と、道のはし
   auto line = [&](F a, int m, F off) {
