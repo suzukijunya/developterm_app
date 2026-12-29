@@ -3048,8 +3048,8 @@ const City = (() => {
   }
   // ワーカーの書き出し(1つぶん15個の数)を描く。
   // 細部の部品は、街に数十万個ある。前は、区画ごと・部品ごとに分けて全部を描いていて、1コマに描く三角の8割がこれだった。
-  // でも、ほとんどは手前の建物のうしろに隠れて見えない。見える建物の分だけを、部品の種類ごとに1つにまとめて描く(見た目は同じ)。
-  // どの建物が見えるかは js/kit-worker.js が、走っている所と、その数歩先から見て決める。ここでは、決まった建物の分を出し入れする。
+  // でも、ほとんどは手前の建物のうしろや、建物の裏側の壁にあって見えない。見える分だけを、部品の種類ごとに1つにまとめて描く(見た目は同じ)。
+  // どこが見えるかは js/kit-worker.js が、走っている所と、その数歩先から見て、「升」(1つの壁の約5mぶん)ごとに決める。ここでは、決まった升の分を出し入れする。
   // 使い方: 区画などの組に、add(部品の並び)・wall(壁の上の辺)が返す印(Object3D)を入れる。組を隠す・場面からはずすと、部品も一緒に消える
   const KIT_STRIDE = 15, KIT_SHADOW = [false, false, false, false, true, false, false, false, false, false, true, true, true, true, true, false, false, false, false]; // 影を落とすのは、大きな物(床・庇・テント・階段・屋上の物・塀・生け垣)だけ
   const Kit = (() => {
@@ -3071,7 +3071,20 @@ const City = (() => {
         Perf.busy += performance.now() - t0;
       };
       w.onerror = (e) => (console.error("kit-worker", e.message), (busy = false));
+      w.postMessage({ t: "geo", b: ext() });
       return w;
+    }
+    // 部品の形の端(ワーカーが、部品を囲む箱を作るのに使う)。種類ごとに、大きさを掛ける分の [x0, x1, y0, y1, z0, z1] と、伸びないずらし(kofs)の同じ並び
+    function ext() {
+      const G = kitGeos(), b = new Float32Array(G.length * 12);
+      G.forEach((g, k) => [g.attributes.position.array, g.attributes.kofs.array].forEach((a, q) => {
+        for (let d = 0; d < 3; d++) {
+          let lo = 1e9, hi = -1e9;
+          for (let i = d; i < a.length; i += 3) (lo = Math.min(lo, a[i])), (hi = Math.max(hi, a[i]));
+          b.set([lo, hi], k * 12 + q * 6 + d * 2);
+        }
+      }));
+      return b;
     }
     // 部品の種類ごとの描く物。[見える分, 影だけの分(影を落とす部品だけ)]
     function init() {
@@ -3113,7 +3126,7 @@ const City = (() => {
       (u.offset = a), (u.count = b - a), (P.ib.needsUpdate = true);
       P.m.count = P.n;
     }
-    // 建物 g の部品を足す。sh: 影だけの分
+    // 升 g の部品を足す。sh: 影だけの分
     function put(r, g, sh) {
       const { a } = r, i0 = r.g[g * 2], end = i0 + r.g[g * 2 + 1], e = { r, g, sh, dead: false, ps: [] };
       const ax = a[i0 * KIT_STRIDE + 11], az = a[i0 * KIT_STRIDE + 13], hs = Math.sin(ax * 12.9898 + az * 78.233) * 43758.5453, t0 = r.t0 + (hs - Math.floor(hs)) * 0.9; // 立ち上がり始める時刻(壁の popAttr と同じ決め方)
@@ -3150,7 +3163,7 @@ const City = (() => {
       (e.sh ? e.r.es : e.r.ev)[e.g] = null;
       for (let i = 0; i < e.ps.length; i += 2) e.ps[i].dead += e.ps[i + 1];
     }
-    // 待っている建物を出す。1コマに max 個まで(走っている間は、画面が引っかからない量にする)
+    // 待っている升を出す。部品は1コマに max 個まで(走っている間は、画面が引っかからない量にする)
     function work(max) {
       let i = 0;
       for (let n = 0; i < todo.length && n < max; i += 3) {
@@ -3187,13 +3200,13 @@ const City = (() => {
       turn++;
       if (P && P.dead > Math.max(400, P.n * 0.25)) pack(P);
     }
-    // 見える建物の知らせが来た
+    // 見える升の知らせが来た
     function seen(d) {
       const now = performance.now();
       busy = false;
       gap += (Math.min(1500, now - asked) - gap) * 0.3;
       Object.assign(stat, { ms: d.ms, all: d.all, walls: d.walls, asks: stat.asks + 1 });
-      // 新しく見える建物は、出す順(近い順)に並べておき、下の work で少しずつ出す
+      // 新しく見える升は、出す順(近い順)に並べておき、下の work で少しずつ出す
       todo = [];
       for (const [l, sh] of [[d.v, 0], [d.s, 1]])
         for (let i = 0; i < l.length; i += 2) {
@@ -3288,13 +3301,14 @@ const City = (() => {
         }
         if (v !== !!r.on || (v && Math.abs(p.y - r.wy) > 0.01)) (r.on = v ? stat.n : 0), (r.at = 0), (r.wy = p.y), w.postMessage({ t: "on", id: r.id, v: v ? 1 : 0, y: p.y });
       }
-      // 見る場所: 今の所と、このまま進んだ先の2か所(次の知らせが届くまでに進む分)と、映り込みを撮る所(自分のまわり)
+      // 見る場所: 今の所と、このまま進んだ先の2か所(次の知らせが届くまでに進む分)と、映り込みを撮る所(自分のまわり。これも、進んだ先で)
       const eye = [c.x, c.y, c.z], dt = Math.max(16, now - asked);
+      let k = 0;
       if (last && mv > 0.05 && mv < 60 && dt < 2000) {
-        const k = Math.max(100, Math.min(900, gap * 1.3 + 30)) / dt;
+        k = Math.max(100, Math.min(900, gap * 1.3 + 30)) / dt;
         for (const f of [k, k * 2]) eye.push(c.x + (c.x - last.x) * f, c.y + (c.y - last.y) * f, c.z + (c.z - last.z) * f);
       }
-      if (Refl.on()) eye.push(me.x, me.y + 2.3, me.z);
+      if (Refl.on()) eye.push(me.x + (k && (me.x - last.mx) * k), me.y + 2.3 + (k && (me.y - last.my) * k), me.z + (k && (me.z - last.mz) * k));
       let sun = null;
       if (lights.sun.castShadow) {
         // 影の範囲(太陽から見た四角)。a・b = 横と縦の軸、l = 太陽の向き
@@ -3304,7 +3318,7 @@ const City = (() => {
       const shops = [];
       for (const v of popU.uShops.value || []) if (v.z > 0) shops.push(v.x, v.y, v.z);
       w.postMessage({ t: "see", n: stat.n, eye, sun, shops });
-      (busy = true), (asked = now), (need = false), (last = { x: c.x, y: c.y, z: c.z });
+      (busy = true), (asked = now), (need = false), (last = { x: c.x, y: c.y, z: c.z, mx: me.x, my: me.y, mz: me.z });
     }
     const mark = (r) => {
       const o = new (T().Object3D)();
@@ -14142,10 +14156,12 @@ const City = (() => {
       const mat2 R = mat2(0.4774, 0.6006, -0.6006, 0.4774);
       vec2 ua = w / 3.0, ga = gx / 3.0, gb = gy / 3.0;
       float k2 = smoothstep(0.42, 0.58, mB.b);
-      vec3 as = mix(gTex(uGAsph, ua, ga, gb).rgb, gTex(uGAsph, R * ua + 0.19, R * ga, R * gb).rgb, k2);
-      vec3 nt = mix(gTex(uGAsphN, ua, ga, gb).xyz, gTex(uGAsphN, R * ua + 0.19, R * ga, R * gb).xyz, k2) * 2.0 - 1.0;
+      // (この面は画面の広い所をしめるので、答えに効かない絵は読まない。読むのは、この計算の中でいちばん重い)
+      vec3 as = vec3(0.0), nt = vec3(0.0);
+      if (k2 < 1.0) (as = gTex(uGAsph, ua, ga, gb).rgb * (1.0 - k2)), (nt = gTex(uGAsphN, ua, ga, gb).xyz * (1.0 - k2));
+      if (k2 > 0.0) (as += gTex(uGAsph, R * ua + 0.19, R * ga, R * gb).rgb * k2), (nt += gTex(uGAsphN, R * ua + 0.19, R * ga, R * gb).xyz * k2);
+      nt = nt * 2.0 - 1.0;
       float gr = dot(as, vec3(0.333)) / 0.11 - 1.0; // 粒の明るさのむら(コンクリートでも、弱めて使う)
-      vec3 mC = gTex(uGMacro, w * 0.29 + 0.71, gx * 0.29, gy * 0.29).rgb; // こまかいむら(大きさ 1m〜数cm)
       as *= 3.3 * (0.76 + 0.36 * mA.r + 0.24 * (mB.r - 0.5));
       as = mix(as, as * vec3(1.09, 1.04, 0.96) + 0.02, smoothstep(0.35, 0.8, mA.g)); // 古くて白っぽくなった所
       as *= 1.0 - 0.32 * smoothstep(0.64, 0.8, mB.g) * smoothstep(0.38, 0.6, mA.b); // 油・水のしみ
@@ -14160,16 +14176,20 @@ const City = (() => {
       float ins = 1.0 - smoothstep(-aa, aa, dd), seam = (1.0 - smoothstep(0.014, 0.014 + aa, abs(dd))) * min(1.0, 0.028 / px);
       as *= mix(1.0, sd < td ? 0.66 + 0.3 * h3 : 0.8, ins);
       as *= 1.0 - 0.55 * seam;
+      vec3 c = as;
       // --- コンクリート: 目地(縦 3.6m・横 2.7m)で区切った板。板ごとに少し色がちがい、目地のきわは黒ずむ
-      vec2 js = vec2(3.6, 2.7), jc = floor(st / js), jf = abs(fract(st / js) - 0.5) * js, jd = js * 0.5 - jf;
-      float je = min(jd.x, jd.y) + wob * 0.2;
-      vec3 co = vec3(0.49, 0.482, 0.455) * (0.92 + 0.14 * gRnd(jc + 5.0)) * (0.72 + 0.3 * mA.g + 0.36 * (mB.g - 0.5) + 0.16 * mC.r);
-      co *= 1.0 - 0.17 * smoothstep(0.6, 0.72, mC.g) * smoothstep(0.35, 0.7, mB.b); // 小さなしみ
-      co *= 1.0 + 0.3 * gr; // 砂の粒
-      co *= 1.0 - 0.2 * smoothstep(0.55, 0.8, mB.r) - 0.16 * (1.0 - smoothstep(0.0, 0.35, je)) * (0.4 + mB.b);
-      co *= 1.0 - 0.62 * fine * (1.0 - smoothstep(0.006, 0.006 + aa, je)) * min(1.0, 0.016 / px);
-      co = mix(co, co * vec3(0.8, 0.86, 0.68), smoothstep(0.6, 0.85, mB.g) * smoothstep(0.45, 0.7, mA.b) * 0.7); // うすい苔
-      vec3 c = mix(as, co, con);
+      if (con > 0.0) {
+        vec3 mC = gTex(uGMacro, w * 0.29 + 0.71, gx * 0.29, gy * 0.29).rgb; // こまかいむら(大きさ 1m〜数cm)
+        vec2 js = vec2(3.6, 2.7), jc = floor(st / js), jf = abs(fract(st / js) - 0.5) * js, jd = js * 0.5 - jf;
+        float je = min(jd.x, jd.y) + wob * 0.2;
+        vec3 co = vec3(0.49, 0.482, 0.455) * (0.92 + 0.14 * gRnd(jc + 5.0)) * (0.72 + 0.3 * mA.g + 0.36 * (mB.g - 0.5) + 0.16 * mC.r);
+        co *= 1.0 - 0.17 * smoothstep(0.6, 0.72, mC.g) * smoothstep(0.35, 0.7, mB.b); // 小さなしみ
+        co *= 1.0 + 0.3 * gr; // 砂の粒
+        co *= 1.0 - 0.2 * smoothstep(0.55, 0.8, mB.r) - 0.16 * (1.0 - smoothstep(0.0, 0.35, je)) * (0.4 + mB.b);
+        co *= 1.0 - 0.62 * fine * (1.0 - smoothstep(0.006, 0.006 + aa, je)) * min(1.0, 0.016 / px);
+        co = mix(co, co * vec3(0.8, 0.86, 0.68), smoothstep(0.6, 0.85, mB.g) * smoothstep(0.45, 0.7, mA.b) * 0.7); // うすい苔
+        c = mix(as, co, con);
+      }
       // --- ひび: 雲もようの等高線(くねくねした細い線)。ひびの多い所と、ほとんど無い所がある
       float cn = abs(mB.g - 0.5) / max(length(vec2(dFdx(mB.g), dFdy(mB.g))), 1e-4); // 線までの画素の数
       c *= 1.0 - 0.5 * fine * (1.0 - smoothstep(0.35, 1.1, cn)) * min(1.0, 0.012 / px) * smoothstep(0.5, 0.68, mA.r) * (1.0 - ins);
@@ -14212,25 +14232,12 @@ const City = (() => {
         .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0.0, 1.0, 0.0);")
         .replace("#include <project_vertex>", "#include <project_vertex>\nvLampP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
       sh.fragmentShader = GROUND_GLSL + "\n" + sh.fragmentShader
-        .replace("#include <map_fragment>", `#include <map_fragment>
+        .replace("#include <map_fragment>", `
         vec3 gN = vec3(0.0, 1.0, 0.0);
         float gLampK = 0.82; // 街灯の光で見せる明るさ(舗装の絵は、写真より明るい色なので弱める)
         #ifdef USE_MAP
-          vec2 gw = vLampP.xz, gdx = dFdx(gw), gdy = dFdy(gw);
-          // --- 遠く: 航空写真。
-          // 写真に焼き込まれた影(建物の影の空き地など)は、空の光だけで照らされて青みがかった暗い灰色になっていて、
-          // 低い角度から見ると、青黒いしみ(水面や反射のよう)に見える(この画面では影を自分で落とすので、二重にもなる)。
-          // 青みがかった暗めの所(=影)だけ、青みを抜いて明るくする(木の緑・屋根の赤などの色は残す)
-          vec3 gP = sampledDiffuseColor.rgb;
-          {
-            vec3 sc = gP;
-            float tl = dot(sc, vec3(0.2126, 0.7152, 0.0722));
-            float shd = smoothstep(0.012, 0.05, sc.b - sc.r) * smoothstep(0.012, 0.04, sc.b - sc.g * 0.85) * (1.0 - smoothstep(0.14, 0.26, tl));
-            shd = max(shd, 1.0 - smoothstep(0.02, 0.06, tl)); // とても暗い所(真っ黒な影)も
-            vec3 lift = mix(vec3(tl) * vec3(1.04, 1.0, 0.92), sc, 0.25) * clamp(0.2 / max(tl, 0.01), 1.0, 2.4);
-            gP = mix(sc, lift, shd * 0.8);
-          }
-          gP *= 0.8 + 0.28 * texture2D(uDetail, vUv * uDetailRep).r + 0.14 * texture2D(uDetail, vUv * uDetailRep * 0.23 + 0.37).r;
+          vec2 gw = vLampP.xz, gdx = dFdx(gw), gdy = dFdy(gw), gux = dFdx(vUv), guy = dFdy(vUv);
+          vec3 gP = vec3(0.0);
           // --- Land の印: 青 = 写真に屋根が写っている所(外した建物の敷地・建てた建物のまわり)、緑 = 車道(1.0 = ふちに側溝を描く道 / 0.63 = 描かない道)。
           // gLot: 敷地か、gCon: コンクリートの割合、gLotD: 敷地のふちまでの長さ(m)、gGutD: 側溝を描く道のふちから内側へ何m、gGutA: 道にそった長さ
           float gD = length(vViewPosition), gNear = 1.0 - smoothstep(40.0, 85.0, gD), gLot = 0.0, gCon = 0.0, gLotD = 9.0, gGutD = 9.0, gGutA = 0.0;
@@ -14261,6 +14268,20 @@ const City = (() => {
             }
           #endif
           gNear = max(gNear, gLot); // (屋根が写っている所は、遠くでも舗装にする)
+          // --- 遠く: 航空写真。
+          // 写真に焼き込まれた影(建物の影の空き地など)は、空の光だけで照らされて青みがかった暗い灰色になっていて、
+          // 低い角度から見ると、青黒いしみ(水面や反射のよう)に見える(この画面では影を自分で落とすので、二重にもなる)。
+          // 青みがかった暗めの所(=影)だけ、青みを抜いて明るくする(木の緑・屋根の赤などの色は残す)
+          if (gNear < 1.0) {
+            vec3 sc = gTex(map, vUv, gux, guy).rgb;
+            float tl = dot(sc, vec3(0.2126, 0.7152, 0.0722));
+            float shd = smoothstep(0.012, 0.05, sc.b - sc.r) * smoothstep(0.012, 0.04, sc.b - sc.g * 0.85) * (1.0 - smoothstep(0.14, 0.26, tl));
+            shd = max(shd, 1.0 - smoothstep(0.02, 0.06, tl)); // とても暗い所(真っ黒な影)も
+            vec3 lift = mix(vec3(tl) * vec3(1.04, 1.0, 0.92), sc, 0.25) * clamp(0.2 / max(tl, 0.01), 1.0, 2.4);
+            gP = mix(sc, lift, shd * 0.8);
+            float r1 = uDetailRep, r2 = uDetailRep * 0.23;
+            gP *= 0.8 + 0.28 * gTex(uDetail, vUv * r1, gux * r1, guy * r1).r + 0.14 * gTex(uDetail, vUv * r2 + 0.37, gux * r2, guy * r2).r;
+          }
           if (gNear > 0.002) {
             vec3 mA = gTex(uGMacro, gw * 0.0137, gdx * 0.0137, gdy * 0.0137).rgb, mB = gTex(uGMacro, gw.yx * 0.071 + 0.37, gdx.yx * 0.071, gdy.yx * 0.071).rgb;
             // 写真を大きくならした色(約5m)。写真のふちの近くは、となりの写真とつながるように、ならす幅をせまくする
@@ -14268,14 +14289,15 @@ const City = (() => {
               vec2 eb = min(vUv, 1.0 - vUv) * vec2(textureSize(map, 0));
               vec3 gL = textureLod(map, vUv, clamp(log2(max(min(eb.x, eb.y), 0.5) * 2.0), 0.0, 3.0)).rgb;
             #else
-              vec3 gL = sampledDiffuseColor.rgb;
+              vec3 gL = texture2D(map, vUv).rgb;
             #endif
             gL *= vec3(1.05, 1.0, 0.92); // 写真の青みを抜く
             float tl = dot(gL, vec3(0.2126, 0.7152, 0.0722)), wB = 1.0 - gLot;
             float veg = wB * smoothstep(0.09, 0.15, (gL.g - max(gL.r, gL.b)) / (tl + 0.02) + (mB.b - 0.5) * 0.16);
             float soil = wB * (1.0 - veg) * smoothstep(0.34, 0.42, (gL.r - gL.b) / (tl + 0.02) + (mB.r - 0.5) * 0.3);
             float fine = 1.0 - smoothstep(16.0, 42.0, gD);
-            float n1 = gTex(uDetail, gw / 1.9, gdx / 1.9, gdy / 1.9).r, n2 = gTex(uDetail, gw.yx / 7.3 + 0.4, gdx.yx / 7.3, gdy.yx / 7.3).r;
+            float n1 = 0.5, n2 = 0.5; // 側溝・ふちの草・土・草にだけ使うむら
+            if (gGutD < 1.0 || gLotD < 0.2 || soil > 0.0 || veg > 0.0) (n1 = gTex(uDetail, gw / 1.9, gdx / 1.9, gdy / 1.9).r), (n2 = gTex(uDetail, gw.yx / 7.3 + 0.4, gdx.yx / 7.3, gdy.yx / 7.3).r);
             vec3 c = gPave(gw, gdx, gdy, mA, mB, gCon, fine, gN) * clamp(1.0 + (tl - 0.24) * 0.7 * wB, 0.84, 1.2);
             // 車道のふちの側溝(コンクリートのふた。幅 45cm、60cm ごとに継ぎ目)
             if (gGutD < 1.0) {
@@ -14305,7 +14327,8 @@ const City = (() => {
         .replace("#include <lights_lambert_fragment>", "").replace("#include <lights_fragment_begin>", "").replace("#include <lights_fragment_maps>", "").replace("#include <lights_fragment_end>", "")
         .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>")
         .replace("vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;", `
-        float gSun = mix(getShadowMask(), 1.0, smoothstep(62.0, 78.0, length(vViewPosition)));
+        float gSun = 1.0, gVd = length(vViewPosition);
+        if (gVd < 78.0) gSun = mix(getShadowMask(), 1.0, smoothstep(62.0, 78.0, gVd));
         #if NUM_DIR_LIGHTS > 0
           vec3 gUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
           gSun *= clamp(dot(normalize((viewMatrix * vec4(gN, 0.0)).xyz), directionalLights[0].direction) / max(dot(gUp, directionalLights[0].direction), 0.2), 0.3, 1.6);
@@ -14316,7 +14339,7 @@ const City = (() => {
           outgoingLight = mix(outgoingLight, diffuseColor.rgb / max(diffuse, vec3(0.002)) * vec3(${day.r.toFixed(4)}, ${day.g.toFixed(4)}, ${day.b.toFixed(4)}) * vec3(1.0, 0.9, 0.74) * gLampK, lampLit(vLampP, vec3(0.0, 1.0, 0.0)));
         #endif`);
     };
-    mat.customProgramCacheKey = () => "gdetail6";
+    mat.customProgramCacheKey = () => "gdetail7";
     mat.extensions = { derivatives: true }; // (古い WebGL1 でも dFdx を使えるように)
     return mat;
   }
@@ -14387,6 +14410,7 @@ const City = (() => {
       geo.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
       const mesh = new THREE.Mesh(geo, Land.maskMat(Xing.holeMat(groundDetail(new THREE.MeshLambertMaterial({ color: photoGroundColor(), polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6 }), Math.hypot(b[0] - a[0], b[1] - a[1]), streetDir((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)))));
       mesh.receiveShadow = true;
+      mesh.renderOrder = 1; // 道・建物・選手よりあとに描く。隠れて見えない所の重い計算(groundDetail)を、GPU が飛ばせる(見た目は同じ)
       mesh.visible = false;
       mesh.userData.g3hide = true;
       photos.set(key, mesh);
@@ -17335,6 +17359,7 @@ void main() {
     camera = new THREE.PerspectiveCamera(60, 1, 0.3, 1400);
     // 目のあらい網(1目25m)なので、上の写真の地面より数cm高くなる所があり、そこだけ黒いしみに見えていた。描く順番の奥へ下げて、写真を必ず上に見せる
     ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), Land.maskMat(Xing.holeMat(new THREE.MeshLambertMaterial({ color: 0x23272b, polygonOffset: true, polygonOffsetFactor: 14, polygonOffsetUnits: 30 }))));
+    ground.renderOrder = 2; // 写真の地面よりもあと(ほとんど隠れている)
     ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
     // 金属や塗装(ガレージのバイク)に空が映り込むように、周りの景色を作る
