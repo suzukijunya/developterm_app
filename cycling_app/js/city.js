@@ -18626,7 +18626,7 @@ void main() {
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
   }
-  // 視点。レースのページ(race.html)では、レースだけの視点(一人称 fp・ハンドル bar。js/race.js がカメラを置く)も選べる。
+  // 視点。レースのページ(street.html)では、レースだけの視点(一人称 fp・ハンドル bar。js/race.js がカメラを置く)も選べる。
   // デュエルの視点を変えないよう、レースの視点は city_race_view に覚える(はじめはデュエルの視点を引きつぐ)
   const RACE_PAGE = typeof window !== "undefined" && window.CITY_MODE === "race";
   const VIEW_KEY = RACE_PAGE ? "city_race_view" : "city_view";

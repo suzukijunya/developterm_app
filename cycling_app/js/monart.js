@@ -7,7 +7,7 @@ const MonsterArt = (() => {
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   // モデルを割り当てられるモンスター(レースデュエルの相棒・共通)。prompt は meshy.ai などで作るときの例
   // por: ガレージのカードに出す3Dの姿の絵(assets/mons/<por>.webp)。レース・シティデュエルが組み立てる3Dのモンスターを撮ったもの
-  //   (姿を変えたら撮り直す。race.html で window.MonPortrait({ name, icon, lv, attr }, "you") が同じ絵を返す。名前が変わった2体は old の名前で撮る)
+  //   (姿を変えたら撮り直す。street.html で window.MonPortrait({ name, icon, lv, attr }, "you") が同じ絵を返す。名前が変わった2体は old の名前で撮る)
   // old: 前の名前(シティデュエルのカードは、まだこの名前)。ほかのゲームの言葉を名前から外した
   const SLOTS = [
     { id: "ゼニス・ヴェロ・フェニックス", icon: "☄️", note: "伝説 Lv12", por: "zenith-phoenix", prompt: "a colossal legendary phoenix of white-hot flame and carbon armor plates, four layered wings with glowing spoke-like ribs, spinning fiery wheel halo, long streamer tail feathers, game monster, full body" },

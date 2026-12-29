@@ -6112,7 +6112,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       viewBtn();
       ob.querySelector(".rb").addEventListener("click", () => location.reload());
     }
-    // 速さのぶれの入・切(race.html の ⚙ の中。レースだけに覚える)
+    // 速さのぶれの入・切(street.html の ⚙ の中。レースだけに覚える)
     const mbc = document.getElementById("ct-mblur");
     if (mbc) {
       mbc.checked = mbOn();
@@ -6492,7 +6492,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       setupUI();
       const show = () => (df && df.closest("label") && (df.closest("label").hidden = !cb.checked), rs && (rs.hidden = !cb.checked));
       try {
-        // レースのページ(race.html)では、いつもレース。レースの設定は city_race_* に覚える(デュエルの設定とは別)
+        // レースのページ(street.html)では、いつもレース。レースの設定は city_race_* に覚える(デュエルの設定とは別)
         cb.checked = window.CITY_MODE === "race" || localStorage.getItem("city_race") === "1";
         const k = localStorage.getItem("city_race_diff");
         if (df && DIFFS[k]) df.value = k;
@@ -6522,7 +6522,7 @@ body.race .ct-setup.rm>*{width:100%;max-width:1120px;flex:none}
       assist = a === "on" ? true : a === "off" ? false : !(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
     } catch (e) {}
   }
-  // はじめの画面(race.html): 1 コース・2 バイク・3 強さ。バイクは、選んだ型の3Dの見本(回る)・性能の棒・ひとことの説明。
+  // はじめの画面(street.html): 1 コース・2 バイク・3 強さ。バイクは、選んだ型の3Dの見本(回る)・性能の棒・ひとことの説明。
   // パソコンはキーボードだけで選べる(← → バイク、Tab で項目を移り、強さの所では ← → 、Enter でスタート)
   const DIFF_NOTE = {
     easy: "はじめての人に。ほかの選手はゆっくりめで、ミスも多い。表彰台をねらえる",

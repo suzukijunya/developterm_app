@@ -9,7 +9,7 @@
   async function check() {
     try {
       const hud = document.getElementById("ct-hud");
-      if (hud && !hud.hidden) return; // 走行中
+      if ((hud && !hud.hidden) || window.KT?.G?.mode === "race") return; // 走行中
       const latest = (await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json()).version;
       if (latest && ver && latest !== ver && sessionStorage.getItem("page_reloaded") !== latest) {
         sessionStorage.setItem("page_reloaded", latest); // 読み込み直しを繰り返さないように
