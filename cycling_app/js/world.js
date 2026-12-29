@@ -1567,7 +1567,7 @@ const World = (() => {
     where,
     look: () => D.look,
     postLook: () => "world_" + D.key,
-    // レース(js/race.js)へ渡すもの: 区間(テーマと始まり・終わり)・テーマの表・置く仕掛け・落ちてくる物の区間・溶岩の海の高さ
+    // レース(js/kart/street.js)へ渡すもの: 区間(テーマと始まり・終わり)・テーマの表・置く仕掛け・落ちてくる物の区間・溶岩の海の高さ
     race() {
       if (!D) return null;
       const sc = D.len / D.prof[D.prof.length - 1][0], secs = D.secs.map(([key, a0], i) => ({ key, a0: a0 * sc, a1: i + 1 < D.secs.length ? D.secs[i + 1][1] * sc : D.len }));

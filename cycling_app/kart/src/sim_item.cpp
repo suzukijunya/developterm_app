@@ -184,7 +184,7 @@ void Sim::ents(F h) {
       if (e.target < 0 || R[e.target].fin) e.target = order[0];
       Racer& o = R[e.target];
       F gap = t->diff(e.s, o.s);
-      if (gap < 0) gap += t->len;
+      if (gap < 0 && t->loop) gap += t->len;
       if (e.st == 0) {
         e.s = t->wrapS(e.s + e.v * h);
         V3 q = t->pos(e.s, 0, 4.2f);
@@ -312,7 +312,11 @@ void Sim::pickups(Racer& r) {
     if (dx * dx + dz * dz > 1.7f || std::fabs(dy) > 1.7f) continue;
     b.t = 1.4f;
     event(EV_BOX, r.id, b.p, (int)i);
-    for (int k = 0; k < 22; k++) part(4, b.p, V3(rng.r(-3, 3), rng.r(-1, 5), rng.r(-3, 3)) + fwdOf(r.dir) * (r.v * .5f), .7f, .06f, k & 1 ? 0x8af0ff : 0xff9ae8);
+    for (int k = 0; k < 22; k++) { // 細い光のかけらが、走る人のまわりへはじける(大きな玉にすると、ぼやけて見える)
+      V3 w(rng.r(-3, 3), rng.r(-1, 5), rng.r(-3, 3));
+      bool g = k % 4 == 0;
+      part(g ? 4 : 1, b.p, w * (g ? .8f : 1.3f) + fwdOf(r.dir) * (r.v * .88f), g ? .5f : .42f, g ? .034f : .022f, k & 1 ? 0x8af0ff : 0xff9ae8);
+    }
     give(r, roll(r));
   }
   for (size_t i = 0; i < t->coins.size(); i++) {

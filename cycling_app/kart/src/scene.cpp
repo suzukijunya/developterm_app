@@ -80,6 +80,10 @@ void Scene::bike(Sim& S, int i, F dt) {
   // カメラのすぐ前に来た相手は、すかす
   fade[i] = i ? 1 - smooth(1.1f, 2.5f, len(r.p + V3(0, 1.1f, 0) - S.cam.eye)) : 0;
   if (fade[i] > .97f) vis[i] = false;
+  if (!bikes) {
+    F q[28] = {W.x.x, W.x.y, W.x.z, W.y.x, W.y.y, W.y.z, W.z.x, W.z.y, W.z.z, W.p.x, W.p.y, W.p.z, p.tuck, p.stand, p.ck, r.pedal, p.fd, p.foot[0], p.foot[1], p.cheer, r.st, p.headY, S.t->baseY(r.s, r.d), vis[i] ? 1.f : 0.f, r.crank, r.wheel, (F)r.state, r.air ? r.airT : -1.f};
+    std::memcpy(body[i], q, sizeof q);
+  }
   if (!vis[i]) return;
 
   // 部品
@@ -88,6 +92,7 @@ void Scene::bike(Sim& S, int i, F dt) {
   else if (r.dd && r.tier) { static const int C[4] = {0, 0x4fc0ff, 0xffa030, 0xff4fd0}; gl = hexc(C[r.tier]) * 7.f; }
   int a = L.a, b = L.b, k = r.bike;
   F sr = r.star > 0 ? sat(r.star * 2) : -fade[i]; // にじ色に光る強さ(マイナスは、すかす量)
+  if (bikes) {
   put(PT_FRAME + k, W, a, b, gl, sr);
   F sa = -(r.st * .13f) + r.dd * .26f;
   V3 ax = norm(BK_HEAD1 - BK_HEAD0);
@@ -104,6 +109,12 @@ void Scene::bike(Sim& S, int i, F dt) {
   put(PT_CRANK, W * mT(BK_BB) * mRX(p.ck), a, b, gl, sr);
   for (int s = 0; s < 2; s++) { F A = p.ck + (s ? 0 : PI), q2 = s ? -1.f : 1.f; put(PT_PEDAL, W * mT(BK_BB + V3(q2 * .118f, -std::sin(A) * BK_CR, std::cos(A) * BK_CR)) * mRX(.25f + .16f * std::sin(A + .6f)), a, b, V3(), sr); }
   pose(S, i, W, dt);
+  } else if (p.gl > .05f) { // 画面側のモデルで描くとき: かさは、ハンドルに立てる
+    F q = smooth(0, 1, p.gl), sx = mix(.12f, 1.55f, q);
+    M4 um; um.p = W.pt(V3(0, .93f, .42f)), um.y = norm(mix(W.y, V3(0, 1, 0), .5f) - W.z * .13f), um.z = norm(W.z - um.y * dot(W.z, um.y)), um.x = cross(um.y, um.z);
+    um.x *= sx, um.z *= sx, um.y *= mix(1.1f, 1.25f, q);
+    put(PT_ROD, um, L.umb, L.b), put(PT_CANOPY, um, L.umb, L.b);
+  }
   // 持っているアイテム
   auto item = [&](int it, const M4& m) {
     if (it == I_CONE || it == I_CONE3) put(PT_CONE, m, 0xffffff, 0xffffff);
@@ -112,7 +123,7 @@ void Scene::bike(Sim& S, int i, F dt) {
   };
   if (r.trail) item(r.trail, B * mT(V3(0, .02f, -1.12f)));
   if (r.orbit > 0) for (int n = 0; n < r.orbit; n++) { F A = r.orbitA + TAU * n / 3; item(I_BOTTLE, mT(r.p + V3(std::cos(A) * 1.25f, .22f, std::sin(A) * 1.25f)) * mRY(-A)); }
-  if (r.star > 0) put(PT_SHELL, sc3(W, 1.02f + .01f * std::sin(t * 20)), L.a, L.b, gl * .012f, .20f * sat(r.star * 2));
+  if (r.star > 0) put(PT_SHELL, sc3(W, 1.02f + .01f * std::sin(t * 20)), L.a, L.b, gl * (bikes ? .012f : .04f), (bikes ? .20f : .85f) * sat(r.star * 2));
   if (r.train > 0) put(PT_SHELL, W * mS(.92f, .98f, 1.34f), 0x40ffe0, 0xffffff, V3(.02f, .20f, .18f), .55f * sat(r.train * 2));
 }
 
@@ -203,7 +214,7 @@ void Scene::frame(Sim& S, F dt) {
     }
   }
   // 観客
-  people(S);
+  if (bikes) people(S);
   cinst.clear(), cdraws.clear();
   for (int g = 8; g < NRIG; g++) {
     if (!rig[g].n) continue;
@@ -226,7 +237,7 @@ void Scene::frame(Sim& S, F dt) {
     if ((int)cinst.size() > f0) cdraws.push_back({g, f0, nn, (int)cinst.size() - f0});
   }
   // 選手(骨は世界の座標で入っている)。服の色も、自転車に合わせる
-  for (int i = 0; i < NR; i++) {
+  for (int i = 0; i < NR && bikes; i++) {
     if (!vis[i]) continue;
     int lk = S.R[i].look, c = LOOKS[lk].a, d = LOOKS[lk].kit ? LOOKS[lk].b : 0x181a20;
     cinst.push_back({0, 0, 0, 0, (F)i, 1, {(uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c, (uint8_t)(lk > 2 ? 235 : 0)}, {(uint8_t)(d >> 16), (uint8_t)(d >> 8), (uint8_t)d, (uint8_t)(lk > 2 ? 190 : 0)}});

@@ -13,6 +13,7 @@ enum {
   FL_TUNNEL = 16,                 // 地下道の中
   FL_ROOF = 32,                   // 屋根の下(雨が入らない)
   FL_FLOOD = 64,                  // 水びたし
+  FL_KEEP = 128,                  // 仕掛け(台・板・箱)を置かない所(踏切・交差点・アンダーパスなど)
 };
 struct CP { F x, z, y, hw, bank; };              // 制御点(bank: 横の傾き。右へ下がるのが + 度)
 struct Span { F a, b; int fl; int surf; F ml, mr; }; // 制御点の番号 a〜b に、印・路面・道のふちから壁までの幅(左・右)をつける
@@ -39,6 +40,12 @@ struct Track {
   bool loop = true;
   int laps = 3;
   F startS = 0;                 // スタートの線
+  F goalS = 0;                  // ゴールの線(行って終わりのコースだけ。輪のコースは、スタートの線を laps 回通る)
+  bool dry = false;             // 雨のふらないコース
+  F aiK = 1;                    // 相手の速さ(コースごと)
+  bool far_ = false;            // 長いコース: 相手との差を、強めにつめる
+  std::vector<F> lineK;         // 走りやすい線の曲がり具合(1/m。行って終わりのコースだけ)
+  int nBlock = 0, seed = 1;     // 仕掛けを並べる区切りの数
   std::vector<F> cpS;           // 制御点の番号 → s
   // 地形
   int gw = 0, gh = 0;
@@ -77,6 +84,19 @@ struct Track {
   void spline(const std::vector<CP>& cp, bool loop, F step);
   void spans(const std::vector<Span>& sp);
   void racingLine();
+  // 行って終わりのコース(open.cpp): 画面側が渡した道の点から作る
+  void openInit(int n, F ds, F start, F goal, int laps);
+  void openSet(const F* in, int i0, int i1);
+  void openWall(int i, F l, F r);
+  void openLine(int i0, int i1);
+  void openBlock(int b);
+  void openSpots(int seed);
+  // 壁から m だけ内側の、左と右の限り(道がそれより狭ければ、まん中)
+  static F lo(const Smp& e, F m) { F a = -(e.hw + e.ml - m), b = e.hw + e.mr - m; return a <= b ? a : (a + b) * .5f; }
+  static F hi(const Smp& e, F m) { F a = -(e.hw + e.ml - m), b = e.hw + e.mr - m; return a <= b ? b : (a + b) * .5f; }
+  static F gapOf(const Smp& e) { return .38f + clampf(e.hw * .26f, .12f, .62f); } // 走りやすい線と、壁の間のすき間
+  F lapLen() const { return loop ? len : (goalS - startS) / laps; } // 1周(1区間)の長さ
+  F baseY(F ss, F d) const { return pos(ss, d).y - rampH(ss, d); }  // ジャンプ台をのぞいた、道の面の高さ
   void terrainAlloc(F x0, F z0, F x1, F z1, F cellSize);
   void terrainRoad(F (*natural)(F, F), F edge, F lo, F hi, F slope); // 地形を道に合わせる
   F terrain(F x, F z) const;

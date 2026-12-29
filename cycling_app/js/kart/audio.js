@@ -238,7 +238,7 @@
       this.eye = [v[0], v[1], v[2]], this.right = [v[4], v[5], v[6]];
       if (!this.ac || !this.loop.rain) return;
       const kmh = v[28], s = kmh / 3.6, k = clamp(s / 34, 0, 1.4), air = v[56] > 0, sky = v[15], run = o.run;
-      this.setL("rain", (o.menu ? 0.5 : 0.62) * mix(0.32, 1, sky), 1, 0.25);
+      this.setL("rain", (o.rain ?? 1) * (o.menu ? 0.5 : 0.62) * mix(0.32, 1, sky), 1, 0.25);
       this.setL("crowd", 0.75 * o.crowd * (o.menu ? 0.35 : 1), 1, 0.2);
       if (this.sky !== sky) (this.sky = sky), this.amb.frequency.setTargetAtTime(mix(1500, 16000, sky), this.ac.currentTime, 0.2), this.rev.gain.setTargetAtTime(mix(0.75, 0.2, sky), this.ac.currentTime, 0.2);
       const flood = v[58] === 4 && !air; // SF_FLOOD(track.h)

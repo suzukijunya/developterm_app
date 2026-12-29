@@ -15,16 +15,21 @@ Input Sim::think(Racer& r, F h) {
   else if (me) r.aiMul = 1;
   else {
     static const F LO[3] = {.13f, .09f, .055f}, HI[3] = {.01f, .025f, .045f};
-    r.aiMul = 1 - std::min(LO[cls], std::max(0.f, -gap - 20) * .0015f) + std::min(HI[cls], std::max(0.f, gap - 50) * .0006f);
+    static const F LO2[3] = {.26f, .19f, .13f}, HI2[3] = {.02f, .045f, .07f}; // 長いコースでは、離れすぎないように強めに
+    if (!t->far_) r.aiMul = 1 - std::min(LO[cls], std::max(0.f, -gap - 20) * .0015f) + std::min(HI[cls], std::max(0.f, gap - 50) * .0006f);
+    else r.aiMul = 1 - std::min(LO2[cls], std::max(0.f, -gap - 14) * .0026f) + std::min(HI2[cls], std::max(0.f, gap - 40) * .0010f);
   }
   r.laneT -= h;
   if (r.laneT <= 0) r.laneT = rng.r(1.6f, 4.0f), r.laneO = rng.r(-2.3f, 2.3f);
-  F v = std::max(4.f, r.v), L = 5.5f + v * .40f, ls = r.s + L;
+  bool open = !t->loop;
+  F v = std::max(4.f, r.v), tight = 0;
+  if (open) for (int i = 0; i < 10; i++) tight = std::max(tight, smooth(.018f, .05f, std::fabs(t->lineK[t->wrap((int)((r.s + i * 4) / t->ds))])));
+  F L = mix(5.5f + v * .40f, 2.4f + v * .24f, tight), ls = r.s + L;
   const Smp& e = t->at(ls);
-  F want = t->lineAt(ls) * .86f + r.laneO * .55f;
-  bool pull = false;
+  F want = mix(t->lineAt(ls) * .86f + r.laneO * .55f, t->lineAt(ls), tight);
+  bool pull = false, hurry = false;
   // アイテムの箱・ダッシュ板・コインをめざす
-  if (!r.fin) {
+  if (!r.fin && tight < .6f) {
     if (!r.item[1] && r.roul <= 0) {
       F bd = 99;
       for (const Spot& b : t->boxes) {
@@ -57,25 +62,27 @@ Input Sim::think(Racer& r, F h) {
     else if (std::fabs(a) < 1.8f && std::fabs(dd) < 1.15f) av += (dd > 0 ? -1.f : 1.f) * .6f;
   }
   r.avoid = damp(r.avoid, clampf(av, -2.4f, 2.4f), 5, h);
-  F lim = std::max(.6f, e.hw - .9f);
+  F lim = std::max(.6f, e.hw - .9f), cap = 1e9f;
   if (e.fl & FL_GAP) lim = 3;
   if (t->at(r.s + 14).fl & FL_GAP) lim = 4;
-  want = clampf(want + r.avoid, -lim, lim);
-  r.lane = damp(r.lane, want, pull ? 3.2f : 2.1f, h);
+  F mg = open ? Track::gapOf(e) - .06f : 0, lo = open ? Track::lo(e, mg) : -lim, hi = open ? Track::hi(e, mg) : lim;
+  want = clampf(want + r.avoid, lo, hi);
+  if (open) cap = openLane(r, want, lo, hi, hurry), want = clampf(want, lo, hi);
+  r.lane = damp(r.lane, want, open ? std::max(mix(2.1f, 12.f, tight), hurry ? 5.5f : pull ? 3.2f : 0.f) : pull ? 3.2f : 2.1f, h);
   V3 to = t->pos(ls, r.lane) - r.p;
   F err = wrapA(r.dir - std::atan2(to.x, to.z)); // + なら、右へ曲がる
   F dl = std::max(3.f, std::sqrt(to.x * to.x + to.z * to.z)), w = 2 * v * std::sin(clampf(err, -1.5f, 1.5f)) / dl;
   // 先の曲がり具合
-  F km = 0, k1 = 0;
+  F km = 0, k1 = 0, tk = open ? tightAt(r.s) : 1.f;
   for (int i = 0; i < 6; i++) { F k = t->at(r.s + 7 + i * 5.5f).k; km += k / 6; if (i < 2) k1 += k / 2; }
   F sf = smooth(0, 7, v) * mix(1.f, .86f, sat((v - 14) / 18));
   // 滑って曲がる
-  bool can = r.state == RS_RUN && !r.off && r.train <= 0 && v > 13 && !r.fin;
+  bool can = r.state == RS_RUN && !r.off && r.train <= 0 && v > 13 && !r.fin && !hurry;
   if (r.aiDrift) {
     int s = r.dd ? r.dd : (r.aiTier & 8) ? -1 : 1;
     q.btn |= B_DRIFT;
     if (r.dd) {
-      F inn = (w * r.dd / (B.drift * mix(.75f, 1.f, sat(v / 18))) - 1.17f) / .70f;
+      F inn = (w * r.dd / (B.drift * mix(.75f, 1.f, sat(v / 18)) * tk) - 1.17f) / .70f;
       q.steer = r.dd * clampf(inn, -1, 1);
       int tier = r.aiTier & 7;
       bool out = km * r.dd < .010f || err * r.dd < -.30f;
@@ -85,7 +92,7 @@ Input Sim::think(Racer& r, F h) {
       if (r.hopT > .65f || !can) r.aiDrift = false, q.btn &= ~B_DRIFT, r.thinkT = .4f;
     }
   } else {
-    q.steer = clampf(w / (1.42f * B.turn * std::max(.25f, sf)), -1, 1);
+    q.steer = clampf(w / (1.42f * B.turn * std::max(.25f, sf) * tk), -1, 1);
     r.thinkT -= h;
     if (can && !r.air && r.thinkT <= 0 && std::fabs(km) > .0205f && km * k1 > 0 && err * km > -.02f && t->rampH(r.s + 8, r.d) <= 0) {
       r.aiDrift = true, q.btn |= B_DRIFT;
@@ -96,14 +103,15 @@ Input Sim::think(Racer& r, F h) {
   q.btn |= B_GAS;
   // 曲がりきれないときは、少しゆるめる
   F need = std::fabs(k1) * v;
-  if (!r.dd && need > 1.35f * B.turn && r.boostT <= 0) q.btn &= ~B_GAS;
+  if (!r.dd && need > 1.35f * B.turn * tk && r.boostT <= 0) q.btn &= ~B_GAS;
   if (std::fabs(err) > 1.0f && v > 10) q.btn &= ~B_GAS, q.btn |= B_BRAKE;
+  if (r.v > cap) { q.btn &= ~B_GAS; if (r.v > cap * 1.05f + .2f) q.btn |= B_BRAKE; }
   // ジャンプの技
   if (r.air && r.rampT < .25f && !r.trick && hashf(r.id * 13 + (int)r.s / 30, r.lap) < .5f + .22f * cls) q.btn |= (r.prevBtn & B_DRIFT) ? 0 : B_DRIFT;
   // 引っかかったら、もどす
-  r.stuckT = r.state == RS_RUN && r.v < 3 && time > 2 ? r.stuckT + h : 0;
+  r.stuckT = r.state == RS_RUN && r.v < 3 && time > 2 && !(open && (r.fin || cap < 3)) ? r.stuckT + h : 0;
   if (r.stuckT > 2.2f) r.stuckT = 0, rescue(r);
-  if (!r.fin && r.state == RS_RUN) thinkItem(r, q, km, h);
+  if (!r.fin && r.state == RS_RUN) thinkItem(r, q, cap < 34 || hurry ? .02f : km, h); // 角や車の手前では、ダッシュを使わない
   return q;
 }
 
@@ -120,7 +128,7 @@ void Sim::thinkItem(Racer& r, Input& q, F km, F h) {
   for (const Racer& o : R) {
     if (o.id == r.id || o.state == RS_FALL) continue;
     F a = (F)(o.prog - r.prog);
-    a -= std::floor(a / t->len + .5f) * t->len;
+    if (t->loop) a -= std::floor(a / t->len + .5f) * t->len;
     if (a > 0 && a < ahead) { ahead = a, at = o.id; V3 v = o.p - r.p; aAng = std::fabs(wrapA(std::atan2(v.x, v.z) - r.dir)); }
     if (a < 0 && -a < behind) behind = -a;
   }

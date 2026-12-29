@@ -31,7 +31,7 @@ const City = (() => {
   let running = false;
   let raf = 0;
   let WD = false; // 異世界のコース(js/world.js)を走っているか。走っている間は、地図・建物・写真・車と人・信号は読まない
-  // レース: ゴールの線は、道の終わりより runOut m 手前に引く(ゴールした選手が線の上で急に止まらず、その先を流して走れるように。js/race.js の coast・after)。
+  // レース: ゴールの線は、道の終わりより runOut m 手前に引く(ゴールした選手が線の上で急に止まらず、その先を流して走れるように)。
   // レースでないとき・とても短いコースは 0(= 道の終わりがゴール)
   const RUN_OUT = 70;
   let runOut = 0;
@@ -152,6 +152,16 @@ const City = (() => {
     }
     return bs < 0 ? null : { d: bd, al: route.cum[bs] + bt, lat: bl };
   }
+  // カートレースの走る帯(左右の端は js/kart/street.js の Race.wide)の、端から r m 外までの所か。j: routeProj の答え。
+  // 角では、帯が丸めた線にそっているので、前後 14m の帯とも比べる
+  function raceLane(x, z, r, j = routeProj(x, z)) {
+    if (!j || j.d > 16) return false;
+    for (let a = Math.max(0, j.al - 14); a <= j.al + 14 && a <= route.length; a += 2) {
+      const w = Race.wide(a), hw = (w.L - w.R) / 2, p = lane(a, (w.L + w.R) / 2, hw), dx = x - p.x, dz = z - p.z;
+      if (Math.abs(dx * p.tx + dz * p.tz) < 1.3 && Math.abs(dx * p.tz - dz * p.tx) < hw + r) return true;
+    }
+    return false;
+  }
   // 点と多角形(輪郭 [[x, z], …])の距離。中なら 0
   function polyDist(r, x, z) {
     let inside = false, d = 1e9;
@@ -241,6 +251,22 @@ const City = (() => {
         if (nearOK(r.map((v) => [v[0] + dx, v[1] + dz]), true)) return [dx, dz];
       }
     return null;
+  }
+  // カートレース: 走る帯へはみ出す外階段(細部の部品の番号 10。壁から 1.1m 出る)は付けない
+  async function laneStairs(d) {
+    const I = d.inst, near = [];
+    if (!raceOn() || !I) return;
+    for (let o = 0; o + KIT_STRIDE <= I.length; o += KIT_STRIDE) {
+      const q = I[o] === 10 && routeProj(I[o + 1], I[o + 3]);
+      if (q && q.d < 14) near.push(o);
+    }
+    for (let k = 0; k < 50 && near.some((o) => nearReady([[I[o + 1], I[o + 3]]]) === 0); k++) await new Promise((res) => setTimeout(res, 300)); // 道の形がそろうまで待つ
+    const out = near.filter((o) => raceLane(I[o + 1], I[o + 3], 1.6));
+    if (!out.length) return;
+    const a = new Float32Array(I.length - out.length * KIT_STRIDE);
+    let w = 0, s = 0;
+    for (const o of [...out, I.length]) a.set(I.subarray(s, o), w), (w += o - s), (s = o + KIT_STRIDE);
+    d.inst = a;
   }
   // PLATEAU の建物の near(ワーカーが残した、走る線に近い建物)のうち、少し下げれば建てられる物は下げ、建てられない物の形と細部を取り除く。
   // 道の形が読みこみ中なら、そろうまで待つ(最大 約15秒。道の形は先読みしてあるので、ふつうはすぐそろう)。そろわなかった建物は、前と同じく外す
@@ -590,8 +616,9 @@ const City = (() => {
   }
   // 中心から左へ off m の線の上の位置・向き・曲がり具合(kr: 1/m、右が正)
   // 内側へ寄せる量は、前後でいちばんきつい曲がり具合で決める(kn・kp。寄せる量がゆっくり変わり、線が尖らない)
-  function lane(along, off) {
-    const c = atS(along, off), o = innerOff(off, off > 0 ? -c.kn : c.kp);
+  // wide: 道の半分の幅(m)。広い道では、角を大きく丸めた線を使う(カートの走りの、道のまん中の線)
+  function lane(along, off, wide) {
+    const c = atS(along, wide ? Math.max(Math.abs(off), wide) : off), o = innerOff(off, off > 0 ? -c.kn : c.kp);
     return { x: c.x + c.tz * o, z: c.z - c.tx * o, tx: c.tx, tz: c.tz, k: c.k, kr: c.k / (1 + o * c.k), o };
   }
   // 実際に走る線(lane)の曲がり方を、前後の点から測る(左右どちらでも正):
@@ -4127,6 +4154,7 @@ const City = (() => {
         for (let k = 0; k < n; k++) add(B(1.4, 0.12, 0.14), m.white, -w / 2 + 0.6 + ((k + 0.5) * (w - 1.2)) / n, 0.08, -d + 0.5);
       };
       let depth = 0;
+      const PZ = raceOn() ? -1.1 : 0; // カートレース: 走る帯は道の端まであるので、立て看板の柱を、もう少し奥に立てる
       if (kind === "conv") {
         // チェーンごとの看板(名前・色・マーク)は signMat が作る。建物の細部も少し変える:
         // セブン-イレブン=平らな庇 / ローソン=丸い柱 / 知らない店=木の帯
@@ -4139,7 +4167,7 @@ const City = (() => {
         add(B(0.7, 1.0, 0.6), m.dark, -5.2, 0.5, -5.9); // ごみ箱
         add(B(0.7, 1.0, 0.6), m.grey, -4.4, 0.5, -5.9);
         add(B(1.2, 1.6, 0.5), m.white, 5.4, 0.8, -6.1); // のぼり・ATMの案内
-        poleSign(6.3, -0.6, m.poleConv);
+        poleSign(6.3, PZ - 0.6, m.poleConv);
         depth = 15.5;
       } else if (kind === "super") {
         lot(24, 8, 8);
@@ -4150,7 +4178,7 @@ const City = (() => {
         for (const x of [-0.6, 8.6]) add(C(0.1, 3.9), m.grey, x, 1.95, -5.3);
         for (let k = 0; k < 6; k++) add(B(0.06, 0.9, 1.4), m.grey, -9 + k * 0.7, 0.45, -7.2); // 駐輪場のラック
         for (let k = 0; k < 4; k++) add(B(0.6, 0.9, 0.9), m.pump, 9.5, 0.45, -7.4 + k * 0.0 - k * 0.001, 0); // カート置き場
-        poleSign(11, -0.6, m.poleSuper, 7);
+        poleSign(11, PZ - 0.6, m.poleSuper, 7);
         depth = 24;
       } else if (kind === "gas") {
         const tn = toneMat(kind, name) || m.tone;
@@ -4166,7 +4194,7 @@ const City = (() => {
           add(B(0.92, 0.25, 0.62), tn, x, 1.98, -6);
         }
         shop(8, 5, 3.2, m.gas, 2.2, 12.5);
-        poleSign(-10, -0.8, m.poleGas, 7);
+        poleSign(-10, PZ - 0.8, m.poleGas, 7);
         depth = 17.5;
       } else if (kind === "koban") {
         add(wallBox(5, 3.4, 4.5), m.wall, 0, 1.7, -2.25);
@@ -4250,7 +4278,7 @@ const City = (() => {
       f.cov = Roads.covered(p.x + nx * edge, p.z + nz * edge);
       const hits = (b) => {
         const fx = p.x + nx * (edge + b - 0.6), fz = p.z + nz * (edge + b - 0.6);
-        for (let u = -fw / 2; u <= fw / 2 + 1e-6; u += fw / 4) if (Curb.onCar(fx - nz * u, fz + nx * u, 0.5)) return true;
+        for (let u = -fw / 2; u <= fw / 2 + 1e-6; u += fw / 4) if (Curb.onCar(fx - nz * u, fz + nx * u, 0.5) || raceLane(fx - nz * u, fz + nx * u, 0.5)) return true;
         return false;
       };
       let back = 0;
@@ -4374,7 +4402,9 @@ const City = (() => {
   }
   // いまいる場所: 区・町名・道の名前・近くの目印
   function whereAmI() {
-    if (WD) return nextMark(), void ($("ct-where").textContent = World.where(sim.along)); // 異世界のコース: 地名のかわりに、ワールドと区間の名前
+    // カートのレース: 場所の名前だけを、地図の下に出す(js/kart/street.js)。通った目印の知らせや見出しは出さない
+    const kart = raceOn(), put = (t) => (kart ? Race.where(t) : ($("ct-where").textContent = t));
+    if (WD) return kart || nextMark(), put(World.where(sim.along)); // 異世界のコース: 地名のかわりに、ワールドと区間の名前
     const p = at(sim.along);
     let city = null, cd = 1e9, town = null, td = 1e9, road = null, rd = 22;
     for (const t of tiles.values()) {
@@ -4401,8 +4431,9 @@ const City = (() => {
       for (const lm of inf.lms) {
         // 看板は、近く(大きな目印は450m、ほかは260m)まで来たら出す
         const near = Math.hypot(lm.x - p.x, lm.z - p.z) < (lm.big ? 450 : 260);
-        lm.sp.visible = lm.beam.visible = near;
-        if (lm.said || Math.abs(lm.along - sim.along) > 90) continue;
+        lm.sp.visible = near;
+        lm.beam.visible = near && !kart; // 空へのびる光の柱は、レースの絵には出さない
+        if (kart || lm.said || Math.abs(lm.along - sim.along) > 90) continue;
         lm.said = true;
         // となりのタイルにも同じ施設がある(地図のタイルのふちの重なり)ときは、1回だけ知らせる
         const sk = lm.name + "@" + Math.round(lm.along / 10);
@@ -4417,11 +4448,15 @@ const City = (() => {
         if (lm.big) banner(lm.name);
       }
     }
-    townBanner(town ? town.replace(/[一二三四五六七八九十]+丁目$/, "") : "");
-    nextMark();
-    $("ct-where").textContent = city || town || road ? `📍 ${[city, town].filter(Boolean).join(" ")}${road ? " ・ " + road : ""}` : "";
+    if (!kart) townBanner(town ? town.replace(/[一二三四五六七八九十]+丁目$/, "") : ""), nextMark();
+    put(city || town || road ? `${kart ? "" : "📍 "}${[city, town].filter(Boolean).join(" ")}${road ? " ・ " + road : ""}` : "");
   }
 
+  // p のまわり 40m の地図の区画(店・高架・看板)が、もう組み立ててあるか。読めなかった区画は待たない
+  function mapShown(p) {
+    for (const t of tiles.values()) if ((t.state === "wait" || t.state === "load") && tileDist(t.ix, t.iy, p) < 40) return false;
+    return true;
+  }
   // いまの位置のまわりの街を用意する(足りない分を順に取りに行く)
   function tileDist(ix, iy, p) {
     const [x0, z0] = project(tileLat(iy), tileLon(ix)), [x1, z1] = project(tileLat(iy + 1), tileLon(ix + 1));
@@ -4622,11 +4657,12 @@ const City = (() => {
           const THREE = T();
           // 走る線に近い建物(near)のうち、道の面にかかる物・走る線に近すぎる物を取り除く。
           // 道の形を待つ間も、ほかの区画は読み進める(枠を空けておく)
-          if (d.near && d.near.length) {
+          if (raceOn() || (d.near && d.near.length)) {
             busy--, nearWait++;
             pump();
             try {
-              await nearFilter(d, slicer(4, 40));
+              if (d.near && d.near.length) await nearFilter(d, slicer(4, 40));
+              await laneStairs(d);
             } finally {
               busy++, nearWait--;
             }
@@ -5680,7 +5716,7 @@ const City = (() => {
           }
         }
       }
-      return withShade(B.mesh(), SH.mesh());
+      return CamHit.mark(withShade(B.mesh(), SH.mesh())); // 高架の下り口の壁(カメラや、カートの帯が中に入らないように)
     }
     const withShade = (m, sh) => (m && sh && m.add(sh), m);
     const dispose = (m) => (m.parent && m.parent.remove(m), m.traverse((o) => o.geometry && o.geometry.dispose()));
@@ -5874,6 +5910,13 @@ const City = (() => {
         g.userData.furn = fg;
       } while (performance.now() - t0 < ms);
       Perf.span("道ばたの物を置き直す", performance.now() - t0, true);
+    }
+    // カートの走る帯が、道のり a0〜a1 で変わった: 帯の中に道ばたの物が残っている区画を、置き直す
+    function laneCheck(a0, a1) {
+      for (const [key, t] of tl) {
+        const at = t.state === "ok" && t.group && t.group.userData.furn && t.group.userData.furn.userData.at;
+        if (at ? at.some((q) => q[3] > a0 - 16 && q[3] < a1 + 16 && raceLane(q[0], q[1], q[2])) : at === undefined) redo(key);
+      }
     }
     const waiting = new Map();
     const lonOf = (v) => (v / NT) * 360 - 180, latOf = (v) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * v) / NT))) * 180) / Math.PI;
@@ -7458,6 +7501,34 @@ const City = (() => {
         for (const a of [posts, trees, rails[0], rails[1], poles]) keep(a);
         for (const q of poles) if (q.prev && poles.indexOf(q.prev) < 0) q.prev = null;
       }
+      // カートレース: 走る帯の中には、何も立てない。帯の近くに残した物は、帯の形が変わったとき(laneCheck)に調べ直せるように覚えておく
+      if (raceOn()) {
+        const at = (fg.userData.at = []);
+        for (const [a, r] of [[posts, 0.35], [trees, 0.75], [shrubs, 0.7], [slamps, 0.45], [poles, 0.5], [props, 0.6]]) {
+          for (let i = a.length - 1; i >= 0; i--) {
+            const q = a[i], x = q.x !== undefined ? q.x : q[0], z = q.z !== undefined ? q.z : q[1], j = routeProj(x, z);
+            if (j && j.d < 16) raceLane(x, z, r, j) ? a.splice(i, 1) : at.push([x, z, r, j.al]);
+          }
+          yield;
+        }
+        for (const q of poles) if (q.prev && poles.indexOf(q.prev) < 0) q.prev = null;
+        // 柵の横棒は長いので、短く分けて、帯の中の分だけをぬく
+        for (const k of [0, 1]) {
+          const out = [];
+          for (const [ax, az, bx, bz, y] of rails[k]) {
+            const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.2)), px = (i) => ax + ((bx - ax) * i) / n, pz = (i) => az + ((bz - az) * i) / n;
+            let s = 0;
+            for (let i = 0; i < n; i++) {
+              const x = px(i + 0.5), z = pz(i + 0.5), j = routeProj(x, z), hit = j && j.d < 16 && raceLane(x, z, 0.5, j);
+              if (j && j.d < 16 && !hit) at.push([x, z, 0.5, j.al]);
+              if (hit) i > s && out.push([px(s), pz(s), px(i), pz(i), y]), (s = i + 1);
+            }
+            if (s < n) out.push([px(s), pz(s), bx, bz, y]);
+          }
+          rails[k] = out;
+          yield;
+        }
+      }
       // ガードパイプ
       if (posts.length) {
         const im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.03, 0.03, 0.85, 6), m.rail, posts.length);
@@ -7997,6 +8068,7 @@ const City = (() => {
       edge,
       forget,
       plantTrees,
+      laneCheck,
       kindAt,
       mats,
       groundTex: () => (mats(), GT),
@@ -8429,7 +8501,8 @@ const City = (() => {
     Traffic.forget(a0, a1);
     (a0 -= 124), (a1 += 124);
     cvForget(a0, a1);
-    Strip.dirty(a0, a1);
+    if (routeStrip) Strip.dirty(a0, a1);
+    if (raceOn()) Race.dirty(a0 + 124, a1 - 124);
   }
   // 地面の高さ(出発地点=0)
   const H = (x, z) => Terrain.h(x, z);
@@ -10206,6 +10279,11 @@ const City = (() => {
         let run = [];
         const flush = () => {
           if (run.length > 1) (c.lineWidth = 9), path(run), c.stroke(), pick(run, 9);
+          if (run.length > 1 && raceOn())
+            for (let i = 0; i + 1 < run.length; i++) { // カートの走る帯は、もっと広いことがある
+              const j = routeProj((run[i][0] + run[i + 1][0]) / 2, (run[i][1] + run[i + 1][1]) / 2), q = j && Race.wide(j.al), w = q ? 2 * Math.max(q.L, -q.R) + 0.6 : 0;
+              if (w > 9) (c.lineWidth = Math.min(w, 22)), path([run[i], run[i + 1]]), c.stroke();
+            }
           run = [];
         };
         for (const q of route.xy) {
@@ -11560,15 +11638,30 @@ const City = (() => {
               run.push([s[i + 1][0], h0(s[i + 1][0], s[i + 1][1]) + railAt(cum[i + 1]), s[i + 1][1]]);
             }
           }
+          // 描く区間を先に決める。道や建物で前も後ろも切れた、14m より短い切れはしは置かない(道のわきに、線路のかけらが落ちているように見える)
+          const show = new Uint8Array(s.length), dk = new Uint8Array(s.length), cut = new Uint8Array(s.length); // cut: 地図の区画の外ではない所で切れた
+          for (let i = 0; i + 1 < s.length; i++) {
+            const mx = (s[i][0] + s[i + 1][0]) / 2, mz = (s[i][1] + s[i + 1][1]) / 2, md = (cum[i] + cum[i + 1]) / 2, here = inTile(mx, mz) && near(mx, mz);
+            dk[i] = inDeck(md);
+            show[i] = here && (dk[i] || (toDeck(md) < RAMP + 2 ? okNear(mx, mz) : okAt(mx, mz)));
+            cut[i] = here && !show[i];
+            if ((i & 63) === 63) await rest();
+          }
+          for (let i = 0; i + 1 < s.length; ) {
+            if (!show[i]) { i++; continue; }
+            let j = i, d = 0;
+            while (j + 1 < s.length && show[j]) (d |= dk[j]), j++;
+            if (!d && cum[j] - cum[i] < 14 && i > 0 && cut[i - 1] && cut[j]) show.fill(0, i, j);
+            i = j;
+          }
           let cnt = 0;
           for (let i = 0; i + 1 < s.length; i++) {
+            if (!show[i]) continue;
             const a = s[i],
               b = s[i + 1],
               mx = (a[0] + b[0]) / 2,
-              mz = (a[1] + b[1]) / 2,
-              md = (cum[i] + cum[i + 1]) / 2;
-            const deck = inDeck(md);
-            if (deck ? !(inTile(mx, mz) && near(mx, mz)) : toDeck(md) < RAMP + 2 ? !okNear(mx, mz) : !okAt(mx, mz)) continue;
+              mz = (a[1] + b[1]) / 2;
+            const deck = dk[i];
             if ((++cnt & 63) === 0) await rest();
             const ta4 = tanAt(s, i),
               tb4 = tanAt(s, i + 1),
@@ -12205,7 +12298,14 @@ const City = (() => {
       const s = sim;
       if (!xg.al.length || !s) return true;
       for (const A of xg.al) {
-        if (!s.done)
+        // カートのレース: 選手8人のだれも来ない間だけ。いちばん速くて 34m/s、つまずいても平均はその速さの4割(5m/s 以上)と見る
+        if (raceOn()) {
+          for (const r of Race.racers()) {
+            const dist = A - r.s;
+            if (dist < -ZONE || r.fin) continue;
+            if (t1 >= (dist - ZONE) / 34 && t0 <= (dist + ZONE) / Math.max(5, r.v * 0.4)) return false;
+          }
+        } else if (!s.done)
           for (const [a, v] of [
             [s.along, s.v],
             [s.rAlong, s.rV],
@@ -13074,7 +13174,7 @@ const City = (() => {
       for (const p of pool) if ((r -= p.wk[c]) <= 0) return p;
       return pool[pool.length - 1];
     }
-    // ハザードランプ(4すみのオレンジの灯り)。レースで選手とぶつかった車が点滅させる(js/race.js が userData.rcHaz の visible を切りかえる)。
+    // ハザードランプ(4すみのオレンジの灯り)。カートのレースで、選手とぶつかった車が点滅させる(下の update)。
     // 車種ごとの大きさに合わせて、1台につき1つの形で用意しておく(ふだんは見えない)
     const hazG = new Map();
     let hazM = null;
@@ -13165,6 +13265,11 @@ const City = (() => {
       return v;
     }
     function roadAt(along, out) {
+      // カートのレース: 選手が走る道の形(js/kart/road.js)と同じ、左右の端を使う
+      if (raceOn()) {
+        const q = Race.wide(along);
+        return (out.L = q.L), (out.W = q.L - q.R), out;
+      }
       const f = along / 4, i0 = Math.floor(f);
       let w = 0, L = 0, R = 0;
       for (let i = i0 - 2; i <= i0 + 3; i++) {
@@ -13176,8 +13281,16 @@ const City = (() => {
       return out;
     }
     // その種類の通る位置(センターラインから左へ何m。+が左)。q: roadAt の値。ro: 自転車の走る線(rideAt)
+    const halfW = (e) => (e.obj.userData.size ? e.obj.userData.size[1] / 3 : 0.85), halfL = (e) => (e.obj.userData.size ? e.obj.userData.size[0] / 2.5 : 1.9); // 車の半分の幅・長さ
     function laneOff(e, q, ro) {
       const W = q ? q.W : 4, L = q ? q.L : 2; // 左端までの距離
+      // カートのレース: 選手は道いっぱいに走る。車は、細い道では はしへ寄り、広い道では車線の真ん中。人は歩道か、道のいちばんはし
+      if (raceOn()) {
+        const m = Race.lim(e.along, e.dir), l = Math.min(L, m.L), r = Math.max(L - W, m.R); // 柵の内側
+        if (e.kind === "car") return l - r < 6.5 ? (e.dir > 0 ? l - halfW(e) - 0.15 : r + halfW(e) + 0.15) : e.dir > 0 ? l - 1.95 : r + 1.9;
+        if (e.kind === "ped") return W >= 5.5 ? L + (e.dir > 0 ? 1.25 : 1.95) + e.lane * 0.6 : Math.min(L - (e.dir > 0 ? 0.1 : 0.42), m.L - 0.3);
+        return l - 0.9;
+      }
       if (e.kind === "car") {
         if (W < 5.5) return e.dir > 0 ? L - W / 2 + 0.2 : L - W / 2 - 0.6; // 狭い道は真ん中あたりを通る
         const lanes = Math.max(1, Math.floor(W / 2 / 3));
@@ -13211,18 +13324,57 @@ const City = (() => {
       if (e.wk == null) (e.wk = e.wkA = block); // 出てきたばかりの車は、はじめから よけた位置
       else ease2(e, "wk", block, 6, hs);
       e.off = e.bo + e.sh + e.wk;
-      e.sd = ro - e.off; // 自転車の走る線から右へ何m(レースの当たり・よける計算が使う。sideOf)
+    }
+    // ---------- カートのレースのときの決まり(選手8人は js/kart/street.js の Race.racers) ----------
+    const width = (al) => { const q = Race.lim(al, 0); return q.L - q.R; };
+    // 車・人を出す。細い道では同じ向きの車だけ。車が入れないほど細い所(4.4m未満)の近くや、選手のすぐそばには出さない
+    function raceSpawn(dt) {
+      const me = sim.along, nar = width(me + 200) < 5.5, n = (k) => list.filter((e) => e.kind === k).length;
+      const add = (kind, al, dir) => {
+        const gap = kind === "car" ? 14 : 2;
+        if (al < 30 || al > goalLen() - 10 || list.some((o) => o.kind === kind && Math.abs(o.along - al) < gap) || Race.racers().some((r) => Math.abs(r.s - al) < gap + 4)) return;
+        if (kind === "car") for (let x = -4; x < 40; x += 4) if (width(al + dir * x) < 4.4) return;
+        spawn(kind, al, dir);
+      };
+      if (n("car") < (nar ? 3 : 10) && rnd() < dt * 0.8) nar ? add("car", me + (rnd() < 0.5 ? -50 : 220), 1) : rnd() < 0.5 ? add("car", me + (rnd() < 0.5 ? -60 : 230), 1) : add("car", me + 240, -1);
+      if (n("bike") < 3 && rnd() < dt * 0.2) add("bike", me + 180 + rnd() * 60, 1);
+      if (n("ped") < 14 && rnd() < dt * 0.9) add("ped", me + 150 + rnd() * 100, rnd() < 0.5 ? 1 : -1);
+    }
+    // 車が出してよい速さ: 遅い選手・止まっている選手の手前で待つ。細い道では、選手が近づいたら はしで止まる。車が入れないほど細い道の手前でも止まる
+    function raceCap(e, v) {
+      const hw = halfW(e), near = halfL(e) + 2.6;
+      for (const r of Race.racers()) {
+        const a = (r.s - (e.ks == null ? e.along : e.ks)) * e.dir;
+        if (a < 0 || (e.kd == null ? Math.abs(r.off - e.off) : Math.abs(r.d - e.kd)) > hw + 0.6 || (e.dir < 0 && !r.fin && r.v > 3)) continue; // 向こうから来る選手は、よけてくれる
+        v = Math.min(v, Math.max(0, r.v * e.dir + (a - near) * 0.9));
+      }
+      if (e.W < 6.5) for (const r of Race.racers()) if (e.along - r.s > -6 && e.along - r.s < 55) return 0;
+      for (let x = 2; x < 20; x += 3) if (width(e.along + e.dir * x) < 4.4) return Math.min(v, Math.max(0, (x - 3) * 0.9));
+      // ジャンプ台の横は、車1台分しか空いていない: 向こう向きの車がいる間は、手前で待つ
+      for (let x = 0; x < 28; x += 4) {
+        if (Race.block(e.along + e.dir * x) == null) continue;
+        if (x > 4 && list.some((o) => o.kind === "car" && o.dir !== e.dir && (o.along - e.along) * e.dir > -2 && (o.along - e.along) * e.dir < 60)) v = Math.min(v, Math.max(0, (x - 7) * 0.9));
+        break;
+      }
+      return v;
+    }
+    // 左のはしのジャンプ台を、右へよける幅(マイナス)
+    function raceBlock(e) {
+      const h = (e.kind === "car" ? halfW(e) : 0.35) + 0.45, o = e.bo == null ? laneOff(e, roadAt(e.along, Q)) : e.bo;
+      let m = 0;
+      for (const a of [-3, 3, 12, 24]) {
+        const b = Race.block(e.along + a);
+        if (b != null) m = Math.min(m, b - h - o);
+      }
+      return m;
     }
     function update(dt) {
       const s = sim;
-      // レース: 自分がゴールしたあとも、街は動き続ける(選手は流して走っているのに、車と人だけが その場で固まっていた)。
-      // ゴールのあとは、新しくは出さない・得点や注意の表示もしない。信号などの時計は、ゴールからの時間(s.aft)を足して進める
-      const aft = !!(s && s.done && raceOn());
-      if (!s || s.paused || (s.done && !aft)) return;
-      if (aft) s.aft = (s.aft || 0) + dt;
-      const now = s.t + (s.aft || 0);
+      if (!s || s.paused || s.done) return;
+      const now = s.t, kart = raceOn();
       // 出す
-      if (!aft && (spawnT -= dt) <= 0) {
+      if (kart) raceSpawn(dt);
+      else if ((spawnT -= dt) <= 0) {
         spawnT = 0.7 / Math.max(1, s.speedX * 0.6);
         const r = Roads.ride(s.along + 200), W = r ? r.W : 4;
         const n = (k) => list.filter((e) => e.kind === k).length;
@@ -13247,26 +13399,24 @@ const City = (() => {
         // 車は自転車(自分)をひかない: 後ろから来た車は、横に1m以上あけて追い越す。あけられない狭い道では、後ろについて走る。
         // 前を走る車に自分が追いついたら、車のほうが先へ逃げる
         let ro = rideOff(e.along), acc = e.kind === "car" ? 3 : e.kind === "ped" ? 1.6 : 2;
-        if (e.off == null) placeOff(e, 0, e.v, ro, raceOn() && e.dir > 0 && e.kind !== "ped" ? blockOf(e, ro) : 0);
+        const free = kart && e.dir > 0 && e.kind !== "ped"; // ジャンプ台をよける物
+        if (e.off == null) placeOff(e, 0, e.v, ro, free ? raceBlock(e) : 0);
         const base = e.bo;
-        if (e.kind === "car" && e.dir > 0) {
+        if (!kart && e.kind === "car" && e.dir > 0) {
           const rel0 = e.along - s.along, half = (e.obj.userData.size ? e.obj.userData.size[1] / 1.5 : 1.75) / 2;
           const myOff0 = ro - (s.dodge || 0), need = half + 0.3 + 1.0; // 車の半分 + 自分の半分 + あける幅
-          // レース・モードでは、後ろで待つ車は12mあける(カメラに車がかぶらないように。スタートの列の後ろでも)
-          const gapB = raceOn() ? 12 : 7;
-          if (rel0 > -gapB - 7 && rel0 < 7) {
+          if (rel0 > -14 && rel0 < 7) {
             const minOff = e.L - e.W + half + 0.15; // 道の右端いっぱい
             const want = Math.min(base, myOff0 - need);
             e.shift = Math.max(Math.min(base, minOff), want) - base; // (なめらかに動かすのは placeOff)
             if (want < minOff) {
               // よけきれない: 追い越さない
-              if (rel0 < 0) v = Math.min(v, rel0 > -gapB ? Math.max(0, s.v - 0.5) : s.v + 2);
+              if (rel0 < 0) v = Math.min(v, rel0 > -7 ? Math.max(0, s.v - 0.5) : s.v + 2);
               else (v = Math.max(v, s.v + 2)), (acc = 9);
             }
           } else e.shift = 0;
         }
-        // レース: 工事の車線規制(js/race.js)でふさがった左の端を、同じ向きの車・自転車は右へよけて通る(シティデュエルでは何もしない)
-        const block = raceOn() && e.dir > 0 && e.kind !== "ped" ? blockOf(e, ro) : 0;
+        const block = free ? raceBlock(e) : 0;
         // 信号: 車・人・ほかの自転車も、赤と(止まれる)黄色では停止線で止まる
         if (e.dir > 0) v = Math.min(v, Signals.limit(e.along, now, v));
         else
@@ -13279,14 +13429,10 @@ const City = (() => {
           }
         // 踏切: 警報機が鳴っている間は、手前で止まる(どちら向きも)
         v = Math.min(v, Trains.limit(e.along, e.dir, v));
-        if (e.raceHold > now) v = 0; // レース: 選手とぶつかった車・人は、少しの間その場で止まる
+        if (e.raceHold > now || e.raceSlow > now) v = 0; // レース: 選手とぶつかった車・人は、少しの間止まる(raceHold は その場で、raceSlow は ブレーキをかけて)
         // 向こうから来る車どうしも、前の車との間をあける
         if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 14) v = Math.min(v, Math.max(0, (o.cv || 0) + (e.along - o.along - 7) * 0.9));
-        // レース: 選手には、入っていかない(ゴールして流している・止まっている選手の手前で待つ。遅い選手を 後ろから通り抜けない。出してよい速さは js/race.js の yieldV)
-        if (raceOn() && Race.yieldV) {
-          const sz = e.kind === "car" && e.obj.userData.size;
-          v = Math.min(v, Race.yieldV(e.along, e.sd, e.dir, e.kind === "car" ? (sz ? sz[1] / 3 : 0.85) : 0.3, e.kind === "car" ? (sz ? sz[0] / 2.5 : 1.9) : 0.4));
-        }
+        if (kart && e.kind === "car") v = raceCap(e, v);
         // 人・自転車: すぐ前で止まっている人(同じ向き・同じ線)には、入っていかない(信号や、選手の手前で待つ人どうしが、1か所に重ならないように)
         if (e.kind !== "car" && v > 0)
           for (const o of list) {
@@ -13310,6 +13456,7 @@ const City = (() => {
           if (e.lamps === undefined) e.lamps = e.obj.children.filter((o) => o.userData.brake || o.userData.beam);
           const night = timeMode !== "day";
           for (const o of e.lamps) o.visible = o.userData.brake ? e.brkT > now : night;
+          if (kart && e.obj.userData.rcHaz) e.obj.userData.rcHaz.visible = e.hazT > now && now % 0.74 < 0.4; // 選手とぶつかった車は、ハザードを点ける
         }
         e.along += e.dir * v * dt;
         ro = rideOff(e.along);
@@ -13344,7 +13491,7 @@ const City = (() => {
         // 自分との位置関係
         const rel = e.along - s.along;
         const myOff = ro;
-        if (!aft && e.rel0 != null && Math.sign(rel) !== Math.sign(e.rel0) && Math.abs(rel) < 20) {
+        if (!kart && e.rel0 != null && Math.sign(rel) !== Math.sign(e.rel0) && Math.abs(rel) < 20) {
           const gap = Math.abs(off - myOff) - e.w / 2 - 0.35;
           if (e.kind === "car" && e.dir > 0 && rel > 0 && gap < 1.1) pop("ヒヤリ!", 300, "warn");
           else if ((e.kind === "ped" || e.kind === "bike") && rel < 0 && e.dir > 0) {
@@ -13359,7 +13506,7 @@ const City = (() => {
           list.splice(i, 1);
         }
       }
-      if (aft) return;
+      if (kart) return;
       // 車線の注意: 後ろから車・向こうから車(狭い道)
       const back = list.some((e) => e.kind === "car" && e.dir > 0 && e.along < s.along && s.along - e.along < 35);
       const r0 = Roads.ride(s.along);
@@ -13369,15 +13516,8 @@ const City = (() => {
       el.className = "ct-lane" + (back || front ? " warn" : "");
       $("ct-score").innerHTML = `<b>${score.toLocaleString()}</b><small>抜いた人 ${passed}</small>`;
     }
-    // レース: 工事の車線規制をよけて、右へ寄る幅(マイナス)
-    function blockOf(e, ro) {
-      const b = Math.max(Race.block(e.along - 3), Race.block(e.along + 3), Race.block(e.along + 12), Race.block(e.along + 24)), half = e.kind === "car" ? (e.obj.userData.size ? e.obj.userData.size[1] / 1.5 : 1.75) / 2 : 0.35;
-      return b > -50 ? -Math.max(0, b + half + 0.45 - (ro - ((e.bo == null ? laneOff(e, roadAt(e.along, Q), ro) : e.bo) + (e.sh || 0)))) : 0;
-    }
     // 画面の真ん中に、得点の小さな文字を浮かべる
     function pop(text, pts, cls = "") {
-      // レース・モードでは、得点の表示は出さない(ヒヤリは、小さなダッシュになる)
-      if (raceOn()) return void Race.near(text);
       score += pts;
       const el = document.createElement("div");
       el.className = "ct-pop " + cls;
@@ -13402,13 +13542,7 @@ const City = (() => {
       }
       return Math.min(1.2, Math.max(0, d));
     }
-    // レース用: 車・人の横の位置(自転車の走る線から右へ何m。riderPos の side と同じ向き)
-    const sideOf = (e) => {
-      if (e.sd != null) return e.sd;
-      const ro = rideOff(e.along);
-      return ro - laneOff(e, roadAt(e.along, Q), ro);
-    };
-    return { update, dodge, forget, side: sideOf, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
+    return { update, dodge, forget, score: () => score, passed: () => passed, _tpl: templates, objs: () => list.map((e) => e.obj), list: () => list };
   })();
 
   // ---------- 信号と交差点 ----------
@@ -13604,6 +13738,7 @@ const City = (() => {
       }
       // 次の信号: 上の「次:」と、左下の表示
       const sg = next(along), el = $("ct-sig");
+      if (!el) return null; // カートのレースのページには、この表示はない
       if (!sg || sg.along - along > 600) {
         el.textContent = "";
         return null;
@@ -14240,7 +14375,7 @@ const City = (() => {
           vec3 gP = vec3(0.0);
           // --- Land の印: 青 = 写真に屋根が写っている所(外した建物の敷地・建てた建物のまわり)、緑 = 車道(1.0 = ふちに側溝を描く道 / 0.63 = 描かない道)。
           // gLot: 敷地か、gCon: コンクリートの割合、gLotD: 敷地のふちまでの長さ(m)、gGutD: 側溝を描く道のふちから内側へ何m、gGutA: 道にそった長さ
-          float gD = length(vViewPosition), gNear = 1.0 - smoothstep(40.0, 85.0, gD), gLot = 0.0, gCon = 0.0, gLotD = 9.0, gGutD = 9.0, gGutA = 0.0;
+          float gD = length(vViewPosition), gNear = 1.0 - smoothstep(40.0, 85.0, gD), gLot = 0.0, gCon = 0.0, gLotD = 9.0, gGutD = 9.0, gGutA = 0.0, gRoad = 0.0;
           float gPx = max(max(length(gdx), length(gdy)) * 0.5, 0.002), gAA = gPx * 0.75; // 画素の大きさ(m)と、ふちのぼかし
           #ifdef LAND_MASK
             if (uLandC.w > 0.5) {
@@ -14249,6 +14384,7 @@ const City = (() => {
                 vec4 gm = gNear > 0.0 ? gMask(uLandM, bq) : texture2D(uLandM, bq);
                 float dL = gDist(gm.b), dR = gDist(gm.g), t = clamp(gPx * 0.16, 0.004, 0.1);
                 float road = smoothstep(-gAA, gAA, dR);
+                gRoad = road;
                 gLot = smoothstep(-gAA, gAA, dL);
                 gCon = gLot * (1.0 - road) * (1.0 - smoothstep(0.118 - t, 0.118 + t, gm.r / max(gm.b, 0.02)));
                 gLotD = abs(dL) + road * 9.0;
@@ -14292,7 +14428,7 @@ const City = (() => {
               vec3 gL = texture2D(map, vUv).rgb;
             #endif
             gL *= vec3(1.05, 1.0, 0.92); // 写真の青みを抜く
-            float tl = dot(gL, vec3(0.2126, 0.7152, 0.0722)), wB = 1.0 - gLot;
+            float tl = dot(gL, vec3(0.2126, 0.7152, 0.0722)), wB = (1.0 - gLot) * (1.0 - gRoad); // (車道の上には、草も土も出さない。写真で道にかぶさっている木が、道のまん中の草に見えていた)
             float veg = wB * smoothstep(0.09, 0.15, (gL.g - max(gL.r, gL.b)) / (tl + 0.02) + (mB.b - 0.5) * 0.16);
             float soil = wB * (1.0 - veg) * smoothstep(0.34, 0.42, (gL.r - gL.b) / (tl + 0.02) + (mB.r - 0.5) * 0.3);
             float fine = 1.0 - smoothstep(16.0, 42.0, gD);
@@ -15580,24 +15716,6 @@ const City = (() => {
     return { make, TYPES, masters, looks, mask: () => mask, nearFade };
   })();
 
-  // レースのはじめの画面(js/race.js)の、選んだバイクの3Dの見本: ほかの選手と同じ作り(CpuBike)で1台作る。
-  // 人体モデルは自分のモデル(View3D)から作るので、まだなければ、標準の体と自転車で先に読み込み始める(走り始めるときに、ガレージの設定で作り直す)
-  let menuRig = false;
-  function menuBike(d) {
-    try {
-      if (typeof View3D === "undefined" || !View3D.headless || typeof Fit === "undefined" || typeof Parts === "undefined") return Promise.resolve(null);
-      if (!menuRig && !View3D.hasRig()) {
-        menuRig = true;
-        const body = { height: 1.72, weight: 65 }, b = { parts: {}, geo: {}, pos: {} };
-        View3D.headless(Fit.compute({ geo: b.geo, pos: b.pos, aero: Parts.aeroOf(b.parts), wheelRadius: 0.339 }, body), b, body);
-      }
-    } catch (e) {
-      console.error(e);
-      return Promise.resolve(null);
-    }
-    return CpuBike.make(d).catch((e) => (console.error(e), null));
-  }
-
   // ---------- 召喚中のモンスター: 自転車の後ろについて浮かぶ ----------
   const Mons = (() => {
     const live = new Map(); // "side:uid" → { obj, side, slot, born, gone, seen }
@@ -15672,7 +15790,7 @@ const City = (() => {
       return sp;
     }
     // 姿の組み立て(形・色・模様・羽ばたき)は js/monbuild.js に分けた(ガレージでも3Dで見せるため。2026-12-07)
-    const { proc, tex, glowTex, geoOf, G, TEXC, STATIC } = MonBuild;
+    const { proc, tex, glowTex, geoOf, G, TEXC, STATIC } = typeof MonBuild === "undefined" ? {} : MonBuild; // カートのレースのページでは読まない
     function atkTag(m, side) {
       const THREE = T();
       const cv = document.createElement("canvas");
@@ -17473,12 +17591,12 @@ void main() {
   // ---------- ゲームの進行 ----------
   const KMH = 3.6;
   function start(opts) {
-    const THREE = T();
+    const THREE = T(), kart = !!opts.race;
     const prof = (typeof Store !== "undefined" && Store.profile) || {};
     const bikeKg = (prof.useGarage && prof.bikeKg) || 9;
     sim = {
       t: 0, along: 0, v: 0, rAlong: 0, rV: 0, pedal: false, brake: false, sprint: false, auto: !!opts.auto, speedX: 1,
-      stamina: 1, mass: (prof.weightKg || 70) + bikeKg, rivalV: opts.rivalKmh / KMH, done: false, paused: false, cad: 0,
+      stamina: 1, mass: (prof.weightKg || 70) + bikeKg, rivalV: (opts.rivalKmh || 25) / KMH, done: false, paused: false, cad: 0,
       ride: { startedAt: 1700000000000 + Math.floor(Math.random() * 1e6), distance: 0, last: { t: 0 } },
       camPos: null,
     };
@@ -17486,16 +17604,18 @@ void main() {
     me = makeBiker(0xff8a1f, 0x1b2f6b);
     rival = makeBiker(0xd22b3a, 0x161616);
     scene.add(me.g, rival.g);
-    const foe = Battle.foeOf(Battle.state(sim.ride));
-    rival.g.add(nameTag(foe.name, "#ff4455"));
-    GB = garageBikers(me, rival, !!opts.race);
+    const foe = kart ? null : Battle.foeOf(Battle.state(sim.ride));
+    if (foe) rival.g.add(nameTag(foe.name, "#ff4455"));
+    GB = garageBikers(me, rival, kart);
     for (const b of [me, rival]) b.g.traverse((o) => o.isMesh && (o.castShadow = true));
-    // レース・モード(js/race.js): ハンドル操作・ほかの選手・アイテム・ブーストレーン。オフなら何もしない
-    runOut = opts.race && route.length > 600 ? RUN_OUT : 0;
-    if (typeof Race !== "undefined") Race.start(raceCtx, !!opts.race);
+    // カートのレース(js/kart/street.js): 走り・ほかの選手・アイテム・カメラ・画面の文字。オフなら何もしない
+    runOut = kart && route.length > 600 ? RUN_OUT : 0;
+    if (typeof Race !== "undefined") Race.start(raceCtx, kart);
     if (typeof Post !== "undefined" && Post.motionReady) Post.motionReady(raceOn());
-    if (typeof MonsterArt !== "undefined") MonsterArt.load();
-    Battle.deal(sim.ride);
+    if (!kart) {
+      if (typeof MonsterArt !== "undefined") MonsterArt.load();
+      Battle.deal(sim.ride);
+    }
     if (WD) {
       // 異世界のコース: 地図・建物・写真は読まない。溶岩の海・道・岩を、ここで一度に作る
       ground.visible = false;
@@ -17505,7 +17625,7 @@ void main() {
       camera.far = 6000;
       camera.updateProjectionMatrix();
     } else {
-      buildRouteStrip();
+      if (!kart) buildRouteStrip();
       wantTiles(0);
       Xing.sync(0);
       photoStyle();
@@ -17516,26 +17636,24 @@ void main() {
     buildGoal();
     // 車・人・電車の形と、あとから出てくる物の見本は、待っている間に作っておく(走り出してから作ると、その瞬間に引っかかる)
     if (!WD) Traffic._tpl(), Trains.prep(), Warm.sample([...Crowd.samples(), ...Land.samples(), ...Roads.samples()]);
-    hudDuel();
+    if (!kart) hudDuel();
     // 最初の街が出るまで待つ(長くても40秒。出なければ道の線だけで走り出す)。異世界のコースは、もうできているので待たない
     sim.paused = true;
     const wait = $("ct-wait");
-    wait.hidden = WD;
+    if (wait) wait.hidden = WD;
     const t0 = Date.now();
     const iv = setInterval(() => {
       const g3 = $("ct-google") && $("ct-google").checked && !SV.on();
       const ok = WD || ([...tiles.values()].some((t) => t.state === "ok") && Plateau.ready() && (!g3 || G3.ready()));
       const sec = Math.round((Date.now() - t0) / 1000);
-      wait.querySelector("small").textContent = `${sec}秒${g3 && !G3.ready() ? ` ・Googleの3Dを読み込み中(${G3.models()}個)` : ""}${lastErr ? " ・地図サーバー: " + lastErr + "(やり直し中)" : ""}`;
+      if (wait) wait.querySelector("small").textContent = `${sec}秒${g3 && !G3.ready() ? ` ・Googleの3Dを読み込み中(${G3.models()}個)` : ""}${lastErr ? " ・地図サーバー: " + lastErr + "(やり直し中)" : ""}`;
       if (ok || sec >= (g3 ? 75 : 40)) {
         clearInterval(iv);
-        wait.hidden = true;
+        if (wait) wait.hidden = true;
         sim.paused = false;
-        if (raceOn()) say("レース、スタートの列についた。信号を見ろ");
-        else {
-          ticker(`ライディング・デュエル、アクセラレーション! 相手は${foe.name}`, "you");
-          if (typeof DuelLines !== "undefined") sayLine(DuelLines.accel());
-        }
+        if (kart) return;
+        ticker(`ライディング・デュエル、アクセラレーション! 相手は${foe.name}`, "you");
+        if (typeof DuelLines !== "undefined") sayLine(DuelLines.accel());
         if (!ok) ticker("街を読めていません。道の線だけで走ります", "opp");
       }
     }, 300);
@@ -17547,12 +17665,6 @@ void main() {
 
   function physics(dt) {
     const s = sim;
-    // レース・モード: 自分もライバルもほかの選手も、同じ走りの式(js/race.js)で進む。ライバルの位置は Race.step が決める
-    if (raceOn()) {
-      Race.drive(s, dt);
-      s.t += dt;
-      return;
-    }
     const want = s.auto || s.pedal;
     if (s.sprint && s.stamina > 0.02 && want) s.stamina = Math.max(0, s.stamina - dt / 14);
     else s.stamina = Math.min(1, s.stamina + dt / 45);
@@ -17562,7 +17674,6 @@ void main() {
     s.grade = Terrain.grade(s.along);
     let F = P / v - 0.5 * 1.2 * 0.32 * s.v * s.v - 0.005 * s.mass * 9.81 * (s.v > 0.05 ? 1 : 0) - s.mass * 9.81 * (s.grade / 100);
     if (s.brake) F -= s.mass * 4;
-    if (raceOn()) F += Race.accel(s, dt) * s.mass; // レース: ダッシュ・スリップストリーム・ふらつき
     // 曲がり角では、曲がれる速さまで自動で落とす(角の半径から決めた速さに、手前からゆっくりブレーキ。角を出たら、こいで加速)
     const turn = cornerV(s.along, s.dodge || 0);
     // 信号: 主人公とライバルは信号待ちをしない(赤でもそのまま進む。信号は街の車と人だけが守る)
@@ -17951,15 +18062,6 @@ void main() {
     c.beginPath();
     c.arc(gx, gy - 11 * dpr, 2.3 * dpr, 0, Math.PI * 2);
     c.fill();
-    // レース・モードのほかの選手(ジャージの色の小さな丸)
-    if (raceOn())
-      Race.dots((x, z, col) => {
-        const [ax, ay] = toPx(x, z);
-        c.fillStyle = col;
-        c.beginPath();
-        c.arc(ax, ay, 3.6 * dpr, 0, Math.PI * 2);
-        c.fill();
-      });
     // ライバル(赤い丸)
     const r = riderPos(sim.rAlong, 1.1), [rx, ry] = toPx(r.x, r.z);
     c.fillStyle = "#ff4455";
@@ -18626,22 +18728,16 @@ void main() {
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
   }
-  // 視点。レースのページ(street.html)では、レースだけの視点(一人称 fp・ハンドル bar。js/race.js がカメラを置く)も選べる。
-  // デュエルの視点を変えないよう、レースの視点は city_race_view に覚える(はじめはデュエルの視点を引きつぐ)
-  const RACE_PAGE = typeof window !== "undefined" && window.CITY_MODE === "race";
-  const VIEW_KEY = RACE_PAGE ? "city_race_view" : "city_view";
-  const isFP = (v) => v === "fp" || v === "bar";
+  const RACE_PAGE = typeof window !== "undefined" && window.CITY_MODE === "race"; // カートのレースのページ(street.html)
+  // デュエルの視点(レースの視点は js/kart/street.js)
+  const VIEW_KEY = "city_view";
   let viewMode = "auto";
   try {
-    viewMode = localStorage.getItem(VIEW_KEY) || (RACE_PAGE && localStorage.getItem("city_view")) || "auto";
+    viewMode = localStorage.getItem(VIEW_KEY) || "auto";
   } catch (e) {}
-  if (!RACE_PAGE && isFP(viewMode)) viewMode = "auto";
-  // 後ろから見る視点のうち、最後に選んだもの(V キーで 後ろ → 一人称 → ハンドル → 後ろ と回すときに戻る先)
-  let rearView = isFP(viewMode) ? "auto" : viewMode;
   function setView(v) {
-    if (!v || (!RACE_PAGE && isFP(v))) return;
+    if (!v) return;
     viewMode = v;
-    if (!isFP(v)) rearView = v;
     try {
       localStorage.setItem(VIEW_KEY, v);
     } catch (e) {}
@@ -18649,20 +18745,7 @@ void main() {
     if (sel && sel.value !== v) sel.value = v;
   }
   let camWant = null, camLook = null; // カメラを置きたい場所・見る所(毎コマ作り直さない)
-  // 抜き去り演出に渡すもの(ゲッターなので、走るたびに作り直した sim や scene もそのまま届く)
-  const otCtx = {
-    get sim() { return sim; },
-    get scene() { return scene; },
-    get camera() { return camera; },
-    get renderer() { return renderer; },
-    get rival() { return rival; },
-    get THREE() { return T(); },
-    banner: (t, sec) => banner(t, sec),
-    say: (l) => sayLine(l),
-    sfx: (n, d, a) => sfx(n, d, a),
-    $: (id) => $(id),
-  };
-  // レース・モード(js/race.js)に渡すもの(ゲッター)
+  // カートのレース(js/kart/street.js)に渡すもの(ゲッターなので、作り直した sim や scene もそのまま届く)
   const raceOn = () => typeof Race !== "undefined" && Race.on();
   const raceCtx = {
     get sim() { return sim; },
@@ -18671,128 +18754,36 @@ void main() {
     get me() { return me; },
     get rival() { return rival; },
     get THREE() { return T(); },
-    get Roads() { return Roads; },
-    get Traffic() { return Traffic; },
-    get Trains() { return Trains; },
-    get Terrain() { return Terrain; },
-    otCtx,
     routeLen: () => goalLen(), // ゴールの線まで
-    roadLen: () => route.length, // 道の終わりまで(ゴールの先の、流して走る区間を入れた長さ)
-    foeName: () => Battle.foeOf(Battle.state(sim.ride)).name,
     riderPos: (a, sd) => riderPos(a, sd),
-    placeBiker: (b, a, sd, dt, v, ped) => placeBiker(b, a, sd, dt, v, ped),
     makeBiker: (c1, c2) => makeBiker(c1, c2),
     // ほかの選手の、自分と同じ作りのモデル(Promise。作れなければ null)。d: { bike, kit, acc, frame, h, wt }
     cpuBike: (d) => CpuBike.make(d).catch((e) => (console.error(e), null)),
-    // 視点(js/race.js の V キー・⚙ の中のボタン): いまの視点・切りかえる・後ろの視点のうち最後に選んだもの
-    view: () => viewMode,
-    setView: (v) => setView(v),
-    rearView: () => rearView,
-    nameTag: (t, c) => nameTag(t, c),
-    cornerV: (a, sd) => cornerV(a, sd),
-    banner: (t, sec) => banner(t, sec),
-    ticker: (t, sd) => ticker(t, sd),
-    audio: () => Bgm.ctx(),
-    heat: (on) => Bgm.heat(on),
-    grip: () => A_LAT,
-    // 建物・塀: (x0,z0) から (x1,z1) へ進めるか(腰の高さの線を、左右に0.3mずらした線も調べる)。当たる所までの割合(0〜1)。当たらなければ 1
-    wall: (x0, z0, x1, z1, sx, sz) => {
-      if (WD) return World.wall(x0, z0, x1, z1); // 異世界のコース: 道の両側のガードレール
-      const y = H(x0, z0) + 0.8;
-      return CamHit.clip(x0, y, z0, x1, y, z1, sx, sz, 0.3, 0);
-    },
+    // ガレージの自転車と乗り手(自分)の、こぐ動き・体の動きを進める。まだ読めていなければ false
+    gb: (dt, ped, v, stand) => !!GB && (GB.update(dt, ped, v, false, 0, stand, false), true),
     // 異世界のコース(js/world.js)を走っているときだけ: 区間(テーマ)と、置く仕掛け。実際の街なら null
     world: () => (WD ? World.race() : null),
-    turnV: (a, sd) => cornerVAt(Math.round(a / 2) * 2, sd), // その場所の角を曲がれる速さ(手前のブレーキの分は入れない)
-    // レースのやり直し: 時間・位置・ゴールの画面・音を、はじめの状態へ戻す(街やルートは、そのまま使う)
-    restart: () => {
-      Object.assign(sim, { t: 0, aft: 0, along: 0, v: 0, rAlong: 0, rV: 0, pedal: false, brake: false, sprint: false, stamina: 1, done: false, paused: false, cad: 0, camPos: null, tileT: 9 });
-      Warm.again();
-      $("ct-result").hidden = true;
-      // 目印の「〇〇 付近」の知らせを、もう一度の走りでも出せるように戻す
-      if (whereAmI.said) whereAmI.said.clear();
-      for (const t of tiles.values()) for (const lm of (t.group && t.group.userData.info && t.group.userData.info.lms) || []) lm.said = false;
-      Bgm.heat(false);
-      if ($("ct-bgm").checked) Bgm.start(), rideSound(true);
-    },
-    $: (id) => $(id),
-    // レースの補給所の係の人(街の人のモデル。用意できていなければ null)・昼か夜か
-    person: (rnd, force) => Crowd.ped(rnd, force),
-    fan: (rnd, force) => Crowd.fan(rnd, force),
     timeMode: () => timeMode,
-    now: () => Pace.now() / 1000, // いまのコマの時刻(秒)。画面の書きかえにそろえてあるので、ゆれる・回る動きが細かくガタつかない
-    // スタートの合図を始めてよいか: 描く準備(Warm)が済んで、走り始める所の道と建物が見えている(街で、道が出る前に走り出さないように)
-    ready: () => Warm.idle() && (!!WD || [0, 50, 100].every((d) => { const p = at(sim.along + d); return Roads.shown(p.x, p.z) && (d > 50 || Plateau.shown(p.x, p.z)); })),
+    setTime: (m) => (setTime(m), ($("ct-tod").value = m)),
+    // 街の音に使うもの(js/rideaudio.js)。走る音は js/kart/audio.js が出すので、速さは 0
+    ambience: (p) => ({ v: 0, ped: true, sprint: false, paused: sim.paused, tod: timeMode, fast: false, ...nearSound(p) }),
+    // もう一度: 時計と場所を、はじめの状態へ戻す(街やルートは、そのまま使う)。スタートの所の街は、次のコマで読み直す(tileT)
+    restart: () => (Object.assign(sim, { t: 0, along: 0, v: 0, rAlong: 0, rV: 0, done: false, paused: false, tileT: 9 }), Warm.again()),
+    // スタートしてよいか: 描く準備(Warm)が済んで、走り始める所の道と建物が見えている(街で、道が出る前に走り出さないように)
+    // スタートのまわりの道と建物が、そろって見えているか(はじめの映像と、走り出しの数秒で映る所)
+    ready: () => Warm.idle() && (!!WD || [0, 50, 100, 150, 200].every((d) => { const p = at(sim.along + d); return Roads.shown(p.x, p.z) && Plateau.shown(p.x, p.z) && mapShown(p); })),
   };
-  function loop(ts) {
-    if (!running) return;
-    raf = requestAnimationFrame(loop);
-    const THREE = T();
-    const real = Pace.step(ts); // このコマで進める時間(秒)。画面の書きかえに合わせる
-    const s = sim;
-    Perf.begin();
-    if (!s.paused && !s.done) {
-      const n = s.speedX;
-      for (let i = 0; i < n; i++) {
-        physics(real);
-        // レース・モードでは、カードのデュエルは止める(画面をすっきりさせて、レースに集中する)
-        if (raceOn()) Race.step(real);
-        else stepDuel();
-        if (s.paused) break;
-      }
-      if (s.along >= goalLen() - 0.5) finish();
-      Perf.lap("対戦");
-      if (!WD && (s.tileT = (s.tileT || 0) + real) > 1.5) (s.tileT = 0), wantTiles(s.along), Xing.sync(s.along), Roads.want(s.along), Plateau.want(s.along), G3.on() || wantPhotos(s.along);
-    }
-    // レース: ゴールのあとは、こがずに流して止まる(ほかの選手も、ゴールしてから流す)。時間・順位・入力は止まったまま
-    else if (s.done && !s.paused && raceOn() && Race.after) Race.after(real);
-    // ゴールの門は、近づいて 道の幅・走る線・地面の高さが分かったら、立て直す(はじめは遠くて、まだ分かっていないことがある。すぐ手前では動かさない)
-    if (goalG && !WD && !s.done && (s.goalT = (s.goalT || 0) + real) > 1) {
-      s.goalT = 0;
-      const d = goalLen() - 8 - s.along;
-      if (d > 40 && d < 700 && goalSig() !== goalG.userData.sig) buildGoal();
-    }
-    // 走るラインの帯: 道の形が届いて変わった所を、少しずつ敷き直す
-    if (!WD) Strip.step(s.paused ? 8 : share(1.5));
-    if (!WD && photoMore && !G3.on() && (s.phT = (s.phT || 0) + real) > 0.15) (s.phT = 0), wantPhotos(s.along);
-    Perf.lap("街の予約");
-    // 道の端の人をよける(なめらかに右へ寄って、また左へ戻る)
-    // レース・モードでは、横の位置は自分のハンドル操作(js/race.js)
-    if (raceOn()) Race.settle(s.paused ? 0 : real * s.speedX), (s.dodge = Race.side());
-    else s.dodge = (s.dodge || 0) + (Traffic.dodge(s.along) - (s.dodge || 0)) * Math.min(1, real * s.speedX * 3);
-    const p = placeBiker(me, s.along, s.dodge, real * s.speedX, s.v, (s.auto || s.pedal) && !s.brake && !s.paused && !s.done, raceOn() ? Race.pose() : null);
-    placeBiker(rival, s.rAlong, raceOn() ? Race.rivalSide() : 1.1, real * s.speedX, s.rV, !s.paused);
-    if (G3.on()) rival.g.position.y = G3.rivalY();
-    const myPed = (s.auto || s.pedal) && !s.brake && !s.paused && !s.done;
-    const mySp = myPed && s.sprint && s.stamina > 0.02;
-    me.sp = mySp;
-    // ライバルは、ゴール前500mか、ぐっと加速しているときにスプリント
-    const rvSp = !s.paused && !s.done && (route.length - s.rAlong < 500 || s.rV > s.rivalV * 1.06);
-    rival.sp = rvSp;
-    if (GB) GB.update(real * s.speedX, myPed, s.paused ? 0 : s.v, !s.paused && !s.done, s.paused ? 0 : s.rV, mySp, rvSp);
-    Mons.update(real * Math.min(4, s.speedX));
-    Perf.lap("乗り手");
-    // 異世界のコースには、車・人・電車・信号はない
-    if (!WD) Traffic.update(real * s.speedX), Trains.update(s.paused ? 0 : real * s.speedX);
-    Perf.lap("人と車");
-    const sg = WD ? null : Signals.update(s.along, s.t + (s.aft || 0)); // (レース: ゴールのあとも、信号は進む。Traffic.update の s.aft)
-    Perf.lap("信号");
-    if (sg && sg.name && !s.done && sg.along - s.along < 70 && sg.along - s.along > 40 && sg.bannered !== true) (sg.bannered = true), banner(sg.name.replace(/交差点$/, "") + " 交差点", 2.2);
-    if (s.waiting && !s.wasWaiting) banner("信号待ち", 1.6);
-    s.wasWaiting = s.waiting;
+  // デュエルのカメラ(カートのレースのカメラは js/kart/street.js)。うしろからの視点なら true を返す
+  function duelCamera(real, p) {
+    const THREE = T(), s = sim;
     // 追いかけるカメラ(後ろ上から。速いほど少し引いて、視野を広げる)
     // 視点: 近く(すぐ後ろ)/上から(ドローンのように)/空から。Googleの3Dは空から撮った街なので、
     // 道のすぐ上から見ると溶けたように見える。「おまかせ」では、Googleの3Dのときだけ上から見る
     // 「すぐ後ろ」は、乗り手の肩ごしに近くから見る(3人称のゲームのような見え方)。
-    // (一人称・ハンドルの視点では、後ろの視点も「すぐ後ろ」で動かし続ける。落車やゴールのあとは、こちらへ切りかわる)
-    const vm = viewMode === "auto" || isFP(viewMode) ? "close" : viewMode;
-    if (G3.on() && popU.uG3.value) popU.uG3.value.set(p.x, p.z, 585, 670);
-    // レースの「すぐ後ろ」は、前より近く・低く・広い視野で(速さを感じる画角。近い分、広角でも自分は同じ大きさに映る)。
-    // ダッシュ中は、少し引く(Race.camKick: 0〜1。自分が前へ飛び出して見える)
-    const rcClose = raceOn() && vm === "close", rk = rcClose && Race.camKick ? Race.camKick() : 0;
+    const vm = viewMode === "auto" ? "close" : viewMode;
     // カメラが使う速さ(s.cv): 本当の速さを 0.2秒ほどで追う。当たって急に遅くなった・ダッシュで急に速くなったときに、画角が1コマで何度も飛ばないように
     s.cv = s.cv == null ? s.v : s.cv + (s.v - s.cv) * (1 - Math.exp(-real * s.speedX * 5));
-    const VW = { close: rcClose ? [3.5 + s.cv * 0.05 + rk * 0.9, 1.6 + s.cv * 0.015, 8, 0.45, 54] : [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
+    const VW = { close: [3.7 + s.v * 0.09, 1.75 + s.v * 0.02, 7, 0.45, 50], near: [6.5 + s.v * 0.18, 2.9 + s.v * 0.05, 9, 0, 58], high: [30, 26, 16, 0, 58], sky: [60, 75, 22, 0, 58] }[vm] || [6.5, 2.9, 9, 0, 58];
     s.vw = s.vw && s.vw.length === 5 ? s.vw : VW.slice();
     for (let i = 0; i < 5; i++) s.vw[i] += (VW[i] - s.vw[i]) * Math.min(1, real * 2.2); // 切り替えはなめらかに
     // 画面を引くと、乗り手のまわりを回って見られる。手を離して少したつと、後ろに戻る
@@ -18816,82 +18807,17 @@ void main() {
     // 壁: 後ろから追う視点(すぐ後ろ・近く)では、置きたい所が建物や擁壁の向こうなら、乗り手の頭から見て
     // 当たる所の少し手前へ寄せ、寄せた分だけ少し上げる(上から肩ごしに見る)。寄せた所へも、ふだんのばねで動く
     const hx = p.x, hy = p.y + 1.45, hz = p.z, chase = vm === "close" || vm === "near";
-    let pullIn = false, camHi = false;
-    if (chase || raceOn()) CamHit.update(p.x, p.z, real); // レースでは、建物にぶつかる判定にも使う
+    let pullIn = false;
+    if (chase) CamHit.update(p.x, p.z, real);
     if (chase) {
       const f = CamHit.clip(hx, hy, hz, want.x, want.y, want.z, cyz, -cyx, 0.3, 0.35);
       if (f < 1) {
         const g = Math.max(0.12, f);
         want.set(hx + (want.x - hx) * g, hy + (want.y - hy) * g + (1 - g) * 0.8, hz + (want.z - hz) * g);
         pullIn = true;
-        // レース(自由に走れる): 道の外・歩道・建物のすぐそばでは、壁よけでカメラが頭まで寄ってしまい、自分の自転車が画面から消える。
-        // 後ろへ 2m 引けないときは、まず斜め後ろ・横(左右 30〜90度)で 2.6m 引ける所をさがして、そこから追う(0.25秒ごとに見直す)。
-        // どこにもなければ、自分の真上に近い所(後ろへは引ける分だけ・最大 1.2m。上 3.4m)から見下ろす。
-        // 行ったり来たりしないように、真後ろへ戻すのは 2.6m 引けるようになってから
-        if (raceOn() && g * back < (s.camBlk ? 2.6 : 2)) {
-          s.camBlk = true;
-          const rot = (a) => [bx * Math.cos(a) - bz * Math.sin(a), bx * Math.sin(a) + bz * Math.cos(a)];
-          if (!(s.camAltT > s.t) || s.camAltT - s.t > 1) {
-            s.camAltT = s.t + 0.25;
-            const sg = s.camAlt < 0 ? -1 : 1;
-            s.camAlt = null;
-            for (const a of [0.55, 1.05, 1.55]) {
-              for (const k of [sg, -sg]) {
-                const [rx, rz] = rot(a * k);
-                if (CamHit.clip(hx, hy, hz, p.x + rx * back, p.y + up, p.z + rz * back, rz, -rx, 0.3, 0.35) * back >= 2.6) {
-                  s.camAlt = a * k;
-                  break;
-                }
-              }
-              if (s.camAlt != null) break;
-            }
-          }
-          if (s.camAlt != null) {
-            const [rx, rz] = rot(s.camAlt);
-            want.set(p.x + rx * back, p.y + up, p.z + rz * back);
-            const f2 = CamHit.clip(hx, hy, hz, want.x, want.y, want.z, rz, -rx, 0.3, 0.35);
-            if (f2 < 1) {
-              const g2 = Math.max(0.12, f2);
-              want.set(hx + (want.x - hx) * g2, hy + (want.y - hy) * g2 + (1 - g2) * 0.8, hz + (want.z - hz) * g2);
-            }
-          } else {
-            camHi = true;
-            const bk = Math.max(0, Math.min(1.2, g * back - 0.6));
-            want.set(p.x + bx * bk, p.y + 3.4, p.z + bz * bk);
-          }
-        } else (s.camBlk = false), (s.camAlt = null);
-      } else (s.camBlk = false), (s.camAlt = null);
-    }
-    s.camHi = (s.camHi || 0) + ((camHi ? 1 : 0) - (s.camHi || 0)) * Math.min(1, real * 6);
-    // 壁よけで、置きたい所が急に変わったとき(斜め後ろ・真上へ切りかえる・壁が切れる): 変わった分(J)を 0.4秒ほどでならしてから、ばねに渡す
-    // (前は、カメラが急に 1コマ24cm の速さで動き出した)。v は減る速さ(ばね。動き出しも なめらか)
-    if (raceOn()) {
-      const J = s.camJ || (s.camJ = { x: 0, y: 0, z: 0, v: [0, 0, 0], a: null, b: 0, c: 0 }), a = want.x - p.x, b = want.y - p.y, c = want.z - p.z;
-      if (J.a != null && !orbit.down && Math.hypot(a - J.a, b - J.b, c - J.c) > Math.max(0.2, real * 12)) (J.x += J.a - a), (J.y += J.b - b), (J.z += J.c - c);
-      (J.a = a), (J.b = b), (J.c = c);
-      const k = Math.exp(-real * 11);
-      ["x", "y", "z"].forEach((n, i) => {
-        const m = (J.v[i] + 11 * J[n]) * real;
-        (J[n] = (J[n] + m) * k), (J.v[i] = (J.v[i] - 11 * m) * k);
-      });
-      (want.x += J.x), (want.y += J.y), (want.z += J.z);
-    }
-    if (!s.camPos) s.camPos = want.clone();
-    // レース: 自分が前へ進んだ分の8割は、カメラもそのまま一緒に進める(ばねは、残りの2割と、曲がる・上下・壁よけの動きを追う)。
-    // 前は、進む分もばねで追っていたので、速さに比例して遅れた(遅れ = 速さ ÷ ばねの強さ。60km/h で 3.3m)。
-    // 速いときにカメラが自分の 7〜9m うしろまで下がって、自分の自転車が小さく遠くなり、横の選手のほうが大きく見えた。
-    // 2割ぶんの遅れは残す(ダッシュや加速のときに、自分が少し前へ出て見える)。横へ動いた分(ハンドル)は、前と同じくばねで追う
-    else if (raceOn() && s.camLast) {
-      const L = s.camLast, dx = p.x - L.x, dz = p.z - L.z;
-      if (dx * dx + dz * dz < 400 && !s.paused) {
-        // 進む速さは 0.07秒でならす(s.camFv)。車にぶつかって急に止まったとき、カメラまで1コマで止まらない
-        const fv = (dx * cyx + dz * cyz) / Math.max(1e-4, real);
-        s.camFv = s.camFv == null ? fv : s.camFv + (fv - s.camFv) * (1 - Math.exp(-real * 14));
-        const f = s.camFv * real * 0.8;
-        (s.camPos.x += cyx * f), (s.camPos.y += (p.y - L.y) * 0.8), (s.camPos.z += cyz * f);
       }
     }
-    (s.camLast || (s.camLast = new THREE.Vector3())).set(p.x, p.y, p.z);
+    if (!s.camPos) s.camPos = want.clone();
     // 早送りでもカメラが遅れないように、追いつく速さも倍速に合わせる。壁の手前へ寄るときは、速めに寄る
     const inward = pullIn && (s.camPos.x - hx) ** 2 + (s.camPos.z - hz) ** 2 > (want.x - hx) ** 2 + (want.z - hz) ** 2;
     // 追いつく速さの切りかえも、なめらかに(1コマで切りかえると、遅れている分だけ急に動き出す)
@@ -18902,21 +18828,7 @@ void main() {
     camera.position.copy(s.camPos);
     // ばねが追いつく前に、まだ壁の向こうにいるときは、そのコマだけ壁の手前に置く(s.camPos はそのまま。ばねの動きは変えない)
     if (chase) {
-      const c = camera.position, f0 = CamHit.clip(hx, hy, hz, c.x, c.y, c.z, cyz, -cyx, 0.3, 0.3);
-      // レースでは、頭の位置までは寄せない(3割まで)。寄せすぎると、カメラが自分の体に入って見えなくなる
-      let f1 = raceOn() ? Math.max(f0, 0.3) : f0;
-      // 先読み(レース): 今の動きのまま 0.1・0.2・0.3秒 進んだ所でも調べて、壁が来る前から少しずつ寄り始める(毎コマ1つずつ、順ぐりに調べる)。
-      // 行く先に壁があるとき(ぶつかる直前)は、先読みしない
-      if (raceOn()) {
-        const W = s.camW || (s.camW = { k: 0, f: [1, 1, 1], l: [hx, hz, s.camPos.x, s.camPos.z], u: [0, 0, 0, 0] }), q = 1 - Math.exp(-real * 10);
-        for (let i = 0; i < 4; i++) {
-          const n = i === 0 ? hx : i === 1 ? hz : i === 2 ? s.camPos.x : s.camPos.z, m = n - W.l[i];
-          (W.u[i] += ((Math.abs(m) < 2 ? m / Math.max(1e-4, real) : 0) - W.u[i]) * q), (W.l[i] = n);
-        }
-        const j = (W.k = (W.k + 1) % 3), t = 0.1 * (j + 1), ax = hx + W.u[0] * t, az = hz + W.u[1] * t;
-        W.f[j] = CamHit.cast(hx, hy, hz, ax, hy, az) < 1 ? 1 : 1 - (1 - CamHit.clip(ax, hy, az, c.x + W.u[2] * t, c.y, c.z + W.u[3] * t, cyz, -cyx, 0.3, 0.3)) * (0.8 - 0.25 * j);
-        f1 = Math.max(0.3, Math.min(f1, W.f[0], W.f[1], W.f[2]));
-      }
+      const c = camera.position, f1 = CamHit.clip(hx, hy, hz, c.x, c.y, c.z, cyz, -cyx, 0.3, 0.3);
       // 寄るのは速く(0.2秒ほど)、壁がなくなって戻るのは ゆっくり(0.4秒ほど)。どちらも、動き出しと止まりぎわは なめらかに(加速の上限 70)
       // (前は、建物の角をすぎた瞬間に、カメラが1コマで3m動いた)
       const F = s.camF || (s.camF = { a: f1, f: f1, v: 0 }), nf = Math.max(1, Math.ceil(real / 0.009));
@@ -18927,34 +18839,77 @@ void main() {
       if (f < 0.999) c.set(hx + (c.x - hx) * f, hy + (c.y - hy) * f, hz + (c.z - hz) * f);
     }
     // 回して見ているときは乗り手を、ふだんは少し先を見る
-    // 上から見下ろしている間(s.camHi)は、自分のすぐ前の足もとを見る
-    const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5) * (1 - s.camHi) + 2.2 * s.camHi;
-    // レースの「すぐ後ろ」: 止まっている・ゆっくりの間(〜5m/s)は、見る先を少し下げる(近いカメラでも、後輪の下まで画面に入る)
-    const look = (camLook || (camLook = new THREE.Vector3())).set(p.x + cyx * la, p.y + 1.2 - (rcClose ? 0.55 * Math.max(0, 1 - s.cv / 5) : 0) - 0.8 * s.camHi, p.z + cyz * la);
-    camera.fov = s.vw[4] + (rcClose ? Math.min(18, s.cv * 1.2) : Math.min(16, s.cv * 1.1));
-    if (raceOn()) {
-      // レース: 自分の自転車が、いつも画面に入るように。見る向きと「自分(腰の高さ)への向き」の角度 th が、縦の視野の半分の6割(lim)をこえたら、
-      // こえた分 r だけ自分の方へ向ける(ふつうに走っているときは、こえないので変わらない)。効き始めは、前後 0.08 の幅で なめらかに
-      const c = camera.position, ax = look.x - c.x, ay = look.y - c.y, az = look.z - c.z, al = Math.hypot(ax, ay, az) || 1;
-      const ex = p.x - c.x, ey = p.y + 0.8 - c.y, ez = p.z - c.z, el = Math.hypot(ex, ey, ez);
-      const th = Math.acos(Math.max(-1, Math.min(1, (ax * ex + ay * ey + az * ez) / (al * (el || 1))))), lim = ((camera.fov * Math.PI) / 360) * 0.6;
-      const x = th - lim, r = x < -0.08 ? 0 : x < 0.08 ? (x + 0.08) ** 2 / 0.32 : x;
-      if (el > 0.3 && r > 0) {
-        if (th > 3) look.set(p.x, p.y + 0.8, p.z);
-        else {
-          const ka = Math.sin(th - r) / Math.sin(th) / al, ke = Math.sin(r) / Math.sin(th) / el;
-          look.set(c.x + ax * ka + ex * ke, c.y + ay * ka + ey * ke, c.z + az * ka + ez * ke);
-        }
-      }
-    }
+    const la = s.vw[2] * Math.max(0, 1 - Math.abs(oy) * 1.5);
+    const look = (camLook || (camLook = new THREE.Vector3())).set(p.x + cyx * la, p.y + 1.2, p.z + cyz * la);
+    camera.fov = s.vw[4] + Math.min(16, s.cv * 1.1);
     camera.lookAt(look);
     camera.updateProjectionMatrix();
+    return chase;
+  }
+  function loop(ts) {
+    if (!running) return;
+    raf = requestAnimationFrame(loop);
+    const THREE = T();
+    const real = Pace.step(ts); // このコマで進める時間(秒)。画面の書きかえに合わせる
+    const s = sim, kart = raceOn();
+    Perf.begin();
+    if (kart) Race.tick(real); // カートのレース: 走り・アイテム・画面の文字
+    else if (!s.paused && !s.done) {
+      const n = s.speedX;
+      for (let i = 0; i < n; i++) {
+        physics(real);
+        stepDuel();
+        if (s.paused) break;
+      }
+      if (s.along >= goalLen() - 0.5) finish();
+    }
+    Perf.lap(kart ? "走り" : "対戦");
+    if (!s.paused && !s.done) {
+      if (!WD && (s.tileT = (s.tileT || 0) + real) > 1.5) (s.tileT = 0), wantTiles(s.along), Xing.sync(s.along), Roads.want(s.along), Plateau.want(s.along), G3.on() || wantPhotos(s.along);
+    }
+    // ゴールの門は、近づいて 道の幅・走る線・地面の高さが分かったら、立て直す(はじめは遠くて、まだ分かっていないことがある。すぐ手前では動かさない)
+    if (goalG && !WD && !s.done && (s.goalT = (s.goalT || 0) + real) > 1) {
+      s.goalT = 0;
+      const d = goalLen() - 8 - s.along;
+      if (d > 40 && d < 700 && goalSig() !== goalG.userData.sig) buildGoal();
+    }
+    // 走るラインの帯: 道の形が届いて変わった所を、少しずつ敷き直す
+    if (!WD && !kart) Strip.step(s.paused ? 8 : share(1.5));
+    if (!WD && photoMore && !G3.on() && (s.phT = (s.phT || 0) + real) > 0.15) (s.phT = 0), wantPhotos(s.along);
+    Perf.lap("街の予約");
+    let p, myPed = false, mySp = false;
+    if (kart) p = Race.place(real);
+    else {
+      // 道の端の人をよける(なめらかに右へ寄って、また左へ戻る)
+      s.dodge = (s.dodge || 0) + (Traffic.dodge(s.along) - (s.dodge || 0)) * Math.min(1, real * s.speedX * 3);
+      myPed = (s.auto || s.pedal) && !s.brake && !s.paused && !s.done;
+      mySp = myPed && s.sprint && s.stamina > 0.02;
+      p = placeBiker(me, s.along, s.dodge, real * s.speedX, s.v, myPed);
+      placeBiker(rival, s.rAlong, 1.1, real * s.speedX, s.rV, !s.paused);
+      if (G3.on()) rival.g.position.y = G3.rivalY();
+      me.sp = mySp;
+      // ライバルは、ゴール前500mか、ぐっと加速しているときにスプリント
+      const rvSp = !s.paused && !s.done && (route.length - s.rAlong < 500 || s.rV > s.rivalV * 1.06);
+      rival.sp = rvSp;
+      if (GB) GB.update(real * s.speedX, myPed, s.paused ? 0 : s.v, !s.paused && !s.done, s.paused ? 0 : s.rV, mySp, rvSp);
+      Mons.update(real * Math.min(4, s.speedX));
+    }
+    Perf.lap("乗り手");
+    // 異世界のコースには、車・人・電車・信号はない
+    if (!WD) Traffic.update(real * s.speedX), Trains.update(s.paused ? 0 : real * s.speedX);
+    Perf.lap("人と車");
+    const sg = WD ? null : Signals.update(s.along, s.t);
+    Perf.lap("信号");
+    if (!kart && sg && sg.name && !s.done && sg.along - s.along < 70 && sg.along - s.along > 40 && sg.bannered !== true) (sg.bannered = true), banner(sg.name.replace(/交差点$/, "") + " 交差点", 2.2);
+    if (!kart && s.waiting && !s.wasWaiting) banner("信号待ち", 1.6);
+    s.wasWaiting = s.waiting;
+    if (G3.on() && popU.uG3.value) popU.uG3.value.set(p.x, p.z, 585, 670);
+    let nf = false; // カメラと自分の間に入った選手を透かす
+    if (kart) Race.camera(real, p), (nf = Race.chase());
+    else nf = duelCamera(real, p);
     if (!WD) signFx(real); // 目印の看板が画面の上で重ならないように(カメラを決めたあと)
-    // レース・モード: ほかの選手・カプセル・ブーストレーン・アイテムの見た目と表示(ダッシュ中は視野を広げる)
-    if (raceOn()) Race.frame(real, p);
-    // ライバルを抜き去ったときの演出(js/overtake.js)。カメラを決めたあと・描く前に
-    if (typeof Overtake !== "undefined") Overtake.frame(real, p, otCtx);
-    rideAudio(real, p, myPed, mySp);
+    if (kart) Race.draw(real, p); // アイテム・火花・ジャンプ台など
+    else rideAudio(real, p, myPed, mySp);
     if (WD) World.update(real, p, camera); // 溶岩の流れ・火の玉(カメラの場所が決まったあとに)
     else updateGround(p), Land.update(p);
     popU.uPopT.value = Pace.now() / 1000;
@@ -18991,7 +18946,7 @@ void main() {
     // ストリートビューのときは、3Dの街は描かない(下に隠れて見えないので、その分軽くする)
     if (!WD && SV.showing()) {
       svRender(p);
-      if ((s.hudT = (s.hudT || 0) + real) > 0.12) (s.hudT = 0), hud();
+      showHud(real);
       if ((s.perfT = (s.perfT || 0) + real) > 1) (s.perfT = 0), perfHud();
       return;
     }
@@ -19002,20 +18957,26 @@ void main() {
     Perf.lap("Google3D");
     Res.apply();
     // 走り出す前(待っている間・スタートの合図の間): まだ描いていない物の、描く準備を先に済ませる
-    if (s.paused || (raceOn() && Race.waiting())) Warm.step(20);
+    if (s.paused || (kart && Race.held())) Warm.step(20);
+    else if (kart && Race.waiting()) Warm.step(4);
+    // 読みこみの画面が全体をおおっている間は、下の街をほとんど描かない(その分、街を作る仕事を進める)
+    if (kart && Race.cover()) {
+      Perf.loopMs = performance.now() - Perf.t0;
+      return;
+    }
     Refl.update(p, s.frameN);
     lampsUpdate(real, camera);
     Perf.lap("映り込み");
     // 影は数コマに1回だけ作り直す(上の shadowNow と同じコマ)
-    if (renderer.shadowMap.enabled) (renderer.shadowMap.autoUpdate = false), (renderer.shadowMap.needsUpdate = shadowNow);
+    if (renderer.shadowMap.enabled) (renderer.shadowMap.autoUpdate = false), (renderer.shadowMap.needsUpdate = shadowNow || (kart && Race.held()));
     // 見せ場(Cinema)が全画面をおおっている間は、下に隠れた3Dの街を描かない(その分、演出がなめらかに動く)
     const cineOn = typeof Cinema !== "undefined" && Cinema.busy();
     // きれいな絵づくり(js/post.js)が入っているときは、街をいったん別の絵に描いて、陰・にじみ・色の仕上げをかけてから画面に出す
     const post = !cineOn && typeof Post !== "undefined" && Post.begin();
     try {
       if (!cineOn) {
-        // レースの後ろからの視点: カメラと自分の間に入った選手を透かす(CpuBike.nearFade。写真を重ねて描くとき PV も同じ)。描き終えたら戻す
-        const nf = raceOn() && !isFP(viewMode) && (vm === "close" || vm === "near") && me && me.g;
+        // うしろからの視点: カメラと自分の間に入った選手を透かす(CpuBike.nearFade。写真を重ねて描くとき PV も同じ)。描き終えたら戻す
+        nf = nf && me && me.g;
         CpuBike.nearFade(nf ? camera : null, nf ? me.g.position : null);
         try {
           if (!(!WD && PV.render(p, s, real))) renderer.render(scene, camera);
@@ -19028,8 +18989,8 @@ void main() {
     }
     Warm.keep();
     Perf.lap("描く");
-    Res.step(real, s.paused || (raceOn() && Race.waiting()));
-    if ((s.hudT = (s.hudT || 0) + real) > 0.12) (s.hudT = 0), hud();
+    Res.step(real, s.paused || (kart && Race.waiting()));
+    showHud(real);
     Perf.lap("表示");
     Perf.loopMs = performance.now() - Perf.t0;
     if ((s.perfT = (s.perfT || 0) + real) > 1) (s.perfT = 0), perfHud();
@@ -19041,7 +19002,7 @@ void main() {
     const THREE = T();
     if (!svLayered) {
       svLayered = true;
-      for (const b of [me, rival]) b.g.traverse((o) => o.layers.enable(1));
+      for (const g of raceOn() ? Race.objs() : [me.g, rival.g]) g.traverse((o) => o.layers.enable(1));
     }
     const h = (SV.heading() * Math.PI) / 180, dx = Math.sin(h), dz = -Math.cos(h); // 北=0・東=90
     camera.position.set(p.x - dx * 5.5, p.y + 2.4, p.z - dz * 5.5);
@@ -19061,7 +19022,16 @@ void main() {
     scene.environment = env;
     sim.camPos = null; // 3Dの街に戻ったとき、カメラを置き直す
   }
-  // 性能の表示(左上のパネルの「性能を表示」)。カクつくときに、何が重いかを見る
+  // 画面の文字。カートのレースでは js/kart/street.js が出すので、ここは いまいる場所の名前と、Google の出どころの表示だけ
+  function showHud(real) {
+    const s = sim, kart = raceOn();
+    if ((s.hudT = (s.hudT || 0) + real) < (kart ? 0.7 : 0.12)) return;
+    s.hudT = 0;
+    if (!kart) return hud();
+    whereAmI();
+    if (G3.on()) $("ct-gm-cred").textContent = G3.credits();
+  }
+  // 性能の表示。カクつくときに、何が重いかを見る
   function perfHud() {
     const el = $("ct-perf");
     if (!el || el.hidden) return;
@@ -19071,13 +19041,9 @@ void main() {
     if ((Perf.resetT = (Perf.resetT || 0) + 1) >= 10) (Perf.resetT = 0), (Perf.max = {}), (Perf.sum = {}), (Perf.n = 0);
   }
 
-  // 走る音(js/rideaudio.js)へ、今の走りを1秒に約20回だけ渡す。近くの車は、近い順に3台まで
-  let raT = 0;
+  // 近くの車(近い順に3台まで)・踏切の警報機・電車の音の場所
   const raCars = [];
-  function rideAudio(real, p, ped, sp) {
-    if (typeof RideAudio === "undefined" || !RideAudio.on() || (raT += real) < 0.05) return;
-    raT = 0;
-    const s = sim;
+  function nearSound(p) {
     raCars.length = 0;
     const tl = Math.hypot(p.tx, p.tz) || 1, fx = p.tx / tl, fz = p.tz / tl;
     for (const e of Traffic.list()) {
@@ -19088,11 +19054,18 @@ void main() {
     }
     raCars.sort((a, b) => a.d - b.d);
     if (raCars.length > 3) raCars.length = 3;
+    const ts = Trains.sound(p.x, p.z, fx, fz, 0.2, Math.max(1, sim.speedX));
+    return { cars: raCars, xing: ts.xing, train: ts.train };
+  }
+  // 走る音(js/rideaudio.js)へ、今の走りを1秒に約20回だけ渡す(デュエル)
+  let raT = 0;
+  function rideAudio(real, p, ped, sp) {
+    if (typeof RideAudio === "undefined" || !RideAudio.on() || (raT += real) < 0.05) return;
+    raT = 0;
+    const s = sim;
     // 脚を止めている: こいでいない・ブレーキ中・速い下りで脚を止めた(乗り手の脚の回り方を見る)
     const legs = ped && !(me && me.dyn && me.dyn.cad < 1);
-    // 踏切の警報機の音と、電車の音(いちばん近いものだけ)
-    const ts = Trains.sound(p.x, p.z, fx, fz, 0.2, Math.max(1, s.speedX));
-    RideAudio.update({ v: s.v, ped: legs, sprint: sp, paused: s.paused || s.done, tod: timeMode, fast: s.speedX > 2, cars: raCars, xing: ts.xing, train: ts.train });
+    RideAudio.update({ v: s.v, ped: legs, sprint: sp, paused: s.paused || s.done, tod: timeMode, fast: s.speedX > 2, ...nearSound(p) });
   }
 
   function finish() {
@@ -19100,17 +19073,9 @@ void main() {
     s.done = true;
     const v = Battle.verdict(Battle.state(s.ride));
     const first = s.along >= s.rAlong;
-    const rc = raceOn() ? Race.result() : null; // レースの順位表
     const m = Math.floor(s.t / 60), sec = Math.floor(s.t % 60);
-    // レースは、順位とタイムの大きな文字を js/race.js が出す(Race.result の shout)。こちらの文字は、スタートの合図の前の時間も数えていて タイムが食い違うので 出さない
-    if (!rc) banner(`ゴール ${m}分${sec}秒`, 4);
+    banner(`ゴール ${m}分${sec}秒`, 4);
     $("ct-result").hidden = false;
-    // レース: 順位・順位表・自分の走りの数は js/race.js が作る(rc.html)。街のデュエル用の文(ライバルより先に・ライドの得点)は出さない
-    $("ct-result").classList.toggle("rc-ron", !!rc);
-    if (rc)
-      $("ct-result").innerHTML = `<div class="ct-res-box rc-rbox">${rc.html}
-      <div class="rc-rbtn"><button class="btn start" id="ct-again">もう一度</button><a class="btn sub" href="race.html">コース・バイクを選び直す</a><a class="btn sub" href="index.html">アプリに戻る</a></div></div>`;
-    else
       $("ct-result").innerHTML = `<div class="ct-res-box">
       <small>GOAL</small>
       <h2>${v.winner === "you" ? "デュエルに勝利" : v.winner === "opp" ? "デュエルに敗北" : "デュエルは引き分け"}</h2>
@@ -19118,11 +19083,10 @@ void main() {
       <p>LP ${v.you} − ${v.opp}(${v.wins}勝 ${v.losses}敗 / ${v.turns}ターン)</p>
       <p>ライドの得点 ${Traffic.score().toLocaleString()} ・ 抜いた人 ${Traffic.passed()}</p>
       <button class="btn start" id="ct-again">もう一度</button> <a class="btn sub" href="index.html">アプリに戻る</a></div>`;
-    // レースは、同じコースでスタートの列からやり直す(ページを読み直さない)。デュエルは、これまでどおり読み直す
-    $("ct-again").onclick = () => (rc ? Race.restart() : location.reload());
+    $("ct-again").onclick = () => location.reload();
     Bgm.stop();
     rideSound(false);
-    say(rc ? (rc.dnf ? "途中で脱落か。次は最後まで残るぜ" : rc.rank === 1 ? "優勝だ。最高のレースだったぜ" : `${rc.rank}位でゴール。次はもっと上を狙う`) : v.winner === "you" ? "俺の勝ちだ。いいライディングだったぜ" : "次は必ず追い抜く");
+    say(v.winner === "you" ? "俺の勝ちだ。いいライディングだったぜ" : "次は必ず追い抜く");
   }
 
   // ---------- はじめの画面 ----------
@@ -19145,13 +19109,20 @@ void main() {
   async function begin() {
     const list = placeOptions();
     const from = list[+$("ct-from").value], to = list[+$("ct-to").value];
-    const msg = $("ct-msg");
+    // カートのレース: 読みこみの画面と音は js/kart/street.js。道のりを調べるのと並べて用意する
+    const kart = RACE_PAGE, boot = kart ? Race.load() : null;
+    const tell = (t) => (kart ? Race.msg(t) : ($("ct-msg").textContent = t));
+    const fail = (t) => {
+      $("ct-go").disabled = false;
+      kart ? Race.fail(t) : ($("ct-msg").textContent = t);
+    };
     // 異世界のコース(js/world.js): 地図のルートのかわりに、作り物のコースを走る(場所は選ばない。通信もしない)
     const wd = typeof World !== "undefined" ? World.begin() : null;
     WD = !!wd;
-    if (!wd && (!from || !to || (from.lat === to.lat && from.lon === to.lon))) return (msg.textContent = "出発と目的地を別の場所にしてください");
+    if (!wd && (!from || !to || (from.lat === to.lat && from.lon === to.lon))) return fail("出発と目的地が同じです。別の場所を選んでください");
     $("ct-go").disabled = true;
-    msg.textContent = wd ? "コースを作っています…" : "ルートを調べています…";
+    if (kart) $("ct-setup").hidden = true;
+    tell(wd ? "コースを作っています…" : "道のりを調べています…");
     try {
       if (wd) {
         makeRoute(wd.points);
@@ -19176,31 +19147,39 @@ void main() {
         } catch (e) {}
       }
       makeRoute(pts);
-      msg.textContent = "坂(標高)を調べています…";
+      tell("坂(標高)を調べています…");
       try {
         await Terrain.prepare();
-        msg.textContent = "立体交差を調べています…";
+        tell("立体交差を調べています…");
         await Xing.prepare();
-        msg.textContent = "信号を調べています…";
+        tell("信号を調べています…");
         await Signals.prepare();
       } catch (e) {}
       }
     } catch (e) {
-      $("ct-go").disabled = false;
       if (wd) console.error(e);
-      return (msg.textContent = wd ? "コースを作れませんでした。もう一度お試しください" : "ルートを取れませんでした。通信を確かめて、もう一度お試しください");
+      return fail(wd ? "コースを作れませんでした。もう一度お試しください" : "道のりを取れませんでした。通信を確かめて、もう一度お試しください");
     }
-    // 音は、押したとき(ここ)に準備しないと鳴らせない
-    try {
-      if (typeof Cinema !== "undefined") Cinema.unlock();
-      if (typeof AIVoice !== "undefined") AIVoice.unlock();
-    } catch (e) {}
-    if ($("ct-bgm").checked) Bgm.start(), rideSound(true);
-    $("ct-setup").hidden = true;
-    $("ct-hud").hidden = false;
+    if (kart) {
+      try {
+        await boot;
+      } catch (e) {
+        console.error(e);
+        return fail("ゲームの部品を読めませんでした。通信を確かめて、もう一度お試しください");
+      }
+    } else {
+      // 音は、押したとき(ここ)に準備しないと鳴らせない
+      try {
+        if (typeof Cinema !== "undefined") Cinema.unlock();
+        if (typeof AIVoice !== "undefined") AIVoice.unlock();
+      } catch (e) {}
+      if ($("ct-bgm").checked) Bgm.start(), rideSound(true);
+      $("ct-hud").hidden = false;
+    }
+    if (!kart) $("ct-setup").hidden = true;
     init3D();
     if (!wd) G3.setKey($("ct-gkey").value);
-    start({ rivalKmh: +$("ct-rival").value, auto: $("ct-auto0").checked, race: !!($("ct-race0") && $("ct-race0").checked) });
+    start(kart ? { race: true } : { rivalKmh: +$("ct-rival").value, auto: $("ct-auto0").checked });
     if (wd) worldHud();
     else {
       $("ct-google").checked = $("ct-google0").checked;
@@ -19209,7 +19188,7 @@ void main() {
       if ($("ct-google0").checked && !sv0) G3.set(true).then(syncGoogle);
       if (sv0 && setSVfn) (starting = true), setSVfn(true);
     }
-    $("ct-auto").checked = sim.auto;
+    if (!kart) $("ct-auto").checked = sim.auto;
   }
   // 異世界のコース: 実際の街だけに関わる切りかえ(航空写真・実物の建物・Googleの3D・写真の街・ストリートビュー・時間帯)と、地図の出どころの表示を隠す。
   // 設定そのもの(チェックの入り切り・保存した値)は変えない。実際の街を走るときは、今までどおり
@@ -19219,9 +19198,9 @@ void main() {
       if (lb) lb.hidden = true;
     }
     if (PV.on()) PV.set(false);
-    const osm = document.querySelector("#ct-hud .ct-osm");
+    const osm = document.querySelector(".ct-osm");
     if (osm) osm.hidden = true;
-    $("ct-hud").classList.add("world");
+    if ($("ct-hud")) $("ct-hud").classList.add("world");
   }
   function bind() {
     // 出発・目的地の選択肢。前回選んだもの(なければ 出発=自宅か荻窪駅、目的地=池袋駅)
@@ -19253,8 +19232,18 @@ void main() {
       const via = (to && to.via && to.via.length ? to.via : ((from && from.via) || []).slice().reverse()) || [];
       el.innerHTML = via.length ? `経由地: ${via.map((v) => esc(v.name)).join(" → ")}` : `経由地: なし <a href="index.html">(走る画面の 設定 → 目的地 →「経由地」で登録できます)</a>`;
     };
-    $("ct-from").onchange = $("ct-to").onchange = () => (saveLast(), showVia());
-    showVia();
+    const showDist = () => {
+      const el = $("rm-dist"), L = placeOptions(), A = L[+$("ct-from").value], B = L[+$("ct-to").value];
+      if (!el || !A || !B) return;
+      el.textContent = A === B ? "出発と目的地が同じです" : `まっすぐ測って約 ${Math.hypot((B.lat - A.lat) * 110.54, (B.lon - A.lon) * 111.32 * Math.cos((A.lat * Math.PI) / 180)).toFixed(1)}km(走る道は、もう少し長くなります)`;
+    };
+    $("ct-from").onchange = $("ct-to").onchange = () => (saveLast(), showVia(), showDist());
+    if ($("rm-swap"))
+      $("rm-swap").onclick = () => {
+        const a = $("ct-from").value;
+        ($("ct-from").value = $("ct-to").value), ($("ct-to").value = a), $("ct-from").onchange();
+      };
+    showVia(), showDist();
     // 自宅の登録: 住所を国土地理院の住所検索で緯度経度にして、この端末に保存
     const hm = homeOf();
     $("ct-home-now").textContent = hm ? `登録済み: ${hm.label || ""}` : "未登録";
@@ -19277,39 +19266,7 @@ void main() {
       }
     };
     $("ct-go").onclick = () => (saveLast(), begin());
-    const hold = (id, key) => {
-      const el = $(id);
-      const on = (e) => (e.preventDefault(), sim && (sim[key] = true));
-      const off = () => sim && (sim[key] = false);
-      el.addEventListener("pointerdown", on);
-      for (const ev of ["pointerup", "pointerleave", "pointercancel"]) el.addEventListener(ev, off);
-    };
-    hold("ct-pedal", "pedal");
-    hold("ct-brake", "brake");
-    hold("ct-sprint", "sprint");
-    $("ct-sprint").addEventListener("pointerdown", () => sim && (sim.pedal = true));
-    $("ct-sprint").addEventListener("pointerup", () => sim && (sim.pedal = false));
-    $("ct-auto").onchange = (e) => sim && (sim.auto = e.target.checked);
-    $("ct-x").onchange = (e) => sim && (sim.speedX = +e.target.value);
-    $("ct-bgm").onchange = (e) => (e.target.checked ? Bgm.start() : Bgm.stop(), rideSound(e.target.checked));
-    // 曲: おまかせ / 曲の名前 / 順番に(選んだものは、この端末に覚えておく)
-    if ($("ct-bgm-sel")) {
-      const sel = $("ct-bgm-sel"), seq = sel.querySelector('option[value="seq"]');
-      for (const t of Bgm.tracks()) {
-        const op = document.createElement("option");
-        op.value = t.id;
-        op.textContent = t.name;
-        sel.insertBefore(op, seq);
-      }
-      sel.value = Bgm.choice();
-      sel.onchange = (e) => Bgm.select(e.target.value);
-    }
-    miniPointers();
-    $("ct-mz-in").onclick = () => miniZoom(0.6);
-    $("ct-mz-out").onclick = () => miniZoom(-0.6);
-    $("ct-mz-all").onclick = () => ((miniFit = !miniFit), miniRecenter());
-    $("ct-mz-big").onclick = () => ((miniBig = !miniBig), miniApply());
-    $("ct-mz-me").onclick = miniRecenter;
+    if (!RACE_PAGE) bindDuel();
     $("ct-tod").value = timeMode;
     $("ct-tod").onchange = (e) => sim && setTime(e.target.value);
     const gk = $("ct-gkey");
@@ -19429,6 +19386,17 @@ void main() {
       $("ct-pretty").checked = Pretty.on();
       $("ct-pretty").onchange = (e) => Pretty.set(e.target.checked);
     }
+    // 速さのぶれ(js/post.js)を出すか。はじめは出す
+    if ($("ct-mblur")) {
+      try {
+        $("ct-mblur").checked = localStorage.getItem("city_race_mblur") !== "0";
+      } catch (e) {}
+      $("ct-mblur").onchange = (e) => {
+        try {
+          localStorage.setItem("city_race_mblur", e.target.checked ? "1" : "0");
+        } catch (err) {}
+      };
+    }
     // すっきり表示: カードや記録の表示を隠して、景色を広く見る
     if ($("ct-clean")) {
       let cl = false;
@@ -19491,7 +19459,49 @@ void main() {
         show();
       };
     }
-    // キー: こぐ = Space・↑・W、ブレーキ = ↓・S、スプリント = Shift(レースの左右とアイテムは js/race.js、操作の説明は js/keyguide.js)
+    // カートのレース: コースを選んで来たときは、そのまま始める(道のりなどを選びたいときは street.html?setup)
+    if (RACE_PAGE) {
+      const set = new URLSearchParams(location.search).has("setup");
+      $("ct-setup").hidden = !set;
+      if (!set) begin();
+    }
+  }
+  // デュエルの操作: 画面のボタン・地図・キー
+  function bindDuel() {
+    const hold = (id, key) => {
+      const el = $(id);
+      const on = (e) => (e.preventDefault(), sim && (sim[key] = true));
+      const off = () => sim && (sim[key] = false);
+      el.addEventListener("pointerdown", on);
+      for (const ev of ["pointerup", "pointerleave", "pointercancel"]) el.addEventListener(ev, off);
+    };
+    hold("ct-pedal", "pedal");
+    hold("ct-brake", "brake");
+    hold("ct-sprint", "sprint");
+    $("ct-sprint").addEventListener("pointerdown", () => sim && (sim.pedal = true));
+    $("ct-sprint").addEventListener("pointerup", () => sim && (sim.pedal = false));
+    $("ct-auto").onchange = (e) => sim && (sim.auto = e.target.checked);
+    $("ct-x").onchange = (e) => sim && (sim.speedX = +e.target.value);
+    $("ct-bgm").onchange = (e) => (e.target.checked ? Bgm.start() : Bgm.stop(), rideSound(e.target.checked));
+    // 曲: おまかせ / 曲の名前 / 順番に(選んだものは、この端末に覚えておく)
+    if ($("ct-bgm-sel")) {
+      const sel = $("ct-bgm-sel"), seq = sel.querySelector('option[value="seq"]');
+      for (const t of Bgm.tracks()) {
+        const op = document.createElement("option");
+        op.value = t.id;
+        op.textContent = t.name;
+        sel.insertBefore(op, seq);
+      }
+      sel.value = Bgm.choice();
+      sel.onchange = (e) => Bgm.select(e.target.value);
+    }
+    miniPointers();
+    $("ct-mz-in").onclick = () => miniZoom(0.6);
+    $("ct-mz-out").onclick = () => miniZoom(-0.6);
+    $("ct-mz-all").onclick = () => ((miniFit = !miniFit), miniRecenter());
+    $("ct-mz-big").onclick = () => ((miniBig = !miniBig), miniApply());
+    $("ct-mz-me").onclick = miniRecenter;
+    // キー: こぐ = Space・↑・W、ブレーキ = ↓・S、スプリント = Shift
     const keys = { " ": "pedal", ArrowUp: "pedal", w: "pedal", W: "pedal", ArrowDown: "brake", s: "brake", S: "brake", Shift: "sprint" };
     window.addEventListener("keydown", (e) => {
       if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== "checkbox") return;
@@ -19503,5 +19513,5 @@ void main() {
   }
 
   if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", bind), Rate.measure();
-  return { at, turnAhead, readTile, menuBike, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Kit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate, Pace, Warm, Refl, Res, nearStat, nearOK }), ride: (a) => Roads.ride(a) };
+  return { at, lane, turnAhead, readTile, places: () => placeOptions(), _H: (x, z) => H(x, z), _state: () => ({ RideAudio: typeof RideAudio !== "undefined" ? RideAudio : null, CamHit, Kit, Curb, Yard, Crowd, Xing, Terrain, PV, Shops, Mons, G3, popU, clipU, sim, route, tiles, failed, camera, Plateau, Roads, scene, me, rival, CpuBike, Traffic, Trains, Signals, renderer, Perf, Saved, Rate, Pace, Warm, Refl, Res, nearStat, nearOK }), ride: (a) => Roads.ride(a) };
 })();

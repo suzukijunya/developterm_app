@@ -37,6 +37,8 @@ struct Scene {
   F view[64], hud[64], rc[NR][16];
   F t = 0;
   V3 pn{0, 1, 0}; F open_ = 1; bool warm = false;
+  bool bikes = true;        // 選手と自転車も、こちらの部品で描くか(本物の街とマグマでは、画面側のモデルに置き場所だけを渡す)
+  F body[NR][28] = {};      // 選手ごとの、体の行列(12)と、姿勢の値
   void initCrowd(const Track& t, const std::vector<F>& c);
   void frame(Sim& S, F dt);
   void bike(Sim& S, int i, F dt);

@@ -14,7 +14,7 @@ void Sim::start(Track* tr, int c, int lp, int bike, int look, int seed, int grid
   aiBase = c == 0 ? .912f : c == 1 ? .926f : .984f;
   for (Ent& e : E) e = Ent();
   for (Part& q : P) q.life = 0;
-  time = -99, race = 0, phase = 0, phT = 0, warn = 0, flash = 0, thunder = rng.r(9, 20), cam = Cam(), in = Input();
+  time = -99, race = 0, phase = 0, phT = 0, nmv = 0, warn = 0, flash = 0, thunder = rng.r(9, 20), cam = Cam(), in = Input();
   static const F SK[NR - 1] = {0, .007f, .016f, .028f, .042f, .058f, .076f}; // 腕の差(いちばん下の人は約8%遅い)
   int used = 1 << look, sk[NR];
   for (int i = 0; i < NR; i++) sk[i] = i - 1;
@@ -32,19 +32,21 @@ void Sim::start(Track* tr, int c, int lp, int bike, int look, int seed, int grid
     // 並ぶ順: grid 番目に自分
     int g = i == 0 ? grid : i <= grid ? i - 1 : i;
     F row = (F)(g / 2) * 3.6f + (g & 1) * 1.8f + 2.0f, d = (g & 1) ? 1.7f : -1.7f;
-    r.s = t->wrapS(t->startS - row), r.d = d, r.p = t->pos(r.s, r.d), r.dir = t->yawAt(r.s), r.prog = -row;
+    r.s = t->wrapS(t->startS - row);
+    if (!t->loop) d = clampf(d, Track::lo(t->at(r.s), .8f), Track::hi(t->at(r.s), .8f));
+    r.d = d, r.p = t->pos(r.s, r.d), r.dir = t->yawAt(r.s), r.prog = -row;
     r.idx = t->wrap((int)(r.s / t->ds)), r.safeS = r.s;
     r.skill = i ? 1 - SK[sk[i]] : 1, r.laneO = rng.r(-1.6f, 1.6f), r.lane = d, r.rank = g;
     r.gasFrom = r.ai ? rng.r(-2.0f, .1f) : 99;
     order[g] = i;
   }
-  for (Spot& b : t->boxes) b.t = 0;
-  for (Spot& b : t->coins) b.t = 0;
+  for (Spot& b : t->boxes) b.t = b.s < -1e5f ? 1e9f : 0;
+  for (Spot& b : t->coins) b.t = b.s < -1e5f ? 1e9f : 0;
 }
 
 F Sim::topOf(const Racer& r) const {
   F k = topBase * BIKES[r.bike].top * (1 + .006f * std::min(10, r.coins));
-  if (r.ai) k *= aiBase * r.skill * r.aiMul;
+  if (r.ai) k *= aiBase * r.skill * r.aiMul * t->aiK;
   return k;
 }
 
@@ -77,7 +79,8 @@ void Sim::rescue(Racer& r) {
     else if (in_) { s = r.safeS + k * t->ds + 4; break; }
     else if (k > 32) break;
   }
-  r.s = t->wrapS(s), r.d = clampf(r.d, -2, 2), r.p = t->pos(r.s, r.d, 2.2f), r.dir = t->yawAt(r.s), r.idx = t->wrap((int)(r.s / t->ds + .5f));
+  F w = t->loop ? 2.f : std::min(2.f, std::max(.3f, t->at(s).hw - .7f));
+  r.s = t->wrapS(s), r.d = clampf(r.d, -w, w), r.p = t->pos(r.s, r.d, 2.2f), r.dir = t->yawAt(r.s), r.idx = t->wrap((int)(r.s / t->ds + .5f));
   r.v = 0, r.vy = 0, r.kick = V3(), r.air = true, r.airT = 0, r.glide = false, r.dd = 0, r.charge = 0, r.boostT = 0, r.body = 0, r.lean = 0, r.trick = 0, r.state = RS_RUN, r.inv = 2.0f;
   event(EV_RESCUE, r.id, r.p);
 }
@@ -128,6 +131,7 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
   F st = clampf(q.steer, -1, 1);
   if (assist && !r.ai && run && !r.air) { // ハンドルの助け: 壁に当たりそうなら、道の向きへもどす
     F T_ = .55f, a = wrapA(r.dir - t->yawAt(r.s)), nd = r.d - std::sin(a) * r.v * T_, lim = t->at(r.s).hw - .6f;
+    if (!t->loop) lim = std::max(.6f, nd > 0 ? Track::hi(t->at(r.s), .5f) : -Track::lo(t->at(r.s), .5f));
     F k = t->at(r.s + r.v * T_).k * r.v; // 道の曲がり(右が +)
     F need = smooth(lim - 2.0f, lim + .6f, std::fabs(nd));
     if (need > 0 && nd * -std::sin(a) >= -.5f) st = mix(st, clampf((nd > 0 ? -1.f : 1.f) + k * .5f, -1, 1), need * .9f);
@@ -167,6 +171,7 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
   F sf = smooth(0, 7, sp) * mix(1.f, .86f, sat((sp - 14) / 18)), w; // 速いほど、少し曲がりにくい
   if (r.dd) w = r.dd * (1.17f + .70f * r.st * r.dd) * B.drift * mix(.75f, 1.f, sat(sp / 18));
   else w = r.st * 1.42f * B.turn * sf;
+  if (!t->loop && !r.air) w *= tightAt(r.s);
   if (r.air) w *= r.glide ? .8f : r.dd ? .8f : .45f;
   if (r.off && r.boostT <= 0 && r.star <= 0) w *= .92f;
   if (r.v < -.1f) w = -w;
@@ -198,10 +203,13 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
   } else if (run) {
     r.v = r.v > lim ? damp(r.v, lim, 1.7f, h) : approach(r.v, 0, (r.air ? .5f : 4.2f) * h);
   }
-  if (brk && !dash) {
+  if (brk && dash) { if (!t->loop) r.v = std::max(0.f, r.v - 13 * h); }
+  else if (brk) {
     if (r.v > .3f) r.v = std::max(0.f, r.v - 24 * h);
     else if (!gas) r.v = std::max(-5.5f, r.v - 7 * h);
   }
+  // 街の直角の角: 曲がりきれない速さのときは、手前で少し落とす
+  if (!t->loop && !r.ai && run && !r.air && r.train <= 0) { F c = cornerV(r.s, 1.66f * B.drift, 22) * 1.12f; if (r.v > c) r.v = std::max(c, r.v - 27 * h); }
   // 前の人の後ろにつく(風よけ)
   if (run && !r.air && r.v > top * .72f && r.train <= 0) {
     bool in_ = false;
@@ -238,6 +246,7 @@ void Sim::ground(Racer& r, F h) {
   int i; F ss, d;
   t->locate(r.p, r.idx, 7, i, ss, d);
   r.idx = i, r.s = ss, r.d = d;
+  if (nmv) movers(r, h);
   walls(r, h);
   F ds = t->diff(s0, r.s);
   if (std::fabs(ds) < 12) r.prog += ds;
@@ -246,7 +255,17 @@ void Sim::ground(Racer& r, F h) {
   Ground g = t->ground(r.p + V3(0, .5f, 0), r.idx);
   // 切れ目や道の外では、足もとが遠い → 落ちる
   bool pit = !g.road && (e.fl & (FL_GAP | FL_BRIDGE));
-  if (r.air) {
+  if (!t->loop && (e.fl & FL_GAP)) { // 行って終わりのコースの大ジャンプ: 道の点の高さが、飛ぶ線そのもの(だれも落ちない)
+    F y = t->baseY(r.s, r.d);
+    if (!r.leap) r.leap = true, r.air = r.glide = true, r.airT = 0, r.rampT = 0, r.rampKind = 2, r.vy = 0, r.lift = std::max(0.f, r.p.y - y), r.liftV = 1.6f, event(EV_GLIDE, r.id, r.p);
+    r.airT += h, r.liftV -= 3.2f * h, r.lift = std::max(0.f, r.lift + r.liftV * h);
+    if (r.trick) r.trickT += h;
+    if (r.trickW > 0 && !r.trick && r.airT < .3f) r.trick = std::fabs(r.st) > .4f ? (r.st > 0 ? 2 : 1) : 4, r.trickT = 0, r.trickW = 0, event(EV_TRICK, r.id, r.p, r.trick);
+    if (r.state == RS_RUN) r.v = damp(r.v, std::max(topBase * 1.12f, std::min(r.v, topBase * 1.4f)), 1.6f, h);
+    F y1 = y + r.lift;
+    r.vy = damp(r.vy, clampf((y1 - r.p.y) / h, -14, 14), 30, h), r.p.y = y1;
+  } else if (r.air) {
+    r.leap = false;
     r.airT += h;
     F gv = GRAV;
     if (r.glide) gv = r.vy > 0 ? 12.f : 6.4f;
@@ -267,7 +286,7 @@ void Sim::ground(Racer& r, F h) {
       r.trick = 0, r.glide = false, r.airT = 0;
     }
     if (pit && r.p.y < e.p.y - 5.5f && r.state != RS_FALL) r.state = RS_FALL, r.stT = 0, event(EV_FALL, r.id, r.p);
-    if (r.p.y < -14) r.state = RS_FALL, r.stT = 0;
+    if (r.p.y < (t->loop ? 0.f : e.p.y) - 14) r.state = RS_FALL, r.stT = 0;
   } else {
     F sl = 0; int kd = 0;
     bool onRamp = t->rampH(r.s, r.d, &sl, &kd) > 0;
@@ -313,11 +332,11 @@ void Sim::walls(Racer& r, F h) {
       }
   }
   bool wl = e.fl & FL_WALL_L, wr = e.fl & FL_WALL_R;
-  F lim = r.d > 0 ? (wr ? e.hw + e.mr - R_ : 1e9f) : (wl ? e.hw + e.ml - R_ : 1e9f);
-  if (std::fabs(r.d) <= lim) return;
-  F sd = r.d > 0 ? 1.f : -1.f, over = std::fabs(r.d) - lim, rl = std::sqrt(e.r.x * e.r.x + e.r.z * e.r.z);
+  F lo = wl ? Track::lo(e, R_) : -1e9f, hi = wr ? Track::hi(e, R_) : 1e9f;
+  if (r.d >= lo && r.d <= hi) return;
+  F sd = r.d > hi ? 1.f : -1.f, over = sd > 0 ? r.d - hi : lo - r.d, rl = std::sqrt(e.r.x * e.r.x + e.r.z * e.r.z);
   V3 rt(e.r.x / rl, 0, e.r.z / rl);
-  r.p -= rt * (sd * over), r.d = sd * lim;
+  r.p -= rt * (sd * over), r.d = sd > 0 ? hi : lo;
   V3 vel = fwdOf(r.dir) * r.v + rightOf(r.dir) * r.slide + r.kick;
   F vn = dot(vel, rt) * sd; // 壁へ向かう速さ
   if (vn <= 0) return;
@@ -399,6 +418,7 @@ void Sim::step(F D) {
     if (phT > 9.0f || (phT > .6f && (in.btn & (B_GAS | B_ITEM | B_DRIFT)))) phase = 1, phT = 0, time = -4.0f, cam.init = false;
   }
   for (int k = 0; k < n; k++) {
+    for (int i = 0; i < nmv; i++) mv[i].s += mv[i].v * h;
     if (phase >= 1) {
       F t0 = time;
       time += h;
@@ -421,7 +441,7 @@ void Sim::step(F D) {
       pairs(h), ents(h), ranks();
       // 周回とゴール
       for (Racer& r : R) {
-        int lp = (int)std::floor(r.prog / t->len);
+        int lp = (int)std::floor(r.prog / t->lapLen());
         if (lp > r.lap && !r.fin && r.prog > 0) {
           F lt = race - r.lapT0;
           if (r.lap < 8) r.lapTimes[r.lap] = lt;
@@ -447,6 +467,6 @@ void Sim::step(F D) {
   }
   // 遠くの稲光
   thunder -= D, flash = std::max(0.f, flash - D * 2.6f);
-  if (thunder < 0) thunder = rng.r(11, 26), flash = rng.r(.5f, 1.f), event(EV_THUNDER, -1, R[0].p, 0, 0, flash);
+  if (thunder < 0 && !t->dry) thunder = rng.r(11, 26), flash = rng.r(.5f, 1.f), event(EV_THUNDER, -1, R[0].p, 0, 0, flash);
   camera(D);
 }

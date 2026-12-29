@@ -54,6 +54,8 @@ html, body { margin: 0; height: 100%; background: #05060b; overflow: hidden; col
 .tr { right: calc(var(--u) * 2.4 + var(--sr)); top: calc(var(--u) * 1.6 + var(--st)); text-align: right; }
 .tm { font-size: calc(var(--u) * 2.7); line-height: 1.15; }
 .lt { font-size: calc(var(--u) * 1.3); line-height: 1.5; opacity: .92; min-height: 1.5em; }
+.wh { margin: calc(var(--u) * .3) 0 0 auto; max-width: calc(var(--u) * 28); font: 700 calc(var(--u) * 1.15)/1.5 -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; opacity: .92; } /* 町や店の名前(しぼりこんだ文字の外の字も出る) */
+.fd { inset: 0; background: #000; opacity: 0; }
 .map { display: block; margin: calc(var(--u) * .4) 0 0 auto; width: calc(var(--u) * 15); height: calc(var(--u) * 15); }
 /* まん中の文字 */
 .big { left: 0; right: 0; top: 20%; text-align: center; font-size: calc(var(--u) * 13); line-height: 1; white-space: nowrap; }
@@ -174,7 +176,7 @@ html, body { margin: 0; height: 100%; background: #05060b; overflow: hidden; col
 .tc .br { right: calc(150px + var(--sr)); bottom: calc(160px + var(--sb)); width: 60px; height: 60px; padding: 0; font-size: 11px; white-space: nowrap; }
 .tc .pz { left: 50%; top: calc(8px + var(--st)); width: 40px; height: 40px; margin-left: -20px; font-size: 13px; }
 .touch .rk { bottom: auto; top: calc(var(--u) * 14); right: calc(var(--u) * 2.4 + var(--sr)); } .touch .rk b { font-size: calc(var(--u) * 9); }
-.touch .map { display: none; } .touch .sp { display: none; }
+.touch .map, .touch .sp, .touch .wh { display: none; }
 /* たて長の画面 */
 @media (max-aspect-ratio: 1/1) {
   :root { --u: clamp(4.6px, 1.62vw, 16px); }
@@ -186,3 +188,25 @@ html, body { margin: 0; height: 100%; background: #05060b; overflow: hidden; col
   .big { top: 24%; }
 }
 @media (prefers-reduced-motion: reduce) { .pill.hot, .wrg, .wn.on { animation: none; } }
+/* 本物の街・マグマの谷(street.html): 街の絵の上に、画面の文字を重ねる */
+.city #ui { z-index: 5; }
+/* ほかのページと共通の css(style.css)の、同じ名前の決まりを打ち消す */
+div small { color: inherit; font-weight: inherit; margin-left: 0; }
+div h2 { border: 0; padding: 0; font-style: normal; letter-spacing: inherit; }
+div .pill { border: 0; color: #fff; font-size: inherit; }
+.city .ct-osm, .city .ct-map-state, .city .ct-perf { position: fixed; z-index: 6; pointer-events: none; }
+.city:not(.perf) .ct-map-state { display: none; } /* 街の読みこみの残りは、「性能の表示」を入れたときだけ出す */
+/* 道のりと絵の設定(street.html?setup) */
+.city .su { display: block; max-width: none; overflow: auto; padding: calc(20px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); background: radial-gradient(120% 70% at 50% 0%, #16203c 0%, #0a0d1a 58%, #05060b 100%); user-select: text; -webkit-user-select: text; }
+.city .su[hidden] { display: none; }
+.su > * { max-width: 760px; margin: 0 auto 14px; }
+.su-t h1 { margin: 6px 0 0; font: 900 2.2rem/1.3 "KartJ", "Hiragino Sans", "Noto Sans JP", sans-serif; font-style: normal; letter-spacing: .02em; }
+.su-c { display: grid; gap: 10px; padding: 16px 18px; border-radius: 12px; background: rgba(12, 17, 36, .82); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+.su-c h2 { margin: 0; border: 0; padding: 0; font-size: 1rem; letter-spacing: .12em; color: #41e4ff; }
+.su-r { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: end; }
+.su-r select { width: 100%; }
+.su-r button { width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .08); color: #fff; font-size: 1.1rem; cursor: pointer; }
+.su .btn.start { background: linear-gradient(100deg, #ff2f7e, #ff8a2a); color: #fff; border: 0; border-radius: 10px; font: 900 1.3rem/1.2 "KartJ", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+.su .ct-check small { display: block; color: #9fb0cc; }
+.su-c a, .su-t a, .su .ct-note a { color: #7fe9ff; }
+.su .ct-note button { margin-left: 8px; padding: 4px 12px; border: 1px solid rgba(255, 255, 255, .3); border-radius: 6px; background: rgba(255, 255, 255, .08); color: #fff; font: inherit; cursor: pointer; } .su .ct-note button:disabled { opacity: .45; cursor: default; }

@@ -8,63 +8,46 @@
 <meta name="theme-color" content="#050608" />
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-<link rel="stylesheet" href="css/style.css?v=2027.1.153" />
-<link rel="stylesheet" href="css/duelist.css?v=2027.1.153" />
-<link rel="stylesheet" href="css/cinema.css?v=2027.1.153" />
-<link rel="stylesheet" href="css/board.css?v=2027.1.153" />
-<link rel="stylesheet" href="css/tcard.css?v=2027.1.153" />
-<link rel="stylesheet" href="css/city.css?v=2027.1.153" />
+<link rel="preload" as="font" type="font/woff2" href="assets/kart/kart-d.woff2" crossorigin />
+<link rel="preload" as="font" type="font/woff2" href="assets/kart/kart-j.woff2" crossorigin />
+<link rel="stylesheet" href="css/style.css?v=2027.1.154" />
+<link rel="stylesheet" href="css/city.css?v=2027.1.154" />
+<link rel="stylesheet" href="css/kart.css?v=2027.1.154" />
 </head>
+<!-- 本物の街・マグマの谷でのカートレース。コース選びは race.html。走りの計算は C++(kart/src → js/kart/core.wasm)、街の絵は js/city.js、その2つをつなぐのが js/kart/street.js。
+     コースを選んで来たら、そのまま始まる。道のりや絵の設定を変えたいときは street.html?setup -->
 <body class="city race">
 <div id="ct-view"></div>
+<div id="ui"></div>
 
-<section id="ct-setup" class="ct-setup rm">
-  <div class="rm-top">
-    <a class="ct-back" href="race.html">← 戻る</a>
-    <h1>STREET <b>RACE</b></h1>
-    <p class="ct-lead">実際の街を3Dで走る、8人のロードバイクレース(家で遊ぶ用)。コース・バイク・強さを選んでスタート</p>
-  </div>
-  <div class="rm-grid">
-    <section class="rm-card rm-course" aria-labelledby="rm-h-course">
-      <h2 id="rm-h-course"><i>1</i>コース</h2>
-      <div class="rm-seg rm-world" id="rm-world" role="radiogroup" aria-label="走る世界"></div>
-      <div class="rm-route" id="rm-route">
-        <label>出発<select id="ct-from"></select></label>
-        <button type="button" class="rm-swap" id="rm-swap" title="出発と目的地を入れかえる" aria-label="出発と目的地を入れかえる">⇄</button>
-        <label>目的地<select id="ct-to"></select></label>
-      </div>
-      <p class="rm-dist" id="rm-dist"></p>
-      <p class="ct-note" id="ct-via"></p>
-    </section>
-    <section class="rm-card rm-bike" aria-labelledby="rm-h-bike">
-      <h2 id="rm-h-bike"><i>2</i>バイク</h2>
-      <div id="ct-rsetup" class="rc-setup"></div>
-    </section>
-    <section class="rm-card rm-diff" aria-labelledby="rm-h-diff">
-      <h2 id="rm-h-diff"><i>3</i>強さ<small>ほかの選手</small></h2>
-      <div id="rm-diff" class="rm-seg" role="radiogroup" aria-labelledby="rm-h-diff"></div>
-      <p class="rm-dnote" id="rm-dnote"></p>
-      <div hidden><select id="ct-rdiff" aria-label="レースの強さ(ほかの選手)"><option value="easy">やさしい</option><option value="normal" selected>ふつう</option><option value="hard">つよい</option></select></div>
-    </section>
-    <div class="rm-go">
-      <button class="btn start" id="ct-go">スタート</button>
-      <p class="rm-keys" id="rm-keys"></p>
-      <p id="ct-msg" class="ct-msg"></p>
+<section id="ct-setup" class="ct-setup su" hidden>
+  <div class="su-t"><a class="ct-back" href="race.html">← コース選びにもどる</a><h1>本物の街</h1></div>
+  <div class="su-c">
+    <div class="su-r">
+      <label>出発<select id="ct-from"></select></label>
+      <button type="button" id="rm-swap" title="出発と目的地を入れかえる" aria-label="出発と目的地を入れかえる">⇄</button>
+      <label>目的地<select id="ct-to"></select></label>
     </div>
+    <p class="ct-note" id="rm-dist"></p>
+    <p class="ct-note" id="ct-via"></p>
+    <button class="btn start" id="ct-go">この道を走る</button>
+    <p id="ct-msg" class="ct-msg"></p>
   </div>
-  <details class="rm-more">
-    <summary>操作のしかた・そのほかの設定</summary>
-    <p class="ct-note">←→ か A・D(画面では ◀ ▶)でハンドル、↑ か W でこぐ、↓ か S でブレーキ、Shift でスプリント、X か C でドリフト、Q でハンドルの持ち方(下ハン = 速い・回復が遅い / ブラケット = 回復が速い)。R でコースへ戻る(長押しでやり直し)。下位にいるほど(先頭との差が大きいほど)、一発逆転のアイテム(アシスト列車・峠おろし・逆風)が出やすくなります。宝箱のアイテムは E か Enter。光る矢じるしの帯と、前の人のすぐ後ろでダッシュ。</p>
-    <label class="ct-check"><input type="checkbox" id="ct-auto0" /> 自動でこぐ(見るだけ)</label>
+  <div class="su-c">
+    <h2>絵</h2>
     <label class="ct-check"><input type="checkbox" id="ct-plateau0" checked /> 実物の建物(PLATEAU・国交省の3D都市モデル)<small>東京都内。壁の写真つき・区画ごとに数MBを読み込みます</small></label>
-    <p class="ct-note ct-savedbox"><b id="ct-saved">保存した街: …</b> <button id="ct-saved-clear" type="button">保存を消す</button><br />一度走った区間の建物と道の形を、この端末に保存します(約600MBまで。使っていない古いものから消えます)。同じ道は、2回目から読み込みが速くなります。「保存を消す」は、ダウンロード済みの元のデータもまとめて消します。</p>
-    <details class="ct-g3"><summary>🏠 自宅を登録 <small id="ct-home-now"></small></summary>
-    <label>住所(この端末にだけ保存。同期・公開しません)<input type="text" id="ct-home" autocomplete="street-address" placeholder="東京都杉並区…" /></label>
-    <button class="btn sub" id="ct-home-save" type="button">登録する</button>
-  </details>
-    <label hidden>ライバルの速さ<select id="ct-rival"><option value="22">ゆっくり(22km/h)</option><option value="25" selected>ふつう(25km/h)</option><option value="28">速い(28km/h)</option><option value="32">とても速い(32km/h)</option></select></label>
-    <input type="checkbox" id="ct-race0" checked hidden />
-    <label class="ct-check" hidden><input type="checkbox" id="ct-tcr0" /> 写真から作ったバイクで走る(GIANT TCR)<small>ガレージの「回して見る」と同じバイク。乗り手の姿勢は、このバイクのサドルとブラケットの位置に合わせます。近くで見ると絵が粗く見えます。オフなら、ガレージの3Dのバイク(黒いTCRの形)で走ります</small></label>
+    <label class="ct-check"><input type="checkbox" id="ct-refl" checked /> 本格的な映り込み<small>窓や車のボディに、まわりの街が映ります</small></label>
+    <label class="ct-check"><input type="checkbox" id="ct-pretty" /> きれいな絵づくり<small>陰・光のにじみ・色の仕上げ</small></label>
+    <label class="ct-check"><input type="checkbox" id="ct-mblur" checked /> 速さのぶれ<small>速いほど、画面のはしが流れます(きれいな絵づくりが入のときだけ)</small></label>
+    <label class="ct-check" hidden><input type="checkbox" id="ct-tcr0" /> 写真から作ったバイクで走る(GIANT TCR)</label>
+  </div>
+  <div class="su-c">
+    <h2>街のデータ</h2>
+    <p class="ct-note"><b id="ct-saved">保存した街: …</b> <button id="ct-saved-clear" type="button">保存を消す</button><br />一度走った区間の建物と道の形を、この端末に保存します(約600MBまで。使っていないものから消えます)。</p>
+    <details class="ct-g3"><summary>自宅を登録 <small id="ct-home-now"></small></summary>
+      <label>住所(この端末にだけ保存。同期・公開しません)<input type="text" id="ct-home" autocomplete="street-address" placeholder="東京都千代田区…" /></label>
+      <button class="btn sub" id="ct-home-save" type="button">登録する</button>
+    </details>
     <details class="ct-g3" id="ct-g3">
     <summary>Googleの3D(Googleマップの3Dと同じ写真の街)</summary>
     <label class="ct-check"><input type="checkbox" id="ct-google0" /> Googleの3Dで走る<small>Google Maps Platform の APIキーが要ります。月1,000回の開始までは無料、超えると1,000回あたり約6ドル(Googleの料金)</small></label>
@@ -87,75 +70,22 @@
       </ol>
     </details>
   </details>
-  </details>
+  </div>
   <p class="ct-note" id="app-ver"></p>
   <p class="ct-note">街の建物と道は OpenStreetMap の地図タイル(OpenFreeMap)から取ります。送るのは、出発と目的地の位置と、ルートが通る地図の区画(約2km四方)の番号だけです。一度取った街は端末に保存します。地面の航空写真は国土地理院の地図タイル、実物の建物は国土交通省の PLATEAU です(どちらも区画の番号だけを送ります)。<br />© OpenStreetMap contributors ・ OpenFreeMap ・ OpenMapTiles</p>
 </section>
 
-<div id="ct-hud" class="ct-hud" hidden>
-  <div id="ct-lp" class="ct-lp"></div>
-  <div class="ct-left">
-    <div class="ct-speedbox"><b id="ct-speed">0</b><small>km/h</small></div>
-    <div id="ct-power" class="ct-power">0 W</div>
-    <div id="ct-grade" class="ct-grade"></div>
-    <div id="ct-sig" class="ct-sig"></div>
-    <div id="ct-lane" class="ct-lane"></div>
-    <div id="ct-score" class="ct-score"></div>
-    <div id="ct-gap" class="ct-gap"></div>
-    <div id="ct-remain" class="ct-remain"></div>
-    <div class="ct-time">⏱ <span id="ct-time">0:00</span></div>
-  </div>
-  <div class="ct-right">
-    <div id="ct-mapbox" class="ct-mapbox">
-      <canvas id="ct-mini" width="200" height="200" title="タップで大きく・引っぱって移動・ホイールやつまんで拡大縮小"></canvas>
-      <div class="ct-mz"><button id="ct-mz-in" type="button" aria-label="拡大">＋</button><button id="ct-mz-out" type="button" aria-label="縮小">−</button><button id="ct-mz-all" type="button" aria-label="ルート全体">全体</button></div>
-      <button id="ct-mz-big" class="ct-mz-big" type="button" aria-label="大きい地図と切りかえ" title="大きい地図と切りかえ">⤢</button>
-      <button id="ct-mz-me" class="ct-mz-me" type="button" aria-label="自分の位置へ戻る" title="自分の位置へ戻る" hidden>◎</button>
-      <div id="ct-mgrip" class="ct-mgrip" title="引っぱって大きさを変える(ダブルクリックで元の大きさ)" aria-hidden="true"></div>
-    </div>
-    <div id="ct-ticker" class="ct-ticker"></div>
-  </div>
-  <div id="ct-hand" class="ct-hand"></div>
-  <div class="ct-ctrl">
-    <button id="ct-brake" class="ct-btn brake">ブレーキ</button>
-    <button id="ct-pedal" class="ct-btn pedal">こぐ<small>押している間</small></button>
-    <button id="ct-sprint" class="ct-btn sprint">スプリント<i><u id="ct-stam"></u></i></button>
-  </div>
-  <div class="ct-opts">
-    <label><input type="checkbox" id="ct-auto" /> 自動</label>
-    <label>速さ <select id="ct-x"><option value="1">×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option><option value="20">×20</option><option value="30">×30</option></select></label>
-    <label><input type="checkbox" id="ct-btns" /> 画面のボタン</label>
-    <label><input type="checkbox" id="ct-voice" checked /> 声</label>
-    <label><input type="checkbox" id="ct-bgm" checked /> BGM・効果音</label>
-    <label>曲 <select id="ct-bgm-sel"><option value="random">おまかせ(ランダム)</option><option value="seq">順番に</option></select></label>
-    <label><input type="checkbox" id="ct-photo" checked /> 航空写真</label>
-    <label><input type="checkbox" id="ct-plateau" checked /> 実物の建物</label>
-    <label><input type="checkbox" id="ct-google" /> Googleの3D</label>
-    <label><input type="checkbox" id="ct-pv" /> 写真の街(実験) <small id="ct-pv-st" style="color:#ffb36b"></small></label>
-    <label><input type="checkbox" id="ct-sv" /> ストリートビュー</label>
-    <label><input type="checkbox" id="ct-clean" /> すっきり表示</label>
-    <label><input type="checkbox" id="ct-refl" checked /> 本格的な映り込み</label>
-    <label><input type="checkbox" id="ct-pretty" /> きれいな絵づくり</label>
-    <label title="速いほど画面のはしが流れる(きれいな絵づくりが入のときだけ)"><input type="checkbox" id="ct-mblur" checked /> 速さのぶれ <small style="opacity:.65">(きれいな絵づくりの時)</small></label>
-    <label><input type="checkbox" id="ct-board" checked /> デュエルの盤面</label>
-    <label><input type="checkbox" id="ct-perf0" /> 性能を表示</label>
-    <label>視点 <select id="ct-view-sel"><option value="auto">おまかせ</option><option value="close">すぐ後ろ</option><option value="near">少し後ろ</option><option value="high">上から</option><option value="sky">空から</option><option value="fp">一人称(自分の目)</option><option value="bar">ハンドル(ステムの上)</option></select></label>
-    <label>時間 <select id="ct-tod"><option value="day">昼</option><option value="dusk">夕方</option><option value="night">夜</option></select></label>
-    <a href="index.html">やめる</a>
-    <small id="ct-ver" style="display:block;opacity:.6;font-size:.68rem"></small>
-  </div>
-  <div id="ct-perf" class="ct-perf" hidden></div>
-  <div id="ct-where" class="ct-where"></div>
-  <div id="ct-near" class="ct-near" hidden></div>
-  <div id="ct-next" class="ct-next"></div>
-  <div id="ct-pops" class="ct-pops"></div>
-  <div id="ct-banner" class="ct-banner" hidden></div>
-  <div id="ct-map-state" class="ct-map-state"></div>
-  <div class="ct-osm"><span class="long">© OpenStreetMap contributors ・ OpenFreeMap ・ 航空写真: 国土地理院 ・ 建物: PLATEAU(国土交通省)</span><span class="short">© OSM・OpenFreeMap・国土地理院・PLATEAU(国交省)</span></div>
-</div>
-<div id="ct-wait" class="ct-wait" hidden><b>街を読み込み中…</b><small></small></div>
+<!-- 出どころの表示・性能の表示 -->
+<div id="ct-map-state" class="ct-map-state"></div>
+<div id="ct-perf" class="ct-perf" hidden></div>
+<div class="ct-osm"><span class="long">© OpenStreetMap contributors ・ OpenFreeMap ・ 航空写真: 国土地理院 ・ 建物: PLATEAU(国土交通省)</span><span class="short">© OSM・OpenFreeMap・国土地理院・PLATEAU(国交省)</span></div>
 <div id="ct-gm" class="ct-gm" hidden><b aria-label="Google Maps">Google Maps</b><span id="ct-gm-cred"></span></div>
-<div id="ct-result" class="ct-result" hidden></div>
+<!-- js/city.js が値を持つのに使う部品(画面には出さない) -->
+<div hidden>
+  <input type="checkbox" id="ct-photo" checked /><input type="checkbox" id="ct-plateau" checked /><input type="checkbox" id="ct-google" />
+  <select id="ct-tod"><option value="day">昼</option><option value="dusk">夕方</option><option value="night">夜</option></select>
+</div>
+<noscript>このページは JavaScript を使います。</noscript>
 
 <script type="importmap">
 { "imports": {
@@ -167,38 +97,29 @@
 </script>
 <script>window.CITY_MODE = "race";</script>
 <script src="https://unpkg.com/three@0.149.0/build/three.min.js"></script>
-<script src="js/vendor/gltf-loader.js?v=2027.1.153"></script>
-<script src="js/garage/parts.js?v=2027.1.153"></script>
-<script src="js/garage/fit.js?v=2027.1.153"></script>
-<script src="js/garage/view3d.js?v=2027.1.153"></script>
-<script src="js/store.js?v=2027.1.153"></script>
-<script src="js/nav.js?v=2027.1.153"></script>
-<script src="js/physics.js?v=2027.1.153"></script>
-<script src="js/eta.js?v=2027.1.153"></script>
-<script src="js/cardgen.js?v=2027.1.153"></script>
-<script src="js/battle.js?v=2027.1.153"></script>
-<script src="js/tcard.js?v=2027.1.153"></script>
-<script src="js/bikespin.js?v=2027.1.153"></script>
-<script src="js/duelfx.js?v=2027.1.153"></script>
-<script src="js/cinema.js?v=2027.1.153"></script>
-<script src="js/board.js?v=2027.1.153"></script>
-<script src="js/monart.js?v=2027.1.153"></script>
-<script src="js/voice.js?v=2027.1.153"></script>
-<script src="js/duellines.js?v=2027.1.153"></script>
-<script src="js/overtake.js?v=2027.1.153"></script>
-<script src="js/world.js?v=2027.1.153"></script>
-<script src="js/hazard.js?v=2027.1.153"></script>
-<script src="js/race.js?v=2027.1.153"></script>
-<script src="js/keyguide.js?v=2027.1.153"></script>
-<script src="js/rideaudio.js?v=2027.1.153"></script>
-<script src="js/bgm.js?v=2027.1.153"></script>
-<script src="js/plateau-roads.js?v=2027.1.153"></script>
-<script src="js/plateau-index.js?v=2027.1.153"></script>
-<script src="js/post.js?v=2027.1.153"></script>
-<script src="js/brands.js?v=2027.1.153"></script>
-<script src="js/cars.js?v=2027.1.153"></script>
-<script src="js/monbuild.js?v=2027.1.153"></script>
-<script src="js/city.js?v=2027.1.153"></script>
-<script src="js/update.js?v=2027.1.153"></script>
+<script src="js/vendor/gltf-loader.js?v=2027.1.154"></script>
+<script src="js/garage/parts.js?v=2027.1.154"></script>
+<script src="js/garage/fit.js?v=2027.1.154"></script>
+<script src="js/garage/view3d.js?v=2027.1.154"></script>
+<script src="js/store.js?v=2027.1.154"></script>
+<script src="js/nav.js?v=2027.1.154"></script>
+<script src="js/world.js?v=2027.1.154"></script>
+<script src="js/hazard.js?v=2027.1.154"></script>
+<script src="js/rideaudio.js?v=2027.1.154"></script>
+<script src="js/bgm.js?v=2027.1.154"></script>
+<script src="js/plateau-roads.js?v=2027.1.154"></script>
+<script src="js/plateau-index.js?v=2027.1.154"></script>
+<script src="js/post.js?v=2027.1.154"></script>
+<script src="js/brands.js?v=2027.1.154"></script>
+<script src="js/cars.js?v=2027.1.154"></script>
+<script src="js/kart/audio.js?v=2027.1.154"></script>
+<script src="js/kart/icons.js?v=2027.1.154"></script>
+<script src="js/kart/hud.js?v=2027.1.154"></script>
+<script src="js/kart/play.js?v=2027.1.154"></script>
+<script src="js/kart/road.js?v=2027.1.154"></script>
+<script src="js/kart/parts3.js?v=2027.1.154"></script>
+<script src="js/kart/street.js?v=2027.1.154"></script>
+<script src="js/city.js?v=2027.1.154"></script>
+<script src="js/update.js?v=2027.1.154"></script>
 </body>
 </html>

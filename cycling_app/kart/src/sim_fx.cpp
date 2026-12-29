@@ -20,7 +20,7 @@ void Sim::fx(F h) {
       if (phase < 1 || len2(r.p - eye) > 110 * 110) continue;
       F yaw = r.dir + r.body, v = r.v;
       V3 f = fwdOf(yaw), mv = fwdOf(r.dir) * v, rr = rightOf(yaw), back = r.p - f * .5f;
-      bool wet = !(r.fl & FL_ROOF) || (r.fl & FL_FLOOD);
+      bool wet = !t->dry && (!(r.fl & FL_ROOF) || (r.fl & FL_FLOOD));
       if (!r.air && v > 5 && wet) { // タイヤがはね上げる水
         bool flood = r.surf == SF_FLOOD;
         int n = flood ? 5 : 2;
@@ -37,6 +37,7 @@ void Sim::fx(F h) {
         static const int C[4] = {0xcfe6ff, 0x4fc0ff, 0xffa030, 0xff4fd0};
         int c = C[r.tier], n = r.tier ? 3 + r.tier : 1;
         for (int i = 0; i < n; i++) part(1, back + rr * rng.r(-.08f, .08f) + V3(0, .04f, 0), mv * .45f + rr * (-r.dd * rng.r(.5f, 4.5f)) + V3(0, rng.r(.8f, 4.2f), 0) - f * rng.r(1, 4), rng.r(.18f, .42f), r.tier ? .034f : .022f, c);
+        if (t->dry) part(2, back + V3(0, .08f, 0), mv * .22f + rr * (-r.dd * rng.r(.4f, 2)) + V3(0, rng.r(.2f, .9f), 0), rng.r(.4f, .8f), .13f, 0xb4b0aa, 44); // タイヤのけむり
         if (r.tier && (emitK & 1)) part(4, back + V3(0, .1f, 0), mv * .7f, .22f, .16f + .05f * r.tier, c, 120);
       }
       if (r.boostT > 0) { // ダッシュ: 後ろに光の尾
@@ -85,7 +86,8 @@ void Sim::camera(F h) {
   V3 eye, at;
   F fov = 58;
   V3 e0 = c.eye;
-  if (phase == 0) { // コースの紹介: 3つの場面 → 選手の列のまわり
+  if (phase == 0 && !t->loop) openIntro(phT, eye, at, fov), c.init = false;
+  else if (phase == 0) { // コースの紹介: 3つの場面 → 選手の列のまわり
     F T = phT;
     auto P = [&](F u, F d, F y) { return t->pos(t->u2s(u), d, y); };
     if (T < 2.6f) { F k = T / 2.6f; eye = bez(P(3.9f, 5, 15), P(3.3f, 3, 8), P(2.75f, 1.5f, 3.2f), k), at = bez(P(2.4f, 0, 10), P(2.2f, 0, 5), P(1.9f, 0, 2.4f), k), fov = 52; }

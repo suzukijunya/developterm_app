@@ -157,6 +157,11 @@ void Track::locate(V3 p, int hint, int win, int& bi, F& ss, F& d) const {
   al = clampf(al / std::max(0.2f, tl), -ds, ds);
   // 曲がっている所では、外側ほど1mぶんの点の間が広い
   al /= std::max(0.3f, 1 - d * e.k);
+  if (!loop) { // 角を丸めた所では、点の間が ds より短い
+    int q0 = wrap(bi - 1), q1 = wrap(bi + 1);
+    F gx_ = s[q1].p.x - s[q0].p.x, gz_ = s[q1].p.z - s[q0].p.z, l = std::sqrt(gx_ * gx_ + gz_ * gz_);
+    if (l > 0.1f) al *= ds * (q1 - q0) / l;
+  }
   ss = bi * ds + clampf(al, -ds * 0.75f, ds * 0.75f);
   ss = loop ? wrapS(ss) : clampf(ss, 0, len);
 }
@@ -237,6 +242,13 @@ Ground Track::ground(V3 p, int hint) const {
   locate(p, hint, 6, i, ss, d);
   const Smp& e = s[i];
   const F KERB = 0.7f;
+  if (!loop) { // 行って終わりのコースは、道の外も同じ高さ(落ちない)
+    V3 q = pos(ss, d);
+    F sl = 0;
+    rampH(ss, d, &sl);
+    g.h = q.y, g.road = !(e.fl & FL_GAP) && d >= lo(e, -.3f) && d <= hi(e, -.3f), g.surf = e.surf, g.n = sl != 0 ? norm(e.n - e.t * sl) : e.n;
+    return g;
+  }
   if (!(e.fl & FL_GAP) && std::fabs(d) <= e.hw + KERB) {
     V3 q = pos(ss, d);
     if (q.y < p.y + 2.2f) {

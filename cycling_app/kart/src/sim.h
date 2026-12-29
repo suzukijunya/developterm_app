@@ -52,6 +52,7 @@ struct Racer {
   F bumpT = 0, wallT = 9, useT = 9, coinT = 9, cheer = 0;
   // 相手の頭
   F skill = 1, laneO = 0, lane = 0, laneT = 0, thinkT = 0, itemW = 0, aiMul = 1; bool aiDrift = false; int aiTier = 2; F stuckT = 0; F avoid = 0;
+  bool leap = false; F lift = 0, liftV = 0; // 行って終わりのコースの大ジャンプ: 飛ぶ線からの高さ
 };
 struct Ent {
   int type = 0, owner = -1, target = -1, st = 0, idx = 0, n = 0; // type: Item の番号(I_CONE, I_BOTTLE, I_FIRE, I_BUBBLE, I_COMET)。100: 泡の爆発 101: ベルの輪 102: 落ちたコイン
@@ -59,6 +60,8 @@ struct Ent {
 };
 struct Part { V3 p, v; F life = 0, max = 1, size = .1f, grow = 0, drag = 1, grav = 0; uint8_t r = 255, g = 255, b = 255, a = 255; int type = 0; }; // type 0: 水 1: 火花(光る線) 2: けむり・もや 3: 紙吹雪 4: 光の玉 5: 泡
 struct Event { int type, who, a, b; V3 p; F x; };
+struct Mover { F type, s, d, v, hw, hl, hit, pad; }; // 街の車(1)・自転車の人(2)・歩く人(3)・落ちてくる物(4。相手がよけるだけ。pad: 見落とした選手の印): 場所・進む速さ・半分の幅・半分の長さ・当たった印
+const int MAXMV = 40;
 
 struct Cam { V3 eye, r, u, f, vel; F fov = 1, yaw = 0, pitch = 0, dist = 4.6f, y = 0, shake = 0, back = 0; bool init = false; };
 
@@ -77,6 +80,7 @@ struct Sim {
   bool assist = false, autoGas = false, demo = false;
   Input in;
   Cam cam;
+  Mover mv[MAXMV]; int nmv = 0;
   F thunder = 0, flash = 0, warn = 0, mercy = 0, bigT = 0; int warnType = 0; // mercy: 自分がやられた直後は、相手がねらわない
 
   void start(Track* tr, int cls, int laps, int bike, int look, int seed, int grid);
@@ -104,6 +108,13 @@ struct Sim {
   // 相手
   Input think(Racer& r, F h);
   void thinkItem(Racer& r, Input& q, F km, F h);
+  // 行って終わりのコース(open.cpp)
+  void movers(Racer& r, F h);
+  F openLane(Racer& r, F& want, F lo, F hi, bool& hurry);
+  static F tightK(F k);
+  F tightAt(F s) const;
+  F cornerV(F s, F wm, F dec) const;
+  void openIntro(F T, V3& eye, V3& at, F& fov) const;
   // 粒とカメラ
   Part* part(int type, V3 p, V3 v, F life, F size, int rgb, int a = 255);
   void fx(F h);

@@ -20,6 +20,8 @@ static Scene G;
 static MB* PM = nullptr;
 static Range PR[PT_N];
 static F rigBuf[2 + MAXJ + BN_N + 30 + MAXJ * 12];
+static std::vector<F> roadIn; // 画面側が書きこむ、道の点(10個ずつ。open.cpp の openSet)
+static F where[12];
 
 extern "C" {
 EXPORT("kt_alloc") void* kt_alloc(int n) { return std::malloc((size_t)n); }
@@ -36,8 +38,31 @@ EXPORT("kt_world") int kt_world(int id) {
   for (size_t i = 0; i < c.crowd.size(); i++) crowd.push_back(c.crowd[i].x), crowd.push_back(c.crowd[i].y), crowd.push_back(c.crowd[i].z), crowd.push_back(c.crowdYaw[i]);
   G.initCrowd(T, crowd);
   if (!PM) PM = new MB, buildParts(*PM, PR);
-  S.t = &T;
+  S.t = &T, G.bikes = true;
   return 1;
+}
+// ---- 行って終わりのコース(本物の街・マグマの谷)。道の点は、画面側が kt_ptr(44) に書いてから kt_route で知らせる ----
+EXPORT("kt_open") void kt_open(int n, F ds, F start, F goal, int laps) {
+  T.openInit(n, ds, start, goal, laps), roadIn.assign((size_t)n * 10, 0.f), crowd.clear(), G.initCrowd(T, crowd);
+  if (!PM) PM = new MB, buildParts(*PM, PR);
+  S.t = &T, S.nmv = 0, G.bikes = false;
+}
+EXPORT("kt_route") void kt_route(int i0, int i1) { T.openSet(roadIn.data(), i0, i1); }
+EXPORT("kt_wall") void kt_wall(int i, F l, F r) { T.openWall(i, l, r); }
+EXPORT("kt_level") void kt_level(F k, int far_) { T.aiK = k, T.far_ = far_ != 0; }
+EXPORT("kt_spots") void kt_spots(int seed) { T.openSpots(seed); }
+EXPORT("kt_movers") void kt_movers(int n) { S.nmv = std::max(0, std::min(MAXMV, n)); }
+EXPORT("kt_hit") int kt_hit(int i, int kind, int by, int item) { return i >= 0 && i < NR && S.hit(S.R[i], kind, by, item); }
+EXPORT("kt_mulv") void kt_mulv(int i, F k) { if (i >= 0 && i < NR) S.R[i].v *= k; }
+EXPORT("kt_push") void kt_push(int i, F v) { if (i >= 0 && i < NR) S.R[i].kick += rightOf(T.yawAt(S.R[i].s)) * v; } // 横へ押す(爆風。右が +)
+EXPORT("kt_cast") void kt_cast(int i, int look, int bike) { if (i > 0 && i < NR) S.R[i].look = look, S.R[i].bike = bike; } // 相手の顔ぶれ(kt_start のあと)
+// 場所を調べる → kt_ptr(48): 点の番号・s・d・道の面の高さ・半分の幅・左右の余白・印・走りやすい線・曲がり具合
+EXPORT("kt_where") void kt_where(F x, F y, F z, int hint, int win) {
+  int i; F s, d;
+  T.locate(V3(x, y, z), hint, win > 0 ? win : T.n, i, s, d);
+  const Smp& e = T.s[i];
+  F q[12] = {(F)i, s, d, T.baseY(s, d), e.hw, e.ml, e.mr, (F)e.fl, e.line, e.k, e.p.y, 0};
+  std::memcpy(where, q, sizeof q);
 }
 // 人の骨: 名前から引いた番号と、バインドの行列を受けとる
 EXPORT("kt_rig") int kt_rig(int k) {
@@ -76,7 +101,7 @@ EXPORT("kt_menu") void kt_menu(F dt, F az, F h, F dist, F ty, F sx, F fov) {
   G.frame(S, dt);
 }
 EXPORT("kt_skip") void kt_skip(int phase) { if (S.phase == 0 && phase == 1) S.phT = std::max(S.phT, 99.f); }
-enum { P_VTX, P_IDX, P_CHUNK, P_TF, P_LIGHT, P_CROWD, P_TEXA, P_TEXB, P_RIP, P_SMP, P_CPS, P_RIGB = 19, P_PVTX, P_PIDX, P_PRANGE, P_VIEW = 30, P_RC, P_BK, P_INST, P_DRAW, P_CINST, P_CDRAW, P_PV, P_BONES, P_LI, P_EV, P_BOXES, P_COINS, P_SND };
+enum { P_VTX, P_IDX, P_CHUNK, P_TF, P_LIGHT, P_CROWD, P_TEXA, P_TEXB, P_RIP, P_SMP, P_CPS, P_RIGB = 19, P_PVTX, P_PIDX, P_PRANGE, P_VIEW = 30, P_RC, P_BK, P_INST, P_DRAW, P_CINST, P_CDRAW, P_PV, P_BONES, P_LI, P_EV, P_BOXES, P_COINS, P_SND, P_IN, P_MV, P_BODY, P_RAMPS, P_WHERE, P_PADS, P_LINEK };
 EXPORT("kt_ptr") void* kt_ptr(int k) {
   switch (k) {
     case P_VTX: return M->v.data(); case P_IDX: return M->ix.data(); case P_CHUNK: return C.data(); case P_TF: return M->tf.data(); case P_LIGHT: return M->lights.data();
@@ -84,6 +109,7 @@ EXPORT("kt_ptr") void* kt_ptr(int k) {
     case P_RIGB: return rigBuf; case P_PVTX: return PM->v.data(); case P_PIDX: return PM->ix.data(); case P_PRANGE: return PR;
     case P_VIEW: return G.view; case P_RC: return G.rc; case P_BK: return G.bk; case P_INST: return G.inst.data(); case P_DRAW: return G.draws.data(); case P_CINST: return G.cinst.data(); case P_CDRAW: return G.cdraws.data();
     case P_PV: return G.pv.data(); case P_BONES: return G.bones.data(); case P_LI: return G.li; case P_EV: return S.ev; case P_BOXES: return T.boxes.data(); case P_COINS: return T.coins.data(); case P_SND: return snd.data();
+    case P_IN: return roadIn.data(); case P_MV: return S.mv; case P_BODY: return G.body; case P_RAMPS: return T.ramps.data(); case P_WHERE: return where; case P_PADS: return T.pads.data(); case P_LINEK: return T.lineK.data();
   }
   return nullptr;
 }
@@ -93,13 +119,14 @@ EXPORT("kt_num") int kt_num(int k) {
     case P_CROWD: return (int)crowd.size() / 4; case P_SMP: return T.n; case P_CPS: return (int)T.cpS.size();
     case P_PVTX: return (int)PM->v.size(); case P_PIDX: return (int)PM->ix.size(); case P_PRANGE: return PT_N; case P_INST: return (int)G.inst.size(); case P_DRAW: return (int)G.draws.size(); case P_CINST: return (int)G.cinst.size(); case P_CDRAW: return (int)G.cdraws.size();
     case P_PV: return (int)G.pv.size() / 12; case P_BONES: return (int)G.bones.size(); case P_LI: return G.nl; case P_EV: return S.evN; case P_BOXES: return (int)T.boxes.size(); case P_COINS: return (int)T.coins.size(); case P_SND: return (int)snd.size();
+    case P_IN: return (int)roadIn.size() / 10; case P_MV: return S.nmv; case P_RAMPS: return (int)T.ramps.size(); case P_PADS: return (int)T.pads.size(); case P_LINEK: return (int)T.lineK.size();
     case 103: return G.nSolid; case 104: return MAXJ; case 105: return NRIG; case 106: return NCP; case 107: return PT_SOLID_N;
     case 100: return MB::LMW; case 101: return M->lmh; case 102: return TEX_N;
   }
   return 0;
 }
-// 小数の値: 0 コースの長さ 1 スタートの線の場所(どちらも m)
-EXPORT("kt_f") F kt_f(int k) { return k == 0 ? T.len : T.startS; }
+// 小数の値(m): 0 コースの長さ 1 スタートの線の場所 2 ゴールの線の場所 3 1周(1区間)の長さ
+EXPORT("kt_f") F kt_f(int k) { return k == 0 ? T.len : k == 1 ? T.startS : k == 2 ? T.goalS : T.lapLen(); }
 EXPORT("kt_aspect") void kt_aspect(F a) { S.aspect = a; }
 EXPORT("kt_tex") void kt_tex(int layer, int size) { texInit(size), tA.resize((size_t)size * size * 4), tB.resize((size_t)size * size * 4), texLayer(layer, tA.data(), tB.data()); }
 EXPORT("kt_texm") F kt_texm(int layer) { return TEX_M[layer]; }

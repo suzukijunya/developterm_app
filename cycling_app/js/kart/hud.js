@@ -6,7 +6,7 @@
   // 数字は kart/src/sim.cpp の BIKES と同じ順(最高速・加速・曲がる・ドリフト・重さ・ダッシュ)。棒は、いちばん低い型を2割、高い型を満タンにして見せる
   const BIKES = (KT.BIKES = [["エアロ", "いちばん速い。曲がるのは少し苦手", [1.022, 0.9, 0.95, 0.97, 1, 1]], ["スプリント", "ダッシュが長くつづく", [1.008, 0.97, 0.97, 1.02, 1.08, 1.14]], ["オールラウンド", "くせがなく、乗りやすい", [1, 1, 1, 1, 1, 1]], ["クリテリウム", "加速と小回りがとくい。軽い", [0.985, 1.18, 1.09, 1.1, 0.88, 0.98]], ["どっしり", "重くて、当たり負けしない", [1.014, 0.88, 0.94, 1, 1.32, 1.04]]]);
   const CLS = (KT.CLASSES = [["ゆったり", "相手もゆっくり。はじめての人はここから"], ["ふつう", "ちょうどよい競り合い"], ["本気", "とても速い。相手も手ごわい"]]);
-  const COURSES = (KT.COURSES = [["雨あかり市", "雨の夜のネオン街を3周"], ["本物の街", "実際の街を走る、これまでのレース"], ["マグマの谷", "溶岩の海をわたる、これまでのレース"]]);
+  const COURSES = (KT.COURSES = [["雨あかり市", "雨の夜のネオン街を3周"], ["本物の街", "地図のとおりの街を、端から端まで走る"], ["マグマの谷", "溶岩の海を、大ジャンプでこえる"]]);
   const STATS = ["最高速", "加速", "曲がる", "ドリフト", "重さ", "ダッシュ"];
   const RC = ["#ffc93a", "#b9cbe6", "#e8955a", "#7fd4ff", "#7fd4ff", "#8fa6d6", "#8fa6d6", "#8fa6d6"];
   const time = (KT.time = (t) => { if (!(t > 0)) return "0:00.00"; const c = Math.floor(t * 100 + 1e-6); return `${Math.floor(c / 6000)}:${String(Math.floor(c / 100) % 60).padStart(2, "0")}.${String(c % 100).padStart(2, "0")}`; });
@@ -14,22 +14,23 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   class Hud {
-    constructor(root, core) {
-      this.root = root, this.core = core, this.c = {};
+    // o: { logo コース紹介の英字の題, title コースの名前, lap 周・区間のよび方, open 行って終わりのコースか }
+    constructor(root, core, o = {}) {
+      (this.root = root), (this.core = core), (this.c = {}), (this.o = { logo: "AMAAKARI GP", title: "雨あかり市", lap: "LAP", ...o });
       root.innerHTML = I.defs + `
       <div class="hud off" aria-hidden="true">
         <div class="its"><div class="slot b e"><div class="ic"></div><b class="n d"></b></div><div class="slot a e"><div class="ic"></div><b class="n d"></b></div><p class="nm tx" style="margin:0"></p></div>
-        <div class="tr tx"><div class="tm d">0:00.00</div><div class="lt d"></div><canvas class="map"></canvas></div>
-        <div class="bl"><div class="pill lap"><i class="d" style="align-self:center;opacity:1">LAP</i><b class="d v">1</b><i class="d of">/3</i></div><div class="pill coin" style="--c:var(--gold)"><div class="ic">${I.coin}</div><b class="d v">0</b></div></div>
+        <div class="tr tx"><div class="tm d">0:00.00</div><div class="lt d"></div><canvas class="map"></canvas><div class="wh"></div></div>
+        <div class="bl"><div class="pill lap"><i class="d" style="align-self:center;opacity:1">${this.o.lap}</i><b class="d v">1</b><i class="d of">/3</i></div><div class="pill coin" style="--c:var(--gold)"><div class="ic">${I.coin}</div><b class="d v">0</b></div></div>
         <div class="sp tx d"><span>0</span><small>km/h</small></div>
         <div class="rk"><b class="d">8</b><i class="tx">位</i></div>
         <div class="wn" hidden>${I.warn}<div class="ic"></div></div>
         <div class="wrg tx" hidden>逆走しています</div>
       </div>
-      <div class="lb off"></div><div class="ct off tx"><div class="d">AMAAKARI GP</div><h2>雨あかり市</h2><p>3周・8人</p></div><div class="skip tx" hidden></div>
+      <div class="lb off"></div><div class="ct off tx"><div class="d">${this.o.logo}</div><h2>${this.o.title}</h2><p>3周・8人</p></div><div class="skip tx" hidden></div>
       <div class="big"></div><div class="ban"></div><div class="ts tx"></div><div class="hint tx off"></div><div class="pf" hidden></div>`;
       const q = (s) => root.querySelector(s);
-      this.e = { hud: q(".hud"), a: q(".slot.a"), b: q(".slot.b"), nm: q(".nm"), tm: q(".tm"), lt: q(".lt"), map: q(".map"), lapP: q(".lap"), lap: q(".lap .v"), of: q(".lap .of"), coinP: q(".coin"), coin: q(".coin .v"), sp: q(".sp span"), rk: q(".rk"), rkb: q(".rk b"), wn: q(".wn"), wni: q(".wn .ic"), wrg: q(".wrg"), lb: q(".lb"), ct: q(".ct"), ctp: q(".ct p"), skip: q(".skip"), big: q(".big"), ban: q(".ban"), ts: q(".ts"), hint: q(".hint"), pf: q(".pf") };
+      this.e = { hud: q(".hud"), a: q(".slot.a"), b: q(".slot.b"), nm: q(".nm"), tm: q(".tm"), lt: q(".lt"), map: q(".map"), wh: q(".wh"), lapP: q(".lap"), lap: q(".lap .v"), of: q(".lap .of"), coinP: q(".coin"), coin: q(".coin .v"), sp: q(".sp span"), rk: q(".rk"), rkb: q(".rk b"), wn: q(".wn"), wni: q(".wn .ic"), wrg: q(".wrg"), lb: q(".lb"), ct: q(".ct"), ctp: q(".ct p"), skip: q(".skip"), big: q(".big"), ban: q(".ban"), ts: q(".ts"), hint: q(".hint"), pf: q(".pf") };
       this.seen = {};
     }
     // 変わったときだけ書きかえる
@@ -76,7 +77,8 @@
       s.classList.remove("got"), void s.offsetWidth, s.classList.add("got"), setTimeout(() => s.classList.remove("got"), 700);
       this.e.nm.innerHTML = I.names[it] + (this.seen[it] ? "" : `<small>${I.tips[it]}</small>`), this.e.nm.classList.add("on"), (this.nmT = this.seen[it] ? 1.6 : 3.4), (this.seen[it] = 1);
     }
-    lapTime(t, best) { this.e.lt.textContent = "LAP " + time(t) + (best ? " BEST" : ""), (this.e.lt.style.color = best ? "#ffe36a" : ""); }
+    where(t) { this.put("wh", t, () => (this.e.wh.textContent = t)); }
+    lapTime(t, best) { this.e.lt.textContent = this.o.lap + " " + time(t) + (best ? " BEST" : ""), (this.e.lt.style.color = best ? "#ffe36a" : ""); }
     // コースの地図。線は1回だけ描いておき、毎コマは点だけ
     mapInit() {
       const x = this.core.x, n = x.kt_num(9), s = new Float32Array(x.memory.buffer, x.kt_ptr(9), n * 19), P = [];
@@ -88,11 +90,12 @@
       this.mp = { k, ox, oy, W, base: document.createElement("canvas") };
       const B = this.mp.base, g = B.getContext("2d");
       B.width = B.height = W;
-      const path = () => { g.beginPath(), P.forEach(([X, Z], i) => (i ? g.lineTo(X * k + ox, Z * k + oy) : g.moveTo(X * k + ox, Z * k + oy))), g.closePath(); };
+      const path = () => { g.beginPath(), P.forEach(([X, Z], i) => (i ? g.lineTo(X * k + ox, Z * k + oy) : g.moveTo(X * k + ox, Z * k + oy))), this.o.open || g.closePath(); };
       (g.lineJoin = "round"), path(), (g.strokeStyle = "rgba(6,9,20,.78)"), (g.lineWidth = W * 0.062), g.stroke(), path(), (g.strokeStyle = "#eaf4ff"), (g.lineWidth = W * 0.03), g.stroke();
       // スタートの線
-      const st = this.startI(), o = st * 19, X = s[o] * k + ox, Y = s[o + 2] * k + oy, rx = s[o + 6], rz = s[o + 8], q = W * 0.035;
-      g.beginPath(), g.moveTo(X - rx * q, Y - rz * q), g.lineTo(X + rx * q, Y + rz * q), (g.strokeStyle = "#ff3d7a"), (g.lineWidth = W * 0.022), g.stroke();
+      const bar = (i, c) => { const o = clamp(i, 0, n - 1) * 19, X = s[o] * k + ox, Y = s[o + 2] * k + oy, rx = s[o + 6], rz = s[o + 8], q = W * 0.035; g.beginPath(), g.moveTo(X - rx * q, Y - rz * q), g.lineTo(X + rx * q, Y + rz * q), (g.strokeStyle = c), (g.lineWidth = W * 0.022), g.stroke(); };
+      if (this.o.open) bar(Math.round(x.kt_f(1)), "#41e4ff"), bar(Math.round(x.kt_f(2)), "#ff3d7a");
+      else bar(this.startI(), "#ff3d7a");
       this.mg = cv.getContext("2d");
     }
     startI() { const x = this.core.x, n = x.kt_num(9), L = this.trackLen || n; return Math.round(((this.startS || 0) / L) * n) % n; }
@@ -109,38 +112,39 @@
 
     // ---------- 読みこみ ----------
     loading() {
-      const d = el(`<div class="scr ld"><p class="logo d">AMAAKARI <em>GP</em></p><div class="bar"><i></i></div><p>読みこみ中</p></div>`), i = d.querySelector("i"), p = d.lastElementChild;
+      const d = el(`<div class="scr ld"><p class="logo d">${this.o.logo.replace(/ (\S+)$/, " <em>$1</em>")}</p><div class="bar"><i></i></div><p>読みこみ中</p></div>`), i = d.querySelector("i"), p = d.lastElementChild;
       this.root.append(d);
       return { set: (f, t) => { i.style.width = Math.round(f * 100) + "%"; if (t) p.textContent = t; }, done: () => { d.classList.add("off"), setTimeout(() => d.remove(), 700); } };
     }
-    error(h) { this.root.append(el(`<div class="err"><p>${h}<br><br><a href="index.html">← アプリにもどる</a>　<a href="street.html">これまでのレースで遊ぶ</a></p></div>`)); }
+    error(h) { this.root.append(el(`<div class="err"><p>${h}<br><br><a href="index.html">← アプリにもどる</a>　<a href="race.html">もう一度ためす</a></p></div>`)); }
 
     // ---------- はじめの画面 ----------
-    // s: { course, look, bike, cls } cb: { change(k), start(), opts() }
+    // s: { course, look, bike, cls } cb: { change(k), start(), opts(), more()(本物の街の、道のりなどを選ぶ画面へ) }
     menu(s, cb) {
       const bs = BIKES.map((b) => b[2]), lo = STATS.map((_, i) => Math.min(...bs.map((b) => b[i]))), hi = STATS.map((_, i) => Math.max(...bs.map((b) => b[i])));
       const d = el(`<div class="scr mn"><a class="back tx" href="index.html">← アプリにもどる</a><div class="in">
         <p class="logo d">AMAAKARI <em>GP</em></p><p class="lsub">雨あかりグランプリ</p>
         <section class="row" data-k="course"><h3>コース<span class="note"></span></h3><div class="seg">${COURSES.map((c, i) => `<button type="button" data-v="${i}">${c[0]}</button>`).join("")}</div></section>
-        <section class="row own" data-k="look"><h3>乗り手</h3><div class="pk"><span class="nmv"></span><div class="dots">${RIDERS.map((r, i) => `<button type="button" data-v="${i}" style="--c:${r[1]}" aria-label="${r[0]}"></button>`).join("")}</div></div></section>
-        <section class="row own" data-k="bike"><h3>自転車<span class="note"></span></h3><div class="seg s">${BIKES.map((b, i) => `<button type="button" data-v="${i}">${b[0]}</button>`).join("")}</div><div class="bars">${STATS.map((t) => `<div>${t}<u></u></div>`).join("")}</div></section>
-        <section class="row own" data-k="cls"><h3>つよさ<span class="note"></span></h3><div class="seg">${CLS.map((c, i) => `<button type="button" data-v="${i}">${c[0]}</button>`).join("")}</div></section>
-        <div class="acts"><button type="button" class="go" data-k="go">スタート</button><button type="button" class="sb" data-k="opts">操作と設定</button></div>
+        <section class="row" data-k="look"><h3>乗り手</h3><p class="note gr">ガレージの自転車と乗り手で走ります</p><div class="pk"><span class="nmv"></span><div class="dots">${RIDERS.map((r, i) => `<button type="button" data-v="${i}" style="--c:${r[1]}" aria-label="${r[0]}"></button>`).join("")}</div></div></section>
+        <section class="row" data-k="bike"><h3>自転車<span class="note"></span></h3><div class="seg s">${BIKES.map((b, i) => `<button type="button" data-v="${i}">${b[0]}</button>`).join("")}</div><div class="bars">${STATS.map((t) => `<div>${t}<u></u></div>`).join("")}</div></section>
+        <section class="row" data-k="cls"><h3>つよさ<span class="note"></span></h3><div class="seg">${CLS.map((c, i) => `<button type="button" data-v="${i}">${c[0]}</button>`).join("")}</div></section>
+        <div class="acts"><button type="button" class="go" data-k="go">スタート</button><button type="button" class="sb" data-k="opts">操作と設定</button><button type="button" class="sb" data-k="more">道のりなど</button></div>
       </div><div class="foot tx"></div></div>`);
-      const rows = ["course", "look", "bike", "cls", "go", "opts"], N = { course: COURSES.length, look: 8, bike: 5, cls: 3 };
+      const rows = ["course", "look", "bike", "cls", "go", "opts", "more"], N = { course: COURSES.length, look: 8, bike: 5, cls: 3 };
       let f = rows.indexOf("go");
       const R = (k) => d.querySelector(`[data-k="${k}"]`);
       const draw = () => {
         const own = s.course === 0;
         for (const k of ["course", "look", "bike", "cls"]) R(k).querySelectorAll("[data-v]").forEach((b) => { const on = +b.dataset.v === s[k]; b.classList.toggle("on", on), b.setAttribute("aria-pressed", on); });
-        d.querySelectorAll(".own").forEach((r) => (r.hidden = !own));
+        // 本物の街とマグマの谷では、乗り手はガレージのもの。道のりを選べるのは、本物の街だけ
+        (R("look").querySelector(".pk").hidden = !own), (R("look").querySelector(".gr").hidden = own), (R("more").hidden = s.course !== 1);
+        if ((!own && rows[f] === "look") || (s.course !== 1 && rows[f] === "more")) f = rows.indexOf("go");
         R("course").querySelector(".note").textContent = COURSES[s.course][1], (R("look").querySelector(".nmv").textContent = RIDERS[s.look][0]), (R("bike").querySelector(".note").textContent = BIKES[s.bike][1]), (R("cls").querySelector(".note").textContent = CLS[s.cls][1]);
         const b = BIKES[s.bike][2];
         R("bike").querySelectorAll("u").forEach((u, i) => u.style.setProperty("--v", Math.round(20 + (80 * (b[i] - lo[i])) / (hi[i] - lo[i])) + "%"));
-        R("go").textContent = own ? "スタート" : "この先へ";
         rows.forEach((k, i) => R(k).classList.toggle("on", i === f));
         const t = cb.best?.(s);
-        d.querySelector(".foot").innerHTML = own ? (t ? `${CLS[s.cls][0]}の自己ベスト <span class="d">${time(t.t)}</span>` : "まだ記録がありません") : "";
+        d.querySelector(".foot").innerHTML = t ? `${CLS[s.cls][0]}の自己ベスト <span class="d">${time(t.t)}</span>` : "まだ記録がありません";
       };
       const set = (k, v) => { if (s[k] === v) return; s[k] = v; cb.change(k), draw(); };
       d.addEventListener("click", (e) => {
@@ -150,16 +154,18 @@
         f = rows.indexOf(k);
         if (k === "go") return cb.start();
         if (k === "opts") return cb.opts();
+        if (k === "more") return cb.more();
         cb.ui("UI"), set(k, +b.dataset.v), draw();
       });
       const nav = (a) => {
-        const own = s.course === 0, ok = (i) => own || !["look", "bike", "cls"].includes(rows[i]);
-        const mv = (st) => { do f = (f + st + rows.length) % rows.length; while (!ok(f)); cb.ui("UI"), draw(); };
-        const k = rows[f];
-        if (a === "up") mv(k === "opts" ? -2 : -1);
-        else if (a === "down") mv(k === "go" ? 2 : 1);
-        else if (a === "left" || a === "right") { if (k === "go" || k === "opts") (f = rows.indexOf(k === "go" ? "opts" : "go")), cb.ui("UI"), draw(); else cb.ui("UI"), set(k, (s[k] + (a === "left" ? -1 : 1) + N[k]) % N[k]); }
-        else if (a === "ok") k === "opts" ? cb.opts() : k === "go" || true ? cb.start() : 0;
+        const k = rows[f], ac = s.course === 1 ? ["go", "opts", "more"] : ["go", "opts"], up = ["course", ...(s.course === 0 ? ["look"] : []), "bike", "cls", "go"], st = a === "up" || a === "left" ? -1 : 1, j = ac.indexOf(k);
+        if (a === "ok") return k === "opts" ? cb.opts() : k === "more" ? cb.more() : cb.start();
+        if (a === "back") return;
+        cb.ui("UI");
+        if (a === "up" || a === "down") f = rows.indexOf(up[(up.indexOf(j >= 0 ? "go" : k) + st + up.length) % up.length]);
+        else if (j >= 0) f = rows.indexOf(ac[(j + st + ac.length) % ac.length]);
+        else return set(k, (s[k] + st + N[k]) % N[k]);
+        draw();
       };
       draw(), this.root.append(d);
       return { nav, draw, close: () => d.remove(), el: d };
@@ -180,7 +186,7 @@
           const first = !key;
           key = k;
           d.querySelector("h2").innerHTML = head;
-          d.querySelector(".ls").innerHTML = rows.map((r, i) => `<div class="rr${i === me ? " me" : ""}" style="${first ? `animation-delay:${i * 0.05}s` : "animation:none"}"><span class="d">${i + 1}</span><span class="c" style="--c:${RIDERS[r.look][1]}"></span><span>${RIDERS[r.look][0]}</span><span class="bk">${BIKES[r.bike][0]}</span><span class="t d">${r.fin ? time(r.t) : "走行中"}</span></div>`).join("");
+          d.querySelector(".ls").innerHTML = rows.map((r, i) => `<div class="rr${i === me ? " me" : ""}" style="${first ? `animation-delay:${i * 0.05}s` : "animation:none"}"><span class="d">${i + 1}</span><span class="c" style="--c:${RIDERS[r.look][1]}"></span><span>${r.name || RIDERS[r.look][0]}</span><span class="bk">${BIKES[r.bike][0]}</span><span class="t d">${r.fin ? time(r.t) : "走行中"}</span></div>`).join("");
         },
         nav: (a) => { if (a === "left" || a === "right" || a === "up" || a === "down") (f ^= 1), cb.ui("UI"), hi(); else if (a === "ok") cb[bs[f].dataset.a](); else if (a === "back") cb.menu(); },
         close: () => d.remove(),
@@ -188,14 +194,14 @@
     }
 
     // ---------- ひと休み・操作と設定 ----------
-    // race: レース中なら true。o: 設定の値 cb: { resume, again, menu, set(k, v) }
-    pause(race, o, cb) {
+    // race: レース中なら true。o: 設定の値 cb: { resume, again, menu, set(k, v) } extra: コースごとの設定 [{ k: 名前, t: 見出し, a: [[値, 文], …] }]
+    pause(race, o, cb, extra = []) {
       const sw = (k, t, a) => `<span>${t}</span><div class="seg" data-o="${k}">${a.map(([v, n]) => `<button type="button" data-v="${v}">${n}</button>`).join("")}</div>`;
       const d = el(`<div class="scr ps"><div class="in"><h2>${race ? "ひと休み" : "操作と設定"}</h2>
         <div class="acts">${race ? `<button type="button" class="go on" data-a="resume">つづける</button><button type="button" class="sb" data-a="again">はじめから</button><button type="button" class="sb" data-a="menu">やめる</button>` : `<button type="button" class="go on" data-a="resume">とじる</button>`}</div>
         <div class="two"><div class="opt"><span>曲の大きさ</span><input type="range" min="0" max="100" data-o="music" aria-label="曲の大きさ"><span>音の大きさ</span><input type="range" min="0" max="100" data-o="sfx" aria-label="効果音の大きさ">
-        ${sw("auto", "自動でこぐ", [[0, "切"], [1, "入"]])}${sw("assist", "壁をよける手伝い", [[0, "切"], [1, "入"]])}${sw("res", "絵の細かさ", [[0, "自動"], [1, "いちばん細かく"], [0.7, "ふつう"], [0.5, "軽く"]])}${sw("perf", "性能を表示", [[0, "切"], [1, "入"]])}</div>
-        <div class="keys"><div><kbd>↑</kbd><kbd>W</kbd>こぐ</div><div><kbd>←</kbd><kbd>→</kbd>曲がる</div><div><kbd>Space</kbd><kbd>Shift</kbd>跳ねる・曲がりながら押し続けてドリフト</div><div><kbd>↓</kbd><kbd>S</kbd>ブレーキ</div><div><kbd>E</kbd>アイテム(押し続けると、うしろに持つ)</div><div><kbd>R</kbd>アイテムを逆向きに使う</div><div><kbd>Q</kbd>うしろを見る</div><div><kbd>Esc</kbd><kbd>P</kbd>ひと休み</div></div></div>
+        ${sw("auto", "自動でこぐ", [[0, "切"], [1, "入"]])}${sw("assist", "壁をよける手伝い", [[0, "切"], [1, "入"]])}${extra.map((e) => sw(e.k, e.t, e.a)).join("")}${this.o.open ? "" : sw("res", "絵の細かさ", [[0, "自動"], [1, "いちばん細かく"], [0.7, "ふつう"], [0.5, "軽く"]])}${sw("perf", "性能を表示", [[0, "切"], [1, "入"]])}</div>
+        <div class="keys"><div><kbd>↑</kbd><kbd>W</kbd>こぐ</div><div><kbd>←</kbd><kbd>→</kbd>曲がる</div><div><kbd>Space</kbd><kbd>Shift</kbd>跳ねる・曲がりながら押し続けてドリフト</div><div><kbd>↓</kbd><kbd>S</kbd>ブレーキ</div><div><kbd>E</kbd>アイテム(押し続けると、うしろに持つ)</div><div><kbd>R</kbd>アイテムを逆向きに使う</div><div><kbd>Q</kbd>うしろを見る</div>${this.o.open ? "<div><kbd>V</kbd>視点を変える</div>" : ""}<div><kbd>Esc</kbd><kbd>P</kbd>ひと休み</div></div></div>
         <p class="note">ドリフトを長くつづけるほど、火花が 青 → だいだい → 桃色 と変わり、放したときのダッシュが伸びます。ジャンプ台の先で Space を押すと技が決まり、着地で加速します。スタートは「2」が出た直後にこぎはじめるとロケットスタートです。ゲームパッドも使えます(A こぐ・R ドリフト・L アイテム)。</p><p class="note" style="opacity:.6">${KT.VER ? "版 " + KT.VER.replace("?v=", "") : ""}</p>
       </div></div>`);
       const draw = () => { d.querySelectorAll(".seg[data-o]").forEach((s) => s.querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.v === +o[s.dataset.o]))); d.querySelectorAll("input").forEach((i) => (i.value = Math.round(o[i.dataset.o] * 100))); };

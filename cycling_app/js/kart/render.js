@@ -329,13 +329,4 @@
     }
   }
   KT.Renderer = Renderer, (KT.TU = TU), (KT.GRID = GRID), (KT.loadImg = loadImg), (KT.UBO = U);
-
-  // C++ の芯(core.wasm)を動かす
-  KT.loadCore = async (url) => {
-    const r = await fetch(url), module = await WebAssembly.compile(await r.arrayBuffer()), imp = {};
-    for (const i of WebAssembly.Module.imports(module)) (imp[i.module] ??= {})[i.name] = () => 0;
-    const x = (await WebAssembly.instantiate(module, imp)).exports;
-    x._initialize();
-    return { x, module };
-  };
 })();

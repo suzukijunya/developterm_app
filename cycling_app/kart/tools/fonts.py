@@ -7,10 +7,11 @@ from fontTools.ttLib import TTFont
 SRC = sys.argv[1]
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 text = ""
-for f in ["race.html", "js/kart/hud.js", "js/kart/icons.js", "js/kart/main.js", "js/kart/render.js"]:
+for f in ["race.html", "street.html", "js/kart/hud.js", "js/kart/icons.js", "js/kart/main.js", "js/kart/play.js", "js/kart/street.js", "js/kart/render.js"]:
     p = os.path.join(ROOT, f)
     if os.path.exists(p):
         s = open(p, encoding="utf8").read()
+        if f == "street.html": s = "".join(re.findall(r"<h[12]>.*?</h[12]>|<button.*?</button>", s))  # 見出しとボタンだけ
         s = re.sub(r"(?m)(^|[ ;{}(),])//.*$", "", s)  # 注釈の字は入れない
         text += s
 ascii_ = "".join(map(chr, range(32, 127)))
