@@ -116,18 +116,19 @@
     }
     // ブラウザは、キーかクリックのあとでないと音を出せない。最初の操作で呼ぶ
     unlock() {
+      if (this.dead) return;
       if (!this.ac) {
         const C = window.AudioContext || window.webkitAudioContext;
         if (!C) return;
-        const ac = (this.ac = new C({ latencyHint: "interactive" })), G = (v) => { const g = ac.createGain(); g.gain.value = v; return g; };
+        const ac = (this.ac = new C({ latencyHint: "interactive" })), sr = ac.sampleRate, G = (v) => { const g = ac.createGain(); g.gain.value = v; return g; }; // sr は機械で違う(Mac は 48000 が多い)
         this.out = G(1);
         const lim = ac.createDynamicsCompressor();
         (lim.threshold.value = -8), (lim.knee.value = 6), (lim.ratio.value = 8), (lim.attack.value = 0.003), (lim.release.value = 0.16);
         this.out.connect(lim).connect(ac.destination);
         this.sfx = G(this.opt.sfx), this.sfx.connect(this.out);
-        // 街の響き。屋根の下・トンネルでは強く
-        const len = (SR * 1.7) | 0, ir = ac.createBuffer(2, len, SR), rv = ac.createConvolver(), hp = ac.createBiquadFilter();
-        for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < len; i++) { const t = i / SR; lp += (0.75 - 0.5 * (t / 1.7)) * (Math.random() * 2 - 1 - lp); d[i] = lp * Math.exp(-t / 0.36) * (i < 300 ? i / 300 : 1); } for (const [t, a] of [[0.021, 0.5], [0.034, 0.42], [0.053, 0.3], [0.079, 0.22]]) d[((t + c * 0.004) * SR) | 0] += a; }
+        // 街の響き。屋根の下・トンネルでは強く。ConvolverNode は、機械と違う周波数のデータを受けとらない(エラーになる)ので、sr で作る
+        const len = (sr * 1.7) | 0, ir = ac.createBuffer(2, len, sr), rv = ac.createConvolver(), hp = ac.createBiquadFilter();
+        for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < len; i++) { const t = i / sr; lp += (0.75 - 0.5 * (t / 1.7)) * (Math.random() * 2 - 1 - lp); d[i] = lp * Math.exp(-t / 0.36) * (i < 300 ? i / 300 : 1); } for (const [t, a] of [[0.021, 0.5], [0.034, 0.42], [0.053, 0.3], [0.079, 0.22]]) d[((t + c * 0.004) * sr) | 0] += a; }
         (rv.buffer = ir), (hp.type = "highpass"), (hp.frequency.value = 180);
         this.rev = G(0.2), this.rev.connect(hp).connect(rv).connect(this.sfx);
         this.amb = ac.createBiquadFilter(), (this.amb.type = "lowpass"), (this.amb.frequency.value = 16000), this.amb.connect(this.sfx); // 雨などの、まわりの音
@@ -138,6 +139,14 @@
         if (this.want) this.music(this.want[0], this.want[1]);
       }
       if (this.ac.state !== "running" && !this.held) this.ac.resume().catch(() => {});
+    }
+    // 音の部品が失敗したら、音だけを切って、レースはそのまま続ける
+    fail(e) {
+      if (this.dead) return;
+      (this.dead = true), (KT.errors ||= []).push("音: " + String(e?.stack || e)), clearInterval(this.timer);
+      const ac = this.ac;
+      (this.ac = null), (this.loop = {}), (this.old = []), (this.cur = this.want = null);
+      try { ac?.close().catch(() => {}); } catch (_) {}
     }
     loops() {
       if (this.loop.rain) return;
@@ -275,5 +284,11 @@
       if (this.ac) this.mus.gain.setTargetAtTime(this.opt.music, this.ac.currentTime, 0.03), this.sfx.gain.setTargetAtTime(this.opt.sfx, this.ac.currentTime, 0.03);
     }
   }
+  for (const k of ["unlock", "loops", "play", "ui", "event", "update", "music", "tick", "hold", "volume"]) {
+    const f = Audio.prototype[k];
+    Audio.prototype[k] = function (...a) { try { return f.apply(this, a); } catch (e) { this.fail(e); } };
+  }
+  const build = Audio.prototype.build;
+  Audio.prototype.build = function (...a) { return build.apply(this, a).catch((e) => this.fail(e)); };
   KT.Audio = Audio;
 })();
