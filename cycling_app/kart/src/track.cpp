@@ -120,6 +120,11 @@ F Track::lineAt(F ss) const {
   int i = (int)f;
   return mix(s[wrap(i)].line, s[wrap(i + 1)].line, f - i);
 }
+// 台 r から、速さ v・上向き vy で飛んだ人の胸が、飛び出しから x m 先で通る高さ(その場所の道の面から)
+F Track::arcH(const Ramp& r, F d, F x, F v, F vy) const {
+  F u = x / v;
+  return pos(r.s1 - .01f, d).y + .8f + vy * u - .5f * FLY_G * u * u - pos(r.s1 + x, d).y;
+}
 V3 Track::pos(F ss, F d, F h) const {
   F f = wrapS(ss) / ds;
   int i = (int)f;

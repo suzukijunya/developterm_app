@@ -19,6 +19,11 @@ Input Sim::think(Racer& r, F h) {
     if (!t->far_) r.aiMul = 1 - std::min(LO[cls], std::max(0.f, -gap - 20) * .0015f) + std::min(HI[cls], std::max(0.f, gap - 50) * .0006f);
     else r.aiMul = 1 - std::min(LO2[cls], std::max(0.f, -gap - 14) * .0026f) + std::min(HI2[cls], std::max(0.f, gap - 40) * .0010f);
   }
+  if (r.fly && r.air && r.state == RS_RUN) { // ジャンプ台から飛んでいる間は、技だけ
+    thinkAir(r, q), r.aiDrift = false, r.stuckT = 0;
+    if (r.trail) q.btn |= B_ITEM;
+    return q;
+  }
   r.laneT -= h;
   if (r.laneT <= 0) r.laneT = rng.r(1.6f, 4.0f), r.laneO = rng.r(-2.3f, 2.3f);
   bool open = !t->loop;
@@ -58,6 +63,10 @@ Input Sim::think(Racer& r, F h) {
   for (const Racer& o : R) {
     if (o.id == r.id) continue;
     F a = t->diff(r.s, o.s), dd = o.d - r.d;
+    if (o.state == RS_CRASH) { // 転んでいる選手と、その自転車
+      for (int k = 0; k < 2; k++) { F a2 = a + (k ? o.bz : 0), d2 = dd + (k ? o.bx : 0); if (a2 > 0 && a2 < 26 && std::fabs(d2) < 1.3f) av += (d2 > 0 ? -1.f : 1.f) * (1.8f - std::fabs(d2)); }
+      continue;
+    }
     if (a > .3f && a < 6.5f && std::fabs(dd) < .95f && o.v < r.v + .5f) av += (dd > 0 ? -1.f : 1.f) * (1.25f - std::fabs(dd));
     else if (std::fabs(a) < 1.8f && std::fabs(dd) < 1.15f) av += (dd > 0 ? -1.f : 1.f) * .6f;
   }
@@ -106,8 +115,6 @@ Input Sim::think(Racer& r, F h) {
   if (!r.dd && need > 1.35f * B.turn * tk && r.boostT <= 0) q.btn &= ~B_GAS;
   if (std::fabs(err) > 1.0f && v > 10) q.btn &= ~B_GAS, q.btn |= B_BRAKE;
   if (r.v > cap) { q.btn &= ~B_GAS; if (r.v > cap * 1.05f + .2f) q.btn |= B_BRAKE; }
-  // ジャンプの技
-  if (r.air && r.rampT < .25f && !r.trick && hashf(r.id * 13 + (int)r.s / 30, r.lap) < .5f + .22f * cls) q.btn |= (r.prevBtn & B_DRIFT) ? 0 : B_DRIFT;
   // 引っかかったら、もどす
   r.stuckT = r.state == RS_RUN && r.v < 3 && time > 2 && !(open && (r.fin || cap < 3)) ? r.stuckT + h : 0;
   if (r.stuckT > 2.2f) r.stuckT = 0, rescue(r);

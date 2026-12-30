@@ -2,16 +2,16 @@
 #include "scene.h"
 
 V3 hexc(int c) { auto f = [](int v) { return std::pow(v / 255.f, 2.2f); }; return V3(f(c >> 16 & 255), f(c >> 8 & 255), f(c & 255)); }
-// 選手ごとの色: 車体・2つめ・光・かさ
+// 選手ごとの色: 車体・2つめ・光
 const Look LOOKS[NR] = {
-  {0xd4122a, 0xf2f2f2, 0xff3a4a, 0xd4122a, 1.f, 1, true},   // 赤
-  {0xff8cc4, 0xffffff, 0xff6ac0, 0xff9ad0, 1.f, 0, false},   // ピンク(白ギャルの整備士)
-  {0x1f7dff, 0xffffff, 0x3aa0ff, 0x2f8fff, 1.f, 1, false},   // 青
-  {0xffc21a, 0x15161a, 0xffc040, 0xffd23f, 1.f, 1, true},   // 黄
-  {0x22c98a, 0xf4fff8, 0x3affb0, 0x34d89a, 1.f, 0, false},   // みどり
-  {0x8a4bff, 0xffe9ff, 0xa470ff, 0x9a62ff, 1.f, 1, false},   // むらさき
-  {0xff6a1a, 0x15161a, 0xff8a3a, 0xff7a2a, 1.f, 0, true},   // だいだい
-  {0xe9edf2, 0x15161a, 0xd8f0ff, 0xf2f5fa, 1.f, 1, false},   // 白
+  {0xd4122a, 0xf2f2f2, 0xff3a4a, 1.f, 1, true},   // 赤
+  {0xff8cc4, 0xffffff, 0xff6ac0, 1.f, 0, false},   // ピンク(白ギャルの整備士)
+  {0x1f7dff, 0xffffff, 0x3aa0ff, 1.f, 1, false},   // 青
+  {0xffc21a, 0x15161a, 0xffc040, 1.f, 1, true},   // 黄
+  {0x22c98a, 0xf4fff8, 0x3affb0, 1.f, 0, false},   // みどり
+  {0x8a4bff, 0xffe9ff, 0xa470ff, 1.f, 1, false},   // むらさき
+  {0xff6a1a, 0x15161a, 0xff8a3a, 1.f, 0, true},   // だいだい
+  {0xe9edf2, 0x15161a, 0xd8f0ff, 1.f, 1, false},   // 白
 };
 
 void Scene::put(int part, const M4& m, int a, int b, V3 g, F x) {
@@ -33,14 +33,15 @@ void Scene::bike(Sim& S, int i, F dt) {
   auto D = [&](F& v, F to, F rate) { v = snap ? to : damp(v, to, rate, dt); };
   // なめらかに変わる値
   F spd = r.v / 24.f;
-  bool dash = r.boostT > 0 || r.star > 0 || r.train > 0, fly = r.air && r.airT > .25f && !r.glide;
-  D(p.tuck, r.state != RS_RUN || r.fin || r.glide ? 0.f : dash ? 1.f : .45f * smooth(.75f, 1.05f, spd), 7);
+  bool dash = r.boostT > 0 || r.star > 0 || r.train > 0, fly = r.fly && r.air && r.state == RS_RUN, down = r.state == RS_CRASH; // fly: ジャンプ台から飛んでいる
+  F whirl = fly ? sat((std::fabs(r.wF) + std::fabs(r.wS)) / 6) : 0; // 回っている間は、体を小さく丸める
+  D(p.tuck, r.state != RS_RUN || r.fin ? 0.f : fly ? .25f + .75f * whirl : dash ? 1.f : .45f * smooth(.75f, 1.05f, spd), 7);
   D(p.foot[0], r.dd < 0 && !r.air ? 1.f : 0.f, 11), D(p.foot[1], r.dd > 0 && !r.air ? 1.f : 0.f, 11);
-  D(p.stand, r.state != RS_RUN ? .3f : fly ? .9f : r.pedal > .6f && !dash && spd < .55f && S.time > -.1f && !r.fin ? .85f : 0.f, 6);
-  D(p.gl, r.glide ? 1.f : 0.f, r.glide ? 9.f : 13.f);
+  D(p.stand, r.state != RS_RUN ? .3f : fly ? mix(.95f, .42f, whirl) : r.air && r.airT > .25f ? .9f : r.pedal > .6f && !dash && spd < .55f && S.time > -.1f && !r.fin ? .85f : 0.f, 6);
+  D(p.fly, fly && r.airT > .05f ? 1.f : 0.f, 10);
   D(p.cheer, r.fin && r.state == RS_RUN && r.finT + 1.2f < S.race && r.v < 17 && std::fabs(r.lean) < .24f ? 1.f : 0.f, 3.5f); // 大きく傾いている間は、ハンドルを持つ
   D(p.flail, r.state == RS_FALL || (r.state == RS_FLIP && r.stT < .95f) ? 1.f : 0.f, 14);
-  D(p.arm, r.useT < .32f && !r.glide ? 1.f : 0.f, 20);
+  D(p.arm, r.useT < .32f && !fly ? 1.f : 0.f, 20);
   D(p.turn, clampf(r.st * .6f + r.dd * .5f, -1, 1), 7);
   D(p.headY, clampf(-(r.st * .22f + r.dd * .34f), -.7f, .7f), 6); // 曲がる先を見る(左が +)
   D(p.fd, r.v < 1.2f && r.state == RS_RUN && !r.air && !r.fin && S.time < -1.15f ? 1.f : 0.f, 9); // 止まっている間は、左足を地面につく
@@ -48,10 +49,13 @@ void Scene::bike(Sim& S, int i, F dt) {
   D(p.sq, sq, 26);
   F dc = r.crank - p.lastCrank; p.lastCrank = r.crank;
   if (dc < 0 || dc > 2) dc = 0;
-  if (p.foot[0] + p.foot[1] < .3f) p.ck += dc; // ドリフト中は、外側の足を下にして止める
+  if (fly || down) p.ck += wrapA((std::cos(p.ck) > 0 ? 0 : PI) - p.ck) * (1 - std::exp(-9 * dt)); // 空中では、ペダルを水平にして立つ
+  else if (p.foot[0] + p.foot[1] < .3f) p.ck += dc; // ドリフト中は、外側の足を下にして止める
   else { F to = r.dd < 0 || p.foot[0] > p.foot[1] ? PI * .5f : -PI * .5f; p.ck += wrapA(to - p.ck) * (1 - std::exp(-12 * dt)); }
   if (p.fd > .02f) p.ck += wrapA(.55f - p.ck) * p.fd;
   D(p.sway, p.stand > .3f && !r.air ? std::sin(p.ck) * .10f * p.stand : 0, 20);
+  D(p.bar, down && r.upK < .3f ? (r.id & 1 ? .62f : -.62f) : 0, 9); // 転ぶと、ハンドルが横を向く
+  p.rag += dt * (1.5f + 10 * (down ? sat(len(r.bcw) / 5) : 0)); // 転がる勢いで、手足がゆれる
   p.init = true;
 
   // 自転車の向き
@@ -62,14 +66,13 @@ void Scene::bike(Sim& S, int i, F dt) {
   M4 B; B.z = f, B.y = up, B.x = cross(up, f), B.p = r.p;
   M4 W = B * mRZ(lean);
   if (r.state == RS_FLIP) { F k = sat(r.stT / .95f); k = k * k * (3 - 2 * k); V3 c(0, .8f, 0); W = W * mT(c) * mRX(-TAU * k) * mT(-c); }
-  if (r.trick && r.air) { // 技: 横にひねる / 後ろへ1回転
-    F k = sat(r.trickT / .62f), e = k * k * (3 - 2 * k), s = std::sin(PI * k);
-    V3 c(0, .75f, 0);
-    if (r.trick == 1) W = W * mT(c) * mRY(TAU * e) * mRZ(-.35f * s) * mT(-c);
-    else if (r.trick == 2) W = W * mT(c) * mRY(-TAU * e) * mRZ(.35f * s) * mT(-c);
-    else if (r.trick == 3) W = W * mT(c) * mRX(-.45f * s) * mT(-c);
-    else W = W * mT(c) * mRX(-TAU * e) * mT(-c);
+  M4 WR; // 乗り手の置き場所
+  if (down) W = S.crashM(r), WR = S.riderM(r); // 転んでいる: 自転車と乗り手は、べつべつ
+  else if (r.aF != 0 || r.aS != 0 || r.aR != 0) { // 技。着地のあと、ずれが残っている間は、車輪が道に沈まない分だけ持ち上げる
+    W = W * S.trickM(r);
+    if (!r.air) W.p += r.n * std::max(0.f, -Sim::lowest(W, r.p, r.n, false));
   }
+  if (!down) WR = W;
   bw[i] = W;
   bk[i][0] = r.p.x, bk[i][2] = r.p.z, bk[i][3] = yaw;
   Ground g = S.t->ground(r.p + V3(0, .5f, 0), r.idx);
@@ -81,8 +84,14 @@ void Scene::bike(Sim& S, int i, F dt) {
   fade[i] = i ? 1 - smooth(1.1f, 2.5f, len(r.p + V3(0, 1.1f, 0) - S.cam.eye)) : 0;
   if (fade[i] > .97f) vis[i] = false;
   if (!bikes) {
-    F q[28] = {W.x.x, W.x.y, W.x.z, W.y.x, W.y.y, W.y.z, W.z.x, W.z.y, W.z.z, W.p.x, W.p.y, W.p.z, p.tuck, p.stand, p.ck, r.pedal, p.fd, p.foot[0], p.foot[1], p.cheer, r.st, p.headY, S.t->baseY(r.s, r.d), vis[i] ? 1.f : 0.f, r.crank, r.wheel, (F)r.state, r.air ? r.airT : -1.f};
+    F q[28] = {W.x.x, W.x.y, W.x.z, W.y.x, W.y.y, W.y.z, W.z.x, W.z.y, W.z.z, W.p.x, W.p.y, W.p.z, p.tuck, p.stand, p.ck, r.pedal, p.fd, p.foot[0], p.foot[1], p.cheer, r.st - r.aR * 1.6f, p.headY, S.t->baseY(r.s, r.d), vis[i] ? 1.f : 0.f, r.crank, r.wheel, (F)r.state, r.air ? r.airT : -1.f};
     std::memcpy(body[i], q, sizeof q);
+    if (down) {
+      Limp m(r, WR, p.rag);
+      V3 hip(.09f, .958f, -.196f), sh = V3(.19f, .958f, -.196f) + m.sd * .53f, h0 = m.hand(0, sh), h1 = m.hand(1, V3(-sh.x, sh.y, sh.z)), f0_ = m.foot(0, hip), f1 = m.foot(1, V3(-hip.x, hip.y, hip.z));
+      F u[28] = {WR.x.x, WR.x.y, WR.x.z, WR.y.x, WR.y.y, WR.y.z, WR.z.x, WR.z.y, WR.z.z, WR.p.x, WR.p.y, WR.p.z, r.limp, h0.x, h0.y, h0.z, h1.x, h1.y, h1.z, f0_.x, f0_.y, f0_.z, f1.x, f1.y, f1.z, m.ph, 1};
+      std::memcpy(man[i], u, sizeof u);
+    } else man[i][12] = man[i][26] = 0;
   }
   if (!vis[i]) return;
 
@@ -94,7 +103,7 @@ void Scene::bike(Sim& S, int i, F dt) {
   F sr = r.star > 0 ? sat(r.star * 2) : -fade[i]; // にじ色に光る強さ(マイナスは、すかす量)
   if (bikes) {
   put(PT_FRAME + k, W, a, b, gl, sr);
-  F sa = -(r.st * .13f) + r.dd * .26f;
+  F sa = -(r.st * .13f) + r.dd * .26f + r.aR * .21f + p.bar;
   V3 ax = norm(BK_HEAD1 - BK_HEAD0);
   M4 H; { V3 u = ax, x0(1, 0, 0), z0 = cross(x0, u); H.x = x0 * std::cos(sa) - z0 * std::sin(sa), H.z = x0 * std::sin(sa) + z0 * std::cos(sa), H.y = u; M4 I; I.x = x0, I.y = u, I.z = z0; H = H * mInv(I); H = mT(BK_HEAD0) * H * mT(-BK_HEAD0); }
   M4 K = W * H;
@@ -108,12 +117,7 @@ void Scene::bike(Sim& S, int i, F dt) {
   if (bl > .02f) put(PT_BLUR, wf, a, b, V3(), bl), put(PT_BLUR, wr, a, b, V3(), bl);
   put(PT_CRANK, W * mT(BK_BB) * mRX(p.ck), a, b, gl, sr);
   for (int s = 0; s < 2; s++) { F A = p.ck + (s ? 0 : PI), q2 = s ? -1.f : 1.f; put(PT_PEDAL, W * mT(BK_BB + V3(q2 * .118f, -std::sin(A) * BK_CR, std::cos(A) * BK_CR)) * mRX(.25f + .16f * std::sin(A + .6f)), a, b, V3(), sr); }
-  pose(S, i, W, dt);
-  } else if (p.gl > .05f) { // 画面側のモデルで描くとき: かさは、ハンドルに立てる
-    F q = smooth(0, 1, p.gl), sx = mix(.12f, 1.55f, q);
-    M4 um; um.p = W.pt(V3(0, .93f, .42f)), um.y = norm(mix(W.y, V3(0, 1, 0), .5f) - W.z * .13f), um.z = norm(W.z - um.y * dot(W.z, um.y)), um.x = cross(um.y, um.z);
-    um.x *= sx, um.z *= sx, um.y *= mix(1.1f, 1.25f, q);
-    put(PT_ROD, um, L.umb, L.b), put(PT_CANOPY, um, L.umb, L.b);
+  pose(S, i, WR, dt);
   }
   // 持っているアイテム
   auto item = [&](int it, const M4& m) {
@@ -173,6 +177,7 @@ void Scene::frame(Sim& S, F dt) {
     F d2 = len2(r.p - C.eye);
     if (heads < 4 && d2 < 55 * 55) light(W.pt(V3(0, .86f, .62f)), i ? 15.f : 24.f, V3(1.f, 1.02f, 1.08f) * (i ? 13.f : 26.f), norm(W.dir(V3(0, -.16f, 1))), .93f, .74f), heads++;
     if (d2 > 45 * 45) continue;
+    if (!i && C.sky > .05f) { V3 q = r.p + V3(0, 1, 0), a = norm(C.eye - q); light(q + a * 2.6f + V3(0, 1.7f, 0), 6.5f, V3(1.f, .97f, .92f) * (11.f * C.sky)); } // 空中の自分が、夜の街にまぎれないように
     V3 bp = r.p - fwdOf(r.dir + r.body) * .55f + V3(0, .28f, 0);
     static const int TC[4] = {0, 0x4fc0ff, 0xffa030, 0xff4fd0};
     F fk = .8f + .35f * noise2(t * 23 + i * 9, 3);
@@ -273,8 +278,12 @@ void Scene::frame(Sim& S, F dt) {
   F spd = me.v * 3.6f;
   F V[64] = {C.eye.x, C.eye.y, C.eye.z, fv, C.r.x, C.r.y, C.r.z, t, C.u.x, C.u.y, C.u.z, S.flash, C.f.x, C.f.y, C.f.z, open_, C.vel.x, C.vel.y, C.vel.z, sat(me.boostT * 4) * (me.boostT > 0), pn.x, pn.y, pn.z, -dot(pn, wp),
              (F)S.phase, S.phT, S.race, S.time, spd, (F)me.coins, (F)me.rank, (F)me.lap, (F)S.laps, (F)me.item[0], (F)me.item[1], (F)me.cnt[0], (F)me.cnt[1], me.roul, (F)me.roulSlot, me.star, me.train, me.imo, (F)me.dd, (F)me.tier, me.charge, me.boostT, me.wind, S.warn, (F)S.warnType, me.wrongT,
-             (F)me.state, me.fin ? 1.f : 0.f, me.finT, me.best, me.lapT0, me.s, me.air ? 1.f : 0.f, me.glide ? 1.f : 0.f, (F)me.surf, (F)me.fl, me.slipT, S.thunder, (F)(pv.size() / 12), C.back};
+             (F)me.state, me.fin ? 1.f : 0.f, me.finT, me.best, me.lapT0, me.s, me.air ? 1.f : 0.f, me.fly && me.air ? 1.f : 0.f, (F)me.surf, (F)me.fl, me.slipT, S.thunder, (F)(pv.size() / 12), C.back};
   std::memcpy(view, V, sizeof V);
+  int why = 0; F bad = S.badness(me, &why);
+  bool sky = me.fly && me.air && me.state == RS_RUN && me.train <= 0;
+  F Q[16] = {sky ? 1.f : 0.f, wrapA(me.aF), wrapA(me.aS), me.aR, me.left, me.airT, (F)me.res, me.resT, (F)me.nF, (F)me.nS, (F)(me.nR + me.whip), bad, (F)why, (F)(sky ? S.cueOf(me) : 0), S.safeOf(0), S.safeOf(1)};
+  std::memcpy(trick, Q, sizeof Q);
   for (int i = 0; i < NR; i++) {
     const Racer& r = S.R[i];
     F q[16] = {r.p.x, r.p.y, r.p.z, r.s, r.d, (F)r.prog, (F)r.rank, (F)r.lap, r.fin ? 1.f : 0.f, r.finT, (F)r.look, r.v, r.star > 0 ? r.star : -fade[i], (F)r.coins, r.best, (F)r.bike};

@@ -125,6 +125,7 @@ const Race = (() => {
     const now = performance.now();
     if (C.sim.paused) return msg("街を読みこんでいます", 0.3 + 0.35 * Math.min(1, (now - L.t0) / 30000));
     L.free ||= now;
+    if (L.models <= 0) keyMats(B[0].g); // 描く準備(Warm)の前に
     const w = now - L.free, ok = L.spots && road.i1 < road.i0 && L.models <= 0 && C.ready();
     msg("もうすぐです", 0.7 + 0.3 * Math.min(1, w / 20000));
     if (!L.spots || !(ok || w > 45000)) return void (L.fin = 0);
@@ -224,6 +225,33 @@ const Race = (() => {
     (s.along = clamp(R[0].s, 0, road.n - 2)), (s.v = Math.abs(R[0].v)), (s.rAlong = R[1].s), (s.rV = Math.abs(R[1].v)), (s.done = false);
   }
 
+  // ---------- 空中の自分に当てる光 ----------
+  // 夜の街や溶岩の前では、暗い色のウェアが背景にまぎれて、車体の向きが見えない。飛んでいる間だけ、カメラの少し上からの光を1つ足す
+  const keyU = { uKeyC: { value: null }, uKeyD: { value: null } }, keyed = new WeakSet(), KEYW = { day: 0, dusk: 0.5, night: 1, rain: 1 };
+  function keyMats(g) {
+    g.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const m of [].concat(o.material)) {
+        if (!m || keyed.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial)) continue;
+        const ob = m.onBeforeCompile, k = "key|" + m.customProgramCacheKey();
+        keyed.add(m), (m.needsUpdate = true), (m.customProgramCacheKey = () => k);
+        m.onBeforeCompile = (sh, r) => {
+          ob.call(m, sh, r), Object.assign(sh.uniforms, keyU);
+          sh.fragmentShader = "uniform vec3 uKeyC, uKeyD;\n" + sh.fragmentShader.replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+            #ifdef RE_Direct
+            if (uKeyC.r > 0.0) { IncidentLight kL; kL.color = uKeyC; kL.direction = uKeyD; kL.visible = true; RE_Direct(kL, geometry, material, reflectedLight); }
+            #endif`);
+        };
+      }
+    });
+  }
+  function keyLight(dt) {
+    keyU.uKeyC.value ||= new C.THREE.Color(0, 0, 0), keyU.uKeyD.value ||= new C.THREE.Vector3(0.38, 0.6, 0.7).normalize();
+    const t = (V[57] ? 1 : 0) * (WR ? 1 : KEYW[C.timeMode()] || 0);
+    (K.key = t + ((K.key || 0) - t) * Math.exp(-dt * 6)) < 0.004 && (K.key = 0);
+    keyU.uKeyC.value.setRGB(1, 0.96, 0.9).multiplyScalar(3.6 * K.key);
+  }
+
   // ---------- 8人の場所と姿勢 ----------
   // C++ の道の高さと、いま画面に出ている道の高さは、少しちがうことがある(高さのデータが、あとから届くため)。差 dl を、なめらかに足す
   function place(real) {
@@ -239,7 +267,14 @@ const Race = (() => {
       (b.grip = f[a + 12]), (dyn.stand = f[a + 13]), (b.g.visible = f[a + 23] > 0);
       if (i) { if (b.g.visible && dt > 0) b.cpu ? b.cpu.pose(c, (v * dt) / 0.34, b) : b.pose(c, (v * dt) / 0.34); }
       else (b.cadO = dt > 0 ? c / dt : 0), C.gb(dt, c > 1e-5, v, f[a + 13] > 0.5) || b.pose(c, (v * dt) / 0.34);
+      // 転んだ乗り手は、自転車から投げ出される(場所と手足の行き先は C++ が決める)
+      const r = (x.kt_ptr(52) >> 2) + i * 28;
+      if (f[r + 26] > 0 && b.g.visible && (dt > 0 || !i)) {
+        const W = tmp.m.makeBasis(tmp.a.set(f[r + 6], f[r + 7], f[r + 8]), tmp.b.set(f[r + 3], f[r + 4], f[r + 5]), tmp.c.set(-f[r], -f[r + 1], -f[r + 2])).setPosition(f[r + 9], f[r + 10] + b.dl, f[r + 11]), k = f[r + 12] * f[r + 12] * (3 - 2 * f[r + 12]);
+        b.g.updateWorldMatrix(true, false), i ? b.cpu && b.cpu.thrown(b.g, W, f, r + 13, k) : View3D.thrown(null, b.g, W, f, r + 13, k);
+      }
     }
+    keyLight(dt);
     const m = (x.kt_ptr(9) >> 2) + clamp(Math.floor(R[0].s), 0, road.n - 2) * 19, h = Math.hypot(f[m + 3], f[m + 5]) || 1, g = B[0].g.position;
     return { x: g.x, y: f[o + 22] + B[0].dl, z: g.z, tx: f[m + 3] / h, tz: f[m + 5] / h };
   }
@@ -279,11 +314,12 @@ const Race = (() => {
     cam.quaternion.setFromRotationMatrix(tmp.m.makeBasis(tmp.a.set(V[4], V[5], V[6]), tmp.b.set(V[8], V[9], V[10]), tmp.c.set(-V[12], -V[13], -V[14])));
     (cam.fov = V[3] * RAD), (cam.near = 0.3), cam.updateProjectionMatrix();
   }
-  // 自分の目(opt.view 1)・ハンドルの上(2)からの視点。転んだとき・後ろを見るとき・ゴールのあとは、うしろからの視点
+  // 自分の目(opt.view 1)・ハンドルの上(2)からの視点。ジャンプ台から飛んでいるとき・転んだとき・後ろを見るとき・ゴールのあとは、うしろからの視点
   function first(real) {
     P.mem();
     const v = opt.view, f = P.f32, o = x.kt_ptr(46) >> 2, g = B[0].g, cam = C.camera, D = typeof View3D !== "undefined" ? View3D : null, { p: E, l, e, q } = tmp;
-    const yes = v > 0 && (G.ph === 1 || G.ph === 2) && !(f[o + 26] > 0) && !V[63];
+    K.fw = f[o + 26] > 0 || V[57] ? 0.35 : Math.max(0, (K.fw || 0) - real); // 着地で沈みこむ間は、まだ戻さない(自分の腕が、目の前を横切るため)
+    const yes = v > 0 && (G.ph === 1 || G.ph === 2) && !K.fw && !V[63];
     if (D && D.hideHead && K.hid !== (yes && v === 1)) D.hideHead((K.hid = yes && v === 1));
     if (D && D.brightHands) D.brightHands(yes);
     if (!yes) return (K.fp = 0), false;
@@ -299,7 +335,7 @@ const Race = (() => {
     if (v === 1) (E.z *= 0.35), (E.x -= 0.24 + 0.04 * f[o + 12]), (E.y += 0.12); // 目から、頭のすぐ後ろへ下げる(手とハンドルが画面に入るように)
     const first = K.fp !== v;
     first ? (l.copy(E), (K.fp = v), (K.roll = 0), (K.fa = 0)) : l.lerp(E, 1 - Math.exp(-real * 28));
-    // 技を決めている間(空中)は、自転車といっしょに回らない
+    // 小さく跳ねている間(空中)は、自転車といっしょに傾かない
     const air = f[o + 27] >= 0 ? 1 : 0, X = f[o + 6], Y = f[o + 7], Z = f[o + 8], wrap = (r) => Math.atan2(Math.sin(r), Math.cos(r));
     K.fa += (air - K.fa) * (1 - Math.exp(-real * 9));
     const yaw = Math.atan2(-Z, X), yawC = Math.atan2(-V[14], V[12]), k = K.fa;

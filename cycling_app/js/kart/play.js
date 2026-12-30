@@ -2,7 +2,7 @@
 // race.html(雨あかり市。js/kart/main.js)と street.html(本物の街・マグマの谷。js/kart/street.js)が使う。走りの計算は C++(core.wasm)
 (() => {
   const KT = (window.KT ||= {}), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const B = (KT.B = { GAS: 1, BRAKE: 2, DRIFT: 4, ITEM: 8, BACK: 16, UP: 32, LOOK: 64 });
+  const B = (KT.B = { GAS: 1, BRAKE: 2, DRIFT: 4, ITEM: 8, BACK: 16, UP: 32, LOOK: 64, FWD: 128 });
   const store = (KT.store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } });
   window.addEventListener("error", (e) => (KT.errors ||= []).push(String(e.message))), window.addEventListener("unhandledrejection", (e) => (KT.errors ||= []).push(String(e.reason?.stack || e.reason)));
 
@@ -27,9 +27,12 @@
     return { x, module };
   };
 
-  const KEYS = { ArrowUp: B.GAS, KeyW: B.GAS, ArrowDown: B.BRAKE | B.BACK, KeyS: B.BRAKE | B.BACK, Space: B.DRIFT, ShiftLeft: B.DRIFT, ShiftRight: B.DRIFT, KeyX: B.DRIFT, KeyC: B.DRIFT, KeyE: B.ITEM, KeyZ: B.ITEM, KeyL: B.ITEM, Enter: B.ITEM, KeyR: B.ITEM | B.BACK | B.UP, KeyQ: B.LOOK };
+  const KEYS = { ArrowUp: B.GAS | B.FWD, KeyW: B.GAS | B.FWD, ArrowDown: B.BRAKE | B.BACK, KeyS: B.BRAKE | B.BACK, Space: B.DRIFT, ShiftLeft: B.DRIFT, ShiftRight: B.DRIFT, KeyX: B.DRIFT, KeyC: B.DRIFT, KeyE: B.ITEM, KeyZ: B.ITEM, KeyL: B.ITEM, Enter: B.ITEM, KeyR: B.ITEM | B.BACK | B.UP, KeyQ: B.LOOK };
   const NAV = { ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", Enter: "ok", Space: "ok", Escape: "back", Backspace: "back" };
   const HINT = `<span><kbd>↑</kbd>こぐ</span><span><kbd>←</kbd><kbd>→</kbd>曲がる</span><span><kbd>Space</kbd>跳ねる・ドリフト</span><span><kbd>E</kbd>アイテム</span>`;
+  // 空中の技の名前。f: 前後に何回(後ろへが +) s: 横に何回 w: 寝かせた回数
+  const trickName = (f, s, w) => [f && ["", "ダブル", "トリプル"][Math.min(2, Math.abs(f) - 1)] + (f > 0 ? "バックフリップ" : "フロントフリップ"), s && `${Math.abs(s) * 360}スピン`, w && (w > 1 ? `ウィップ×${w}` : "ウィップ")].filter(Boolean).join(" + ");
+  const MISS = ["前後の向きが ずれていた", "横の向きが ずれていた", "寝かせたまま 着地した"];
 
   // o: { x, hud, au, G, opt, sel, laps, intro(字幕の文), lapText(n) 途中の知らせ, lastText 最後の区間の知らせ, timeText(t) 結果の時間の文, lapBest(1周の自己ベストも覚えるか),
   //      again(はじめから), menu(コース選びへ), set(k, v)(設定が変わった), hold(on)(ひと休み。画面側で止めるもの), key(e)(そのほかのキー。使ったら true) }
@@ -37,18 +40,20 @@
     constructor(o) {
       for (const k of ["x", "hud", "au", "G", "opt", "sel", "laps"]) this[k] = o[k];
       (this.o = o), (this.ev = 0), (this.rep = 0);
-      this.inp = { down: {}, tap: 0, touch: 0, touchSteer: 0, padBtn: 0, padSteer: 0, padWas: {} };
+      this.inp = { down: {}, tap: 0, touch: 0, touchSteer: 0, touchPitch: 0, padBtn: 0, padSteer: 0, padWas: {} };
+      this.flew = store.get("kart_fly", 0); // これまでに飛んだ回数(はじめの数回だけ、技のやり方を出す)
       this.listen();
     }
     mem() { const b = this.x.memory.buffer; if (this.buf !== b) (this.buf = b), (this.f32 = new Float32Array(b)), (this.i32 = new Int32Array(b)); }
     view() { this.mem(); const o = this.x.kt_ptr(30) >> 2; return this.f32.subarray(o, o + 64); }
     racers() { this.mem(); const o = this.x.kt_ptr(31) >> 2; return this.f32.subarray(o, o + 128); }
+    trick() { this.mem(); const o = this.x.kt_ptr(51) >> 2; return this.f32.subarray(o, o + 16); } // 空中の技の数字(kart/src/scene.cpp の Q)
     screen() { const G = this.G; return G.pause || G.res || G.menu; }
 
     // ---------- 操作 ----------
     steer() { const d = this.inp.down; return clamp((d.ArrowRight || d.KeyD ? 1 : 0) - (d.ArrowLeft || d.KeyA ? 1 : 0) + this.inp.touchSteer + this.inp.padSteer, -1, 1); }
-    buttons() { const i = this.inp; let b = i.touch | i.padBtn | i.tap; for (const k in i.down) if (i.down[k]) b |= KEYS[k] || 0; i.tap = 0; return b; }
-    letGo() { const i = this.inp; (i.down = {}), (i.tap = 0), (i.touch = 0), (i.touchSteer = 0); }
+    buttons() { const i = this.inp; let b = i.touch | i.padBtn | i.tap; for (const k in i.down) if (i.down[k]) b |= KEYS[k] || 0; if (i.touchPitch && this.view()[57]) b |= i.touchPitch; i.tap = 0; return b; }
+    letGo() { const i = this.inp; (i.down = {}), (i.tap = 0), (i.touch = 0), (i.touchSteer = 0), (i.touchPitch = 0); }
     // ゲームパッド(標準の並び)
     pad() {
       const inp = this.inp;
@@ -56,6 +61,7 @@
       try { for (const p of navigator.getGamepads?.() || []) if (p && p.connected && p.mapping === "standard") { g = p; break; } } catch (e) {}
       (inp.padBtn = 0), (inp.padSteer = 0);
       if (!g) return;
+      this.usePad ||= g.buttons.some((q) => q.pressed);
       const on = (i) => g.buttons[i]?.pressed || g.buttons[i]?.value > 0.4, ax = g.axes[0] || 0, ay = g.axes[1] || 0, dz = (v) => (Math.abs(v) < 0.14 ? 0 : (Math.sign(v) * (Math.abs(v) - 0.14)) / 0.86);
       inp.padSteer = clamp(dz(ax) * 1.15 + (on(15) ? 1 : 0) - (on(14) ? 1 : 0), -1, 1);
       let b = 0;
@@ -114,7 +120,7 @@
     // 新しいレースを始めるとき(kt_start のあと)に呼ぶ
     begin(movie) {
       const G = this.G, hud = this.hud;
-      (this.ev = this.x.kt_num(40)), hud.reset(), (hud.rk0 = undefined), (G.mode = "race"), (G.ph = -1), this.letGo(), (G.resT = 0), (G.rec = false), (G.lap0 = 0);
+      (this.ev = this.x.kt_num(40)), hud.reset(), (hud.rk0 = undefined), (G.mode = "race"), (G.ph = -1), this.letGo(), (G.resT = 0), (G.rec = false), (G.lap0 = 0), (G.near = false);
       if (!movie) this.x.kt_skip(1);
       else this.au.music("intro");
       if (matchMedia("(pointer: coarse) and (hover: none)").matches) this.touchUI(); // スマホ: はじめから出す(キーの説明は出さない)
@@ -158,6 +164,10 @@
         else if (e.t === E.GO) hud.say("GO!", { c: "rgba(255,203,69,.95)" });
         else if (!me) { if (e.t === E.WIND) hud.toast("大むかい風!", "#a8c8ff"); continue; }
         else if (e.t === E.ITEM) hud.got(e.a, e.b);
+        else if (e.t === E.FLY) this.fly();
+        else if (e.t === E.TRICK) { if (e.b || e.a === 5) { const q = this.trick(); hud.trick(trickName(e.a < 3 ? (e.a === 1 ? e.b : -e.b) : q[8], e.a === 3 || e.a === 4 ? e.b : q[9], q[10] + (e.a === 5 ? 1 : 0)) + "!"); } }
+        else if (e.t === E.STICK) { const q = this.trick(); hud.trick(e.a === 2 ? "完ぺき!" : "着地成功!", trickName(q[8], q[9], q[10]), e.a === 2 ? 2 : 1); }
+        else if (e.t === E.CRASH) hud.trick("着地ミス!", MISS[e.a], 3);
         else if (e.t === E.STALL) hud.toast("早すぎた! ペダルが空回り", "#ff9a9a");
         else if (e.t === E.SLIP) hud.toast("スリップストリーム!", "#8ff0ff");
         else if (e.t === E.LAP) {
@@ -167,6 +177,17 @@
           else hud.toast(this.o.lapText(e.a), "#8ff0ff");
         } else if (e.t === E.FINISH) this.finish(v, e.a);
       }
+    }
+    // ジャンプ台から飛んだ
+    fly() { const i = this.inp; this.flew++, store.set("kart_fly", this.flew), (i.ty0 = i.ty), (i.touchPitch = 0), this.hud.hints(""), (this.G.near = false); }
+    // はじめの数回: 台が近づいたら、技のやり方を出す
+    guide(v, rc) {
+      const { x, hud, G } = this, n = x.kt_num(47), o = x.kt_ptr(47) >> 2, L = x.kt_f(2) > 0 ? 0 : x.kt_f(0);
+      let on = false;
+      for (let i = 0; i < n && !on; i++) { const a = o + i * 6; let q = this.f32[a] - rc[3]; if (L) q = ((q % L) + L) % L; on = q > -4 && q < Math.max(30, rc[11] * 1.9) && rc[4] > this.f32[a + 2] - 0.8 && rc[4] < this.f32[a + 3] + 0.8; }
+      if (on && !G.near) hud.hints(`<span>${G.tc ? "飛んだら、左の棒を下へ引いて" : this.usePad ? "飛んだら、スティックを下へ倒して" : "飛んだら <kbd>↓</kbd> を押しつづけて"}1回転</span><span>「はなす!」が出たら放す</span>`);
+      if (!on && G.near) hud.hints("");
+      G.near = on;
     }
     finish(v, rank) {
       const { hud, au, G } = this, t = v[52] || v[26], k = KT.bestKey(this.sel), all = KT.best(), old = all[k];
@@ -190,7 +211,8 @@
       const { hud, G } = this;
       if (!G.then && v[24] !== G.ph) this.phase(v[24]);
       this.events(v);
-      if (G.ph >= 1 && !G.res) hud.race(v, rc, dt, this.au);
+      if (G.ph >= 1 && !G.res) hud.race(v, rc, dt, this.au), hud.dials(this.trick(), G.tc ? 1 : this.usePad ? 2 : 0);
+      if (this.flew < 5 && G.ph === 2 && v[26] > 4 && !v[56]) this.guide(v, rc);
       if (v[26] > 4 && G.hintOn) (G.hintOn = false), hud.hints("");
       if (G.ph < 3 || G.then) return;
       if (G.resT > 0 && (G.resT -= dt) <= 0) hud.say(""), hud.show(false), (G.resU = 0);

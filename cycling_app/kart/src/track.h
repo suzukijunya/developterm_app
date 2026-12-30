@@ -24,6 +24,7 @@ struct Smp {
   F ml, mr;          // 道のふちから、壁か、走れる所のはしまで(m)
   int fl, surf;
 };
+const F FLY_G = 12.5f;      // ジャンプ台から飛んでいる間の重さ(技を決める間があるように、ふだんより軽い)
 struct Ramp { F s0, s1, d0, d1, h; int kind; }; // kind 0: ジャンプ台 / 1: 空を飛ぶ台
 struct Pad { F s, d, hl, hw; };                 // ダッシュ板
 struct Spot { F s, d, h; V3 p; F t; };          // アイテムの箱・コイン(t: 次に出るまでの秒)
@@ -80,6 +81,7 @@ struct Track {
   const Smp& at(F ss) const { return s[wrap((int)(ss / ds + 0.5f))]; }
   F u2s(F u) const; // 制御点の番号(小数)→ s
   V3 pos(F ss, F d, F h = 0) const;
+  F arcH(const Ramp& r, F d, F x, F v, F vy) const; // 台から飛んだ人の胸が通る高さ(コインを並べるため)
   F yawAt(F ss) const;
   F lineAt(F ss) const;
   void spline(const std::vector<CP>& cp, bool loop, F step);

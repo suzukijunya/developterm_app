@@ -12,6 +12,11 @@
   const time = (KT.time = (t) => { if (!(t > 0)) return "0:00.00"; const c = Math.floor(t * 100 + 1e-6); return `${Math.floor(c / 6000)}:${String(Math.floor(c / 100) % 60).padStart(2, "0")}.${String(c % 100).padStart(2, "0")}`; });
   const el = (h) => { const t = document.createElement("template"); t.innerHTML = h.trim(); return t.content.firstElementChild; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // 空中の向きの目もり: 横から見た絵(前後の回り)と、上から見た絵(横の回り)。上の弧の中に頭・前輪があれば、着地できる
+  const SIDE = `<g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><circle cx="-15" cy="14" r="10" stroke-width="3"/><circle cx="15" cy="14" r="10" stroke-width="3"/><path stroke-width="3" d="M-15 14 -2 14 9-3-7-3-15 14M-7-3-2 14M9-6 15 14"/><path stroke-width="5.5" d="M-7-7 4 1 0 15M-7-8 5-20 12-7"/></g><circle cx="11" cy="-26" r="5.6" fill="#fff"/>`;
+  const TOP = `<g fill="none" stroke="#fff" stroke-linecap="round"><path stroke-width="4" d="M0-28V28"/><path stroke-width="3.4" d="M-13-15Q0-19 13-15"/><path stroke-width="4.4" d="M-12-1-12-14M12-1 12-14"/></g><ellipse cy="0" rx="14.5" ry="6.4" fill="#fff"/><ellipse cy="12" rx="7.5" ry="5.4" fill="#fff"/><circle cy="-7" r="5.6" fill="#fff" stroke="#0a0e1c" stroke-width="1.6"/>`;
+  const dial = (g) => `<div class="dl"><svg viewBox="-52 -52 104 104"><circle r="47" fill="rgba(7,10,22,.72)" stroke="rgba(255,255,255,.22)" stroke-width="4"/><circle class="tl" r="47" fill="none" stroke="#fff" stroke-width="4" pathLength="100" stroke-dasharray="100" transform="rotate(-90)"/><path class="sf" fill="none" stroke-width="7"/><g class="b">${g}</g></svg><p></p></div>`;
+  const DKEY = [["<kbd>↓</kbd><kbd>↑</kbd>", "<kbd>←</kbd><kbd>→</kbd>"], ["たてに引く", "よこに引く"], ["スティック上下", "スティック左右"]]; // キー・さわる・ゲームパッド
 
   class Hud {
     // o: { logo コース紹介の英字の題, title コースの名前, lap 周・区間のよび方, open 行って終わりのコースか }
@@ -26,11 +31,12 @@
         <div class="rk"><b class="d">8</b><i class="tx">位</i></div>
         <div class="wn" hidden>${I.warn}<div class="ic"></div></div>
         <div class="wrg tx" hidden>逆走しています</div>
+        <div class="tk tx off">${dial(SIDE)}<b></b>${dial(TOP)}</div>
       </div>
       <div class="lb off"></div><div class="ct off tx"><div class="d">${this.o.logo}</div><h2>${this.o.title}</h2><p>3周・8人</p></div><div class="skip tx" hidden></div>
-      <div class="big"></div><div class="ban"></div><div class="ts tx"></div><div class="hint tx off"></div><div class="pf" hidden></div>`;
+      <div class="big"></div><div class="tn"></div><div class="ban"></div><div class="ts tx"></div><div class="hint tx off"></div><div class="pf" hidden></div>`;
       const q = (s) => root.querySelector(s);
-      this.e = { hud: q(".hud"), a: q(".slot.a"), b: q(".slot.b"), nm: q(".nm"), tm: q(".tm"), lt: q(".lt"), map: q(".map"), wh: q(".wh"), lapP: q(".lap"), lap: q(".lap .v"), of: q(".lap .of"), coinP: q(".coin"), coin: q(".coin .v"), sp: q(".sp span"), rk: q(".rk"), rkb: q(".rk b"), wn: q(".wn"), wni: q(".wn .ic"), wrg: q(".wrg"), lb: q(".lb"), ct: q(".ct"), ctp: q(".ct p"), skip: q(".skip"), big: q(".big"), ban: q(".ban"), ts: q(".ts"), hint: q(".hint"), pf: q(".pf") };
+      this.e = { hud: q(".hud"), a: q(".slot.a"), b: q(".slot.b"), nm: q(".nm"), tm: q(".tm"), lt: q(".lt"), map: q(".map"), wh: q(".wh"), lapP: q(".lap"), lap: q(".lap .v"), of: q(".lap .of"), coinP: q(".coin"), coin: q(".coin .v"), sp: q(".sp span"), rk: q(".rk"), rkb: q(".rk b"), wn: q(".wn"), wni: q(".wn .ic"), wrg: q(".wrg"), lb: q(".lb"), ct: q(".ct"), ctp: q(".ct p"), skip: q(".skip"), big: q(".big"), ban: q(".ban"), ts: q(".ts"), hint: q(".hint"), pf: q(".pf"), tn: q(".tn"), tk: q(".tk"), tkc: q(".tk > b"), dl: [...root.querySelectorAll(".dl")].map((d) => ({ d, tl: d.querySelector(".tl"), sf: d.querySelector(".sf"), b: d.querySelector(".b"), k: d.querySelector("p") })) };
       this.seen = {};
     }
     // 変わったときだけ書きかえる
@@ -41,8 +47,27 @@
     say(t, o = {}) { this.e.big.innerHTML = t ? `<span class="${/[^\x00-\x7f]/.test(t) ? "jp" : "d"}${o.stay ? " stay" : ""}" style="--gl:${o.c || "rgba(65,228,255,.75)"}">${t}</span>` : ""; }
     banner(t) { this.e.ban.innerHTML = t ? `<span>${t}</span>` : ""; }
     toast(t, c) { this.e.ts.innerHTML = t ? `<span style="--gl:${c || "#fff"}">${t}</span>` : ""; }
+    // 技の名前と、着地の結果。kind: 0 回っている間 / 1 着地成功 / 2 完ぺき / 3 着地ミス
+    trick(t, sub = "", kind = 0) { this.e.tn.innerHTML = t ? `<span class="k${kind}" style="--fs:${Math.min(4.6, 64 / t.length).toFixed(1)}">${t}${sub ? `<small>${sub}</small>` : ""}</span>` : ""; }
+    // 空中の向きの目もり。q: kt_ptr(51)の16個(kart/src/scene.cpp の Q) how: 操作の種類(0 キー / 1 さわる / 2 ゲームパッド)
+    dials(q, how) {
+      const E = this.e, on = q[0] > 0;
+      this.put("tk", on, () => E.tk.classList.toggle("off", !on));
+      if (!on) return void (this.airL = 0);
+      if (!this.airL) this.airL = Math.max(0.4, q[4]); // 飛び始めに、あと何秒で着地するか
+      this.put("tkk", how, () => E.dl.forEach((d, i) => (d.k.innerHTML = DKEY[how][i])));
+      const c = q[13];
+      this.put("tkc", c, () => { E.tkc.textContent = c ? "はなす!" : ""; });
+      for (let i = 0; i < 2; i++) {
+        const d = E.dl[i], a = q[1 + i], s = q[14 + i], ok = Math.abs(a) < s && (i || q[12] !== 2 || q[11] < 1);
+        this.put("sf" + i, s, () => { const X = Math.sin(s) * 39, Y = -Math.cos(s) * 39; d.sf.setAttribute("d", `M${-X} ${Y}A39 39 0 0 1 ${X} ${Y}`); });
+        this.put("ok" + i, ok, () => d.d.classList.toggle("ok", ok));
+        d.b.setAttribute("transform", `rotate(${((-a * 180) / Math.PI).toFixed(1)}) scale(1,${i ? 1 : Math.max(0.25, Math.cos(q[3])).toFixed(2)})`);
+        d.tl.setAttribute("stroke-dashoffset", (100 * (1 - clamp(q[4] / this.airL, 0, 1))).toFixed(1));
+      }
+    }
     hints(h) { if (h) this.e.hint.innerHTML = h; this.e.hint.classList.toggle("off", !h); }
-    reset() { this.c = {}, this.say(""), this.banner(""), this.toast(""), this.e.nm.classList.remove("on"), (this.e.lt.textContent = ""), this.e.rk.classList.remove("up", "dn"), (this.roulI = 0), (this.nmT = 0), (this.lapN = 0); }
+    reset() { this.c = {}, this.say(""), this.banner(""), this.toast(""), this.trick(""), this.e.tk.classList.add("off"), this.e.nm.classList.remove("on"), (this.e.lt.textContent = ""), this.e.rk.classList.remove("up", "dn"), (this.roulI = 0), (this.nmT = 0), (this.lapN = 0); }
     icon(slot, k, it, n) {
       this.put(k, it * 10 + n, () => { slot.classList.toggle("e", !it), (slot.firstElementChild.innerHTML = it ? I.items[it] : ""), (slot.children[1].textContent = n > 1 ? "×" + n : ""); });
     }
@@ -201,8 +226,8 @@
         <div class="acts">${race ? `<button type="button" class="go on" data-a="resume">つづける</button><button type="button" class="sb" data-a="again">はじめから</button><button type="button" class="sb" data-a="menu">やめる</button>` : `<button type="button" class="go on" data-a="resume">とじる</button>`}</div>
         <div class="two"><div class="opt"><span>曲の大きさ</span><input type="range" min="0" max="100" data-o="music" aria-label="曲の大きさ"><span>音の大きさ</span><input type="range" min="0" max="100" data-o="sfx" aria-label="効果音の大きさ">
         ${sw("auto", "自動でこぐ", [[0, "切"], [1, "入"]])}${sw("assist", "壁をよける手伝い", [[0, "切"], [1, "入"]])}${extra.map((e) => sw(e.k, e.t, e.a)).join("")}${this.o.open ? "" : sw("res", "絵の細かさ", [[0, "自動"], [1, "いちばん細かく"], [0.7, "ふつう"], [0.5, "軽く"]])}${sw("perf", "性能を表示", [[0, "切"], [1, "入"]])}</div>
-        <div class="keys"><div><kbd>↑</kbd><kbd>W</kbd>こぐ</div><div><kbd>←</kbd><kbd>→</kbd>曲がる</div><div><kbd>Space</kbd><kbd>Shift</kbd>跳ねる・曲がりながら押し続けてドリフト</div><div><kbd>↓</kbd><kbd>S</kbd>ブレーキ</div><div><kbd>E</kbd>アイテム(押し続けると、うしろに持つ)</div><div><kbd>R</kbd>アイテムを逆向きに使う</div><div><kbd>Q</kbd>うしろを見る</div>${this.o.open ? "<div><kbd>V</kbd>視点を変える</div>" : ""}<div><kbd>Esc</kbd><kbd>P</kbd>ひと休み</div></div></div>
-        <p class="note">ドリフトを長くつづけるほど、火花が 青 → だいだい → 桃色 と変わり、放したときのダッシュが伸びます。ジャンプ台の先で Space を押すと技が決まり、着地で加速します。スタートは「2」が出た直後にこぎはじめるとロケットスタートです。ゲームパッドも使えます(A こぐ・R ドリフト・L アイテム)。</p><p class="note" style="opacity:.6">${KT.VER ? "版 " + KT.VER.replace("?v=", "") : ""}</p>
+        <div class="keys"><div><kbd>↑</kbd><kbd>W</kbd>こぐ</div><div><kbd>←</kbd><kbd>→</kbd>曲がる</div><div><kbd>Space</kbd><kbd>Shift</kbd>跳ねる・曲がりながら押し続けてドリフト</div><div><kbd>↓</kbd><kbd>S</kbd>ブレーキ</div><div><kbd>E</kbd>アイテム(押し続けると、うしろに持つ)</div><div><kbd>R</kbd>アイテムを逆向きに使う</div><div><kbd>↓</kbd><kbd>↑</kbd><kbd>←</kbd><kbd>→</kbd><kbd>Space</kbd>ジャンプ中は、車体を回す</div><div><kbd>Q</kbd>うしろを見る</div>${this.o.open ? "<div><kbd>V</kbd>視点を変える</div>" : ""}<div><kbd>Esc</kbd><kbd>P</kbd>ひと休み</div></div></div>
+        <p class="note">ドリフトを長くつづけるほど、火花が 青 → だいだい → 桃色 と変わり、放したときのダッシュが伸びます。ジャンプ台から飛んだら、↓ を押している間は後ろへ、↑ を押し直すと前へ、← → で横へ回り、Space で車体を寝かせます。まっすぐに戻して着地すると加速し、向きがずれたままだと転びます。スタートは「2」が出た直後にこぎはじめるとロケットスタートです。ゲームパッドも使えます(A こぐ・R ドリフト・L アイテム)。</p><p class="note" style="opacity:.6">${KT.VER ? "版 " + KT.VER.replace("?v=", "") : ""}</p>
       </div></div>`);
       const draw = () => { d.querySelectorAll(".seg[data-o]").forEach((s) => s.querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.v === +o[s.dataset.o]))); d.querySelectorAll("input").forEach((i) => (i.value = Math.round(o[i.dataset.o] * 100))); };
       let f = 0;
@@ -221,9 +246,10 @@
     touch(inp, pause) {
       const d = el(`<div class="tc"><div class="st"></div><div class="kn"></div><button type="button" class="br">ブレーキ</button><button type="button" class="im">アイテム</button><button type="button" class="dr">ドリフト</button><button type="button" class="pz" aria-label="ひと休み">II</button></div>`), st = d.querySelector(".st"), kn = d.querySelector(".kn");
       let id = null, x0 = 0;
-      st.addEventListener("pointerdown", (e) => { (id = e.pointerId), (x0 = e.clientX), st.setPointerCapture(id), (kn.style.opacity = 1), (kn.style.transform = `translate(${e.clientX}px,${e.clientY}px)`); });
-      st.addEventListener("pointermove", (e) => { if (e.pointerId !== id) return; inp.touchSteer = clamp((e.clientX - x0) / 52, -1, 1), (kn.style.transform = `translate(${x0 + inp.touchSteer * 52}px,${e.clientY}px)`); });
-      const up = (e) => { if (e.pointerId !== id) return; (id = null), (inp.touchSteer = 0), (kn.style.opacity = 0); };
+      const pitch = (y) => { inp.ty = y; const q = y - (inp.ty0 ?? y); inp.touchPitch = q > 34 ? 16 : q < -34 ? 128 : 0; }; // 空中では、上下に引くと前後に回る(16 後ろへ・128 前へ)
+      st.addEventListener("pointerdown", (e) => { (id = e.pointerId), (x0 = e.clientX), (inp.ty0 = e.clientY), pitch(e.clientY), st.setPointerCapture(id), (kn.style.opacity = 1), (kn.style.transform = `translate(${e.clientX}px,${e.clientY}px)`); });
+      st.addEventListener("pointermove", (e) => { if (e.pointerId !== id) return; inp.touchSteer = clamp((e.clientX - x0) / 52, -1, 1), pitch(e.clientY), (kn.style.transform = `translate(${x0 + inp.touchSteer * 52}px,${e.clientY}px)`); });
+      const up = (e) => { if (e.pointerId !== id) return; (id = null), (inp.touchSteer = 0), (inp.touchPitch = 0), (kn.style.opacity = 0); };
       st.addEventListener("pointerup", up), st.addEventListener("pointercancel", up);
       for (const [c, b] of [[".dr", 4], [".im", 8], [".br", 2]]) { const q = d.querySelector(c), off = () => { inp.touch &= ~b, q.classList.remove("on"); }; q.addEventListener("pointerdown", (e) => { q.setPointerCapture(e.pointerId), (inp.touch |= b), (inp.tap |= b), q.classList.add("on"); }), q.addEventListener("pointerup", off), q.addEventListener("pointercancel", off); }
       d.querySelector(".pz").addEventListener("click", pause);

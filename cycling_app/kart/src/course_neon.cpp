@@ -101,9 +101,11 @@ void courseNeon(Track& t) {
     }
   };
   coins(2.45f, 2.9f, 5, -4.5f, -4.5f), coins(4.5f, 5.5f, 5, -5.6f, -5.6f), coins(6.5f, 7.1f, 5, 3.6f, 3.6f), coins(9.4f, 10.2f, 5, -4, -4);
-  coins(11.3f, 12.1f, 5, 3.6f, -3.0f), coins(12.6f, 13.0f, 4, 2.8f, 2.8f, 2.2f), coins(17.2f, 18.6f, 6, -4.8f, -4.8f), coins(21.0f, 21.7f, 5, 0, 0);
-  coins(23.12f, 23.7f, 5, 0, 0, 3.8f), coins(25.7f, 26.2f, 4, -5, -5), coins(27.65f, 28.0f, 4, -3.9f, -3.9f, 2.0f), coins(29.6f, 30.0f, 4, 3.9f, 3.9f, 2.0f);
+  coins(11.3f, 12.1f, 5, 3.6f, -3.0f), coins(17.2f, 18.6f, 6, -4.8f, -4.8f), coins(21.0f, 21.7f, 5, 0, 0);
+  coins(25.7f, 26.2f, 4, -5, -5);
   coins(33.4f, 34.2f, 5, 3, -3), coins(34.7f, 35.4f, 5, -3, 3), coins(38.5f, 39.6f, 6, 5.4f, 5.4f), coins(0.1f, 0.6f, 5, 0, 0);
+  for (const Ramp& r : t.ramps) // ジャンプ台の先: 飛んでいく線の上
+    for (int i = 0, n = r.kind ? 6 : 4; i < n; i++) { F d = (r.d0 + r.d1) / 2, x = r.kind ? 9 + i * 9.f : 6 + i * 5.f; t.coins.push_back({t.wrapS(r.s1 + x), d, t.arcH(r, d, x, r.kind ? 29.f : 26.f, r.kind ? 9.1f : 7.6f), {}, 0}); }
 }
 
 bool buildCourse(Track& t, int id) {

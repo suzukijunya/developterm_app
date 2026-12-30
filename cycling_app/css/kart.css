@@ -71,6 +71,26 @@ html, body { margin: 0; height: 100%; background: #05060b; overflow: hidden; col
 .ts { left: 0; right: 0; bottom: 25%; text-align: center; font-size: calc(var(--u) * 2.3); }
 .ts > span { display: inline-block; transform: skewX(-8deg); animation: ts 1.25s forwards; color: var(--gl, #fff); }
 @keyframes ts { 0% { opacity: 0; transform: skewX(-8deg) translateY(60%); } 14%, 72% { opacity: 1; transform: skewX(-8deg); } 100% { opacity: 0; transform: skewX(-8deg) translateY(-40%); } }
+/* 空中の技: 名前と着地の結果・向きの目もり */
+.tn { left: 0; right: 0; top: 13%; text-align: center; }
+.tn > span { display: inline-block; max-width: 94vw; transform: skewX(-8deg); font-size: calc(var(--u) * var(--fs, 4.6)); line-height: 1.12; -webkit-text-stroke: calc(var(--u) * .3) rgba(7, 10, 20, .82); paint-order: stroke fill; filter: drop-shadow(0 0 calc(var(--u) * 1) var(--gl, rgba(65, 228, 255, .7))); animation: tn 1.5s cubic-bezier(.15, 1.3, .4, 1) forwards; }
+.tn small { display: block; font-size: calc(var(--u) * 2); line-height: 1.5; -webkit-text-stroke-width: calc(var(--u) * .2); }
+.tn .k1 { --gl: rgba(70, 255, 170, .7); color: #c9ffe2; }
+.tn .k2 { --gl: rgba(255, 190, 40, .85); color: #ffe36a; font-size: calc(var(--u) * 6.6); }
+.tn .k3 { --gl: rgba(255, 40, 70, .85); color: #ff9aa6; font-size: calc(var(--u) * 6.2); animation-duration: 2.1s; }
+@keyframes tn { 0% { transform: skewX(-8deg) scale(1.6); opacity: 0; } 14%, 78% { transform: skewX(-8deg) scale(1); opacity: 1; } 100% { transform: skewX(-8deg) translateY(-24%); opacity: 0; } }
+.tk { left: 50%; bottom: calc(var(--u) * 2.2 + var(--sb)); transform: translateX(-50%); display: flex; align-items: center; transition: opacity .12s; }
+.tk.off { opacity: 0; }
+.dl { width: calc(var(--u) * 8.4); text-align: center; --dc: #ff5468; }
+.dl.ok { --dc: #4dffa8; }
+.dl svg { height: calc(var(--u) * 8.4) !important; overflow: visible; }
+.dl .sf { stroke: var(--dc); }
+.dl .b { filter: drop-shadow(0 0 3px var(--dc)); }
+.dl p { margin: calc(var(--u) * .5) 0 0; font-size: calc(var(--u) * 1.15); line-height: 1.6; white-space: nowrap; }
+.tk kbd { font: 700 calc(var(--u) * 1.3)/1 -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; display: inline-block; padding: .3em .5em; margin: 0 .14em; border-radius: .36em; background: rgba(240, 246, 255, .94); color: #10162a; box-shadow: 0 .16em 0 #8391b5; text-shadow: none; }
+.tk > b { width: calc(var(--u) * 15.4); margin-bottom: calc(var(--u) * 2.6); text-align: center; font-size: calc(var(--u) * 3.6); line-height: 1.1; color: #ffe36a; white-space: nowrap; -webkit-text-stroke: calc(var(--u) * .3) rgba(7, 10, 20, .82); paint-order: stroke fill; filter: drop-shadow(0 0 calc(var(--u) * .9) rgba(255, 190, 40, .9)); }
+.tk > b:not(:empty) { animation: cue .16s ease-out; }
+@keyframes cue { 0% { transform: scale(1.7); opacity: 0; } }
 .wn { left: 50%; bottom: calc(var(--u) * 4.5 + var(--sb)); width: calc(var(--u) * 6.6); height: calc(var(--u) * 6.2); margin-left: calc(var(--u) * -3.3); }
 .wn .ic { position: absolute; left: 24%; bottom: -34%; width: 52%; height: 52%; }
 .wn.on { animation: wn .3s infinite alternate; }
@@ -177,6 +197,7 @@ html, body { margin: 0; height: 100%; background: #05060b; overflow: hidden; col
 .tc .pz { left: 50%; top: calc(8px + var(--st)); width: 40px; height: 40px; margin-left: -20px; font-size: 13px; }
 .touch .rk { bottom: auto; top: calc(var(--u) * 14); right: calc(var(--u) * 2.4 + var(--sr)); } .touch .rk b { font-size: calc(var(--u) * 9); }
 .touch .map, .touch .sp, .touch .wh { display: none; }
+.touch .tk { bottom: 40%; } .touch .tn { top: 17%; }
 /* たて長の画面 */
 @media (max-aspect-ratio: 1/1) {
   :root { --u: clamp(4.6px, 1.62vw, 16px); }

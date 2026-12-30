@@ -16202,6 +16202,7 @@ const City = (() => {
       const K = m.keys, P = m.per, nK = m.nK, nb = bones.length, extra = [helmet, glasses];
       const ws = new Float32Array(8), base = new Int32Array(8);
       const st = { crank: Math.random() * 360, wheel: 0, drop: 0, stand: 0, t: performance.now() };
+      const body = { on: false, base: inner, node: rigC, group: helmet.parent, cap: extra, bones: Object.fromEntries(View3D.BAKE_BONES.map((n, i) => [n, bones[i]])), fit: m.fit };
       const setNode = (n, o, withScale) => {
         let px = 0, py = 0, pz = 0, qx = 0, qy = 0, qz = 0, qw = 0, sx = 0, sy = 0, sz = 0, rx = 0, ry = 0, rz = 0, rw = 0, first = true;
         for (let k = 0; k < 8; k++) {
@@ -16269,7 +16270,10 @@ const City = (() => {
             n.position.set(Math.sin(th) * m.crank, Math.cos(th) * m.crank, n.userData.pedal * 0.1);
           }
           for (const n of spins) n.rotation.z = -st.wheel;
+          if (body.on) for (const n of [rigC, body.group]) (body.on = false), n.position.set(0, 0, 0), n.quaternion.identity();
         },
+        // 転んで、自転車から投げ出されている(pose のあとに呼ぶ。引数は View3D.thrown と同じ)
+        thrown: (g, W, t, i, k) => ((body.on = true), View3D.thrown(body, g, W, t, i, k)),
         // 形と材質は、ほかの選手・次のレースと共用しているので捨てない(見た目の種類は10ほどなので、ためておく)。
         // 骨の行列の絵は1人ずつの物なので、捨てる(前は「もう一度」のたびに6枚ずつ残った)
         dispose: () => (nfList.delete(NR), obj.traverse((o) => o.isSkinnedMesh && o.skeleton && o.skeleton.dispose())),

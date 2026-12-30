@@ -8,13 +8,13 @@ const int MAXP = 6000;      // 粒(しぶき・火花・紙吹雪)
 const int MAXEV = 64;       // 音や文字で知らせる出来事
 
 // ボタン
-enum { B_GAS = 1, B_BRAKE = 2, B_DRIFT = 4, B_ITEM = 8, B_BACK = 16, B_UP = 32, B_LOOK = 64 };
+enum { B_GAS = 1, B_BRAKE = 2, B_DRIFT = 4, B_ITEM = 8, B_BACK = 16, B_UP = 32, B_LOOK = 64, B_FWD = 128 }; // B_FWD: 空中で前へ回る(キーの ↑。こぐキーと同じなので、別の印にする)
 struct Input { F steer = 0; int btn = 0; };
 
 enum Item { I_NONE, I_GEL, I_GEL3, I_BOTTLE, I_BOTTLE3, I_FIRE, I_CONE, I_CONE3, I_IMO, I_BELL, I_BUBBLE, I_HELM, I_TRAIN, I_WIND, I_COMET, I_COINS, I_N };
-enum RState { RS_RUN, RS_SPIN, RS_FLIP, RS_FALL, RS_RESCUE };
+enum RState { RS_RUN, RS_SPIN, RS_FLIP, RS_FALL, RS_RESCUE, RS_CRASH }; // RS_CRASH: 着地に失敗して、転んでいる
 // 出来事
-enum Ev { EV_COUNT, EV_GO, EV_HOP, EV_LAND, EV_TURBO, EV_BOOST, EV_PAD, EV_COIN, EV_BOX, EV_ROULETTE, EV_ITEM, EV_USE, EV_HIT, EV_WALL, EV_BUMP, EV_TRICK, EV_GLIDE, EV_FALL, EV_RESCUE, EV_LAP, EV_FINISH, EV_WARN, EV_THROW, EV_BOOM, EV_CHARGE, EV_BLOCK, EV_WIND, EV_BELL, EV_STALL, EV_SLIP, EV_RANK, EV_SPLASH, EV_THUNDER, EV_ALLDONE };
+enum Ev { EV_COUNT, EV_GO, EV_HOP, EV_LAND, EV_TURBO, EV_BOOST, EV_PAD, EV_COIN, EV_BOX, EV_ROULETTE, EV_ITEM, EV_USE, EV_HIT, EV_WALL, EV_BUMP, EV_TRICK, EV_FLY, EV_FALL, EV_RESCUE, EV_LAP, EV_FINISH, EV_WARN, EV_THROW, EV_BOOM, EV_CHARGE, EV_BLOCK, EV_WIND, EV_BELL, EV_STALL, EV_SLIP, EV_RANK, EV_SPLASH, EV_THUNDER, EV_ALLDONE, EV_STICK, EV_CRASH, EV_THUD };
 
 struct BikeDef { F top, acc, turn, drift, weight, boost; }; // 1 がふつう
 
@@ -25,7 +25,7 @@ struct Racer {
   V3 p, kick, n{0, 1, 0};       // 足もとの場所・横に押された速さ・地面の向き
   F dir = 0, v = 0, vy = 0;     // 進む向き・速さ・上下の速さ
   F st = 0, body = 0, lean = 0, pitch = 0, slide = 0; // ハンドル・体の向きのずれ・傾き・前後の傾き
-  bool air = false, glide = false;
+  bool air = false, fly = false; // fly: ジャンプ台(か大ジャンプ)から飛んでいる。この間だけ、技ができる
   F airT = 0, landT = 9, hopT = 9;
   int idx = 0; F s = 0, d = 0;  // コースの上の場所
   double prog = 0;              // 走った長さ(スタートの線からの)
@@ -35,7 +35,17 @@ struct Racer {
   int dd = 0; F charge = 0; int tier = 0; bool wantDrift = false;
   // ダッシュ
   F boostT = 0, boostK = 1, slipT = 0, slipFx = 0; int boostKind = 0;
-  F trickW = 0, trickT = 0; int trick = 0, rampKind = 0; F rampT = 9;
+  int rampKind = 0; F rampT = 9, onT = 0;   // 台の種類(1 小さい 2 大きい)・台をはなれてからの秒・台に乗っている秒
+  // 空中の技(sim_trick.cpp)
+  F aimV = 0; // 飛んでいる間、着地する所の車や人をよけて、横へずれる速さ(右が +)
+  F aF = 0, aS = 0, aR = 0, wF = 0, wS = 0, wR = 0; // 車体の回り: 前後(後ろへ回るのが +)・横(左が +)・寝かせ(右へ倒すのが +)と、その速さ
+  F kT[5] = {}; int mute = 0;   // 上・下・左・右・ドリフトを押している秒と、いちど放すまで技にしない印
+  int nF = 0, nS = 0, nR = 0; bool whip = false; F sR = 0; // 回った数・寝かせた数
+  F left = 0, tF = 0, tS = 0, tR = 0; // 着地まであと何秒・相手がめざす回り
+  int res = 0; F resT = 9;      // 着地の結果(1 成功 2 完ぺき 3 転んだ)と、それからの秒
+  M4 att, att0; V3 cw; F cy = 0, upK = 0, thudT = 0; // 転んでいる間の自転車: 向き・回る速さ・まん中の高さ・起き上がり
+  M4 bat, bat0; V3 bcw; F bx = 0, bz = 0, by = 0, bvx = 0, bvz = 0, bvy = 0, bx0 = 0, bz0 = 0, by0 = 0, limp = 0; // 投げ出された乗り手: 向き・回る速さ・自転車からの横と前のずれ・おなかの高さ・その速さ・力のぬけ具合
+  V3 gn{0, 1, 0}; F gh = 0;     // 転んでいる所の地面の向きと高さ
   // やられ・無敵
   int state = RS_RUN; F stT = 0, inv = 0, spin = 0; int hitBy = -1;
   F star = 0, train = 0, wind = 0, imo = 0;
@@ -63,7 +73,7 @@ struct Event { int type, who, a, b; V3 p; F x; };
 struct Mover { F type, s, d, v, hw, hl, hit, pad; }; // 街の車(1)・自転車の人(2)・歩く人(3)・落ちてくる物(4。相手がよけるだけ。pad: 見落とした選手の印): 場所・進む速さ・半分の幅・半分の長さ・当たった印
 const int MAXMV = 40;
 
-struct Cam { V3 eye, r, u, f, vel; F fov = 1, yaw = 0, pitch = 0, dist = 4.6f, y = 0, shake = 0, back = 0; bool init = false; };
+struct Cam { V3 eye, r, u, f, vel; F fov = 1, yaw = 0, pitch = 0, dist = 4.6f, y = 0, shake = 0, back = 0, sky = 0, side = 1, fall = 0; V3 off; bool init = false; }; // fall・off: 転んでいる間、投げ出された乗り手のほうを、近くから映す。 sky: 飛んでいる間、少しはなれて横から見る強さ side: どちら側から
 
 struct Sim {
   Track* t = nullptr;
@@ -95,6 +105,24 @@ struct Sim {
   void boost(Racer& r, F t, F k, int kind);
   bool hit(Racer& r, int kind, int by, int item); // kind 0: くるくる 1: ふっとぶ
   void rescue(Racer& r);
+  // 空中の技と、転ぶ動き(sim_trick.cpp)
+  M4 frameOf(const Racer& r, F yaw, F lean) const;
+  M4 trickM(const Racer& r) const;
+  M4 crashM(const Racer& r) const;
+  M4 riderM(const Racer& r) const;
+  static F lowest(const M4& W, V3 P, V3 n, bool body);
+  F airLeft(const Racer& r) const;
+  void takeoff(Racer& r);
+  void thinkAir(const Racer& r, Input& q) const;
+  void tricks(Racer& r, const Input& q, F h);
+  void aim(Racer& r, F h);
+  F shutAt(const Racer& r, F s, F x, F T) const;
+  int cueOf(const Racer& r) const; // いま放すと、ちょうど起きるキー(1 前後 / 2 横 / 4 寝かせ)
+  F badness(const Racer& r, int* why = nullptr) const;
+  F safeOf(int k) const; // 着地してよいずれ(k 0: 前後 1: 横 2: 寝かせ)
+  bool touchdown(Racer& r);
+  void crash(Racer& r, int why);
+  void tumble(Racer& r, const Ground& g, bool pit, F h);
   F topOf(const Racer& r) const;
   // アイテム
   int roll(const Racer& r);

@@ -79,11 +79,15 @@ void Scene::pose(Sim& S, int i, const M4& W, F dt) {
   Poser P(g);
   F k = g.sc / .0097f;
   // 腰と背中
-  F phi = mix(mix(.73f, .49f, p.tuck), 1.12f, p.gl);
+  F phi = mix(.73f, .49f, p.tuck);
   phi = mix(phi, .80f, p.stand), phi = mix(phi, 1.42f, p.cheer), phi = mix(phi, .96f, ease(p.fd)), phi -= p.sq * .22f;
   F bob = std::sin(p.ck * 2) * .006f * r.pedal;
+  const F lm = r.state == RS_CRASH ? r.limp : 0; // 投げ出されて、力がぬけている
+  const Limp M(r, W, p.rag);
+  phi = mix(phi, .80f, lm);
   V3 H(-p.turn * .035f + p.sway * .55f, .958f + .105f * p.stand - .03f * p.sq + bob, -.196f + .135f * p.stand - .02f * p.tuck);
-  H.y += .05f * p.gl + .02f * p.cheer;
+  H.y += .02f * p.cheer, H.z -= .10f * p.fly; // 飛んでいる間は、腰を後ろへ引く
+  H = mix(H, V3(0, .958f, -.196f), lm);
   F LT = .53f * (g.sc / .01f);
   V3 sd(-p.turn * .16f + p.sway * .4f, std::sin(phi), std::cos(phi));
   sd = norm(sd);
@@ -93,7 +97,7 @@ void Scene::pose(Sim& S, int i, const M4& W, F dt) {
   V3 yawX(std::cos(p.headY * .35f), 0, -std::sin(p.headY * .35f));
   F hipY = P.rp(BN_THI).y, shY = P.rp(BN_UARM).y;
   auto along = [&](int b) { F f = (P.rp(b).y - hipY) / (shY - hipY); return H + sd * (LT * f) + perp * (std::sin(clampf(f, 0, 1) * PI) * .028f); };
-  F up = p.cheer * .6f + p.gl * .4f;
+  F up = p.cheer * .6f;
   P.put(BN_PEL, H, UP, X, rotX(.24f * (1 - up)), X), P.put(BN_SP, along(BN_SP), UP, X, rotX(.13f * (1 - up)), X), P.put(BN_SP1, along(BN_SP1), UP, X, rotX(0), mix(X, yawX, .5f)), P.put(BN_SP2, along(BN_SP2), UP, X, rotX(-.15f * (1 - up)), yawX);
   F na = std::min(phi + .32f, 1.45f), ha = clampf(na + .34f - .1f * p.tuck, .75f, 1.52f);
   V3 nd(-p.turn * .10f, std::sin(na), std::cos(na)), hd(p.turn * .10f, std::sin(ha), std::cos(ha)), np = along(BN_NECK);
@@ -118,13 +122,13 @@ void Scene::pose(Sim& S, int i, const M4& W, F dt) {
     }
     if (!s && p.fd > .01f) { V3 A4(.30f, .150f, .05f), t4 = mRX(.42f).dir(toe) * g.sc; F w = ease(p.fd); A = mix(A, A4, w), td = mix(td, t4, w); } // 足をつく
     if (p.flail > .01f) { V3 A3(q * .30f, .50f + .12f * std::sin(t * 17 + s * 2), .10f + .2f * std::sin(t * 13 + s * 3)); A = mix(A, A3, ease(p.flail)); }
-    if (r.trick == 3 && r.air) { F w = std::sin(PI * sat(r.trickT / .62f)); A = mix(A, V3(q * .16f, .98f, -.85f), ease(w)), td = mix(td, V3(0, -.10f, -.10f), ease(w)); }
-    V3 hip = H + V3(P.rp(BN_THI + s).x * g.sc, 0, 0);
-    P.leg(s, hip, A, td, V3(q * (.10f + .5f * p.foot[s]), .35f, 1));
+    V3 hip = H + V3(P.rp(BN_THI + s).x * g.sc, 0, 0), pole(q * (.10f + .5f * p.foot[s]), .35f, 1);
+    if (lm > 0) { F w = ease(lm); A = mix(A, M.foot(s, hip), w), td = mix(td, norm(M.perp * -.7f - M.sd * .7f) * (len(toe) * g.sc), w), pole = mix(pole, V3(q * .25f, 0, 0) - M.perp + M.gl * .7f, w); }
+    P.leg(s, hip, A, td, pole);
   }
   // 腕
   F curl[2] = {1, 1};
-  F sa = -(r.st * .13f) + r.dd * .26f; // ハンドルの切れ角
+  F sa = -(r.st * .13f) + r.dd * .26f + r.aR * .21f; // ハンドルの切れ角(寝かせる技では、逆に切る)
   V3 ax = norm(BK_HEAD1 - BK_HEAD0);
   for (int s = 0; s < 2; s++) {
     F q = s ? -1.f : 1.f;
@@ -135,12 +139,11 @@ void Scene::pose(Sim& S, int i, const M4& W, F dt) {
     V3 hdv = norm(mix(V3(-q * .06f, -.38f, 1), V3(-q * .05f, -.25f, 1), p.tuck));
     V3 w = Hn - hdv * (.088f * k) + V3(0, .022f, 0), pole(q * .62f, -1, -.25f);
     F lift = 0; V3 to, dir;
-    if (s == 1 && p.gl > .01f) lift = ease(p.gl), to = V3(-.13f, 1.66f, .20f), dir = V3(0, 1, .12f);
     if (p.cheer > .01f) { F wv = std::sin(t * 6.5f + s * 1.3f + i); int cm = LOOKS[r.look].cheer; bool both = r.rank < 3; if (both || s == (cm & 1)) lift = ease(p.cheer), to = V3(q * (.36f + .10f * wv), 1.80f + .05f * wv, .10f), dir = V3(q * .25f * wv, 1, .05f), curl[s] = both ? .9f : .15f; }
     if (s == 1 && p.arm > .01f && p.cheer < .1f) lift = std::max(lift, ease(p.arm)), to = V3(-.36f, mix(1.62f, 1.28f, sat(r.useT / .3f)), mix(-.10f, .72f, ease(r.useT / .24f))), dir = V3(0, .1f, 1), curl[s] = .5f;
     if (p.flail > .01f) lift = ease(p.flail), to = V3(q * .62f, 1.42f + .18f * std::sin(t * 19 + s * 2.4f), .15f), dir = V3(q, .4f, .2f), curl[s] = .2f;
-    if (r.trick && r.trick < 3 && r.air && s == (r.trick == 2)) { F u = ease(std::sin(PI * sat(r.trickT / .62f))); if (u > lift) lift = u, to = V3(q * .62f, 1.72f, .0f), dir = V3(q * .6f, 1, 0), curl[s] = .2f; }
     if (lift > 0) w = mix(w, to, lift), hdv = norm(mix(hdv, norm(dir), lift)), pole = mix(pole, V3(q * 1.f, -.4f, -.35f), lift);
+    if (lm > 0) { F e = ease(lm); w = mix(w, M.hand(s, sh), e), pole = mix(pole, V3(q, 0, 0) + M.perp * .6f + M.gl * .7f, e), curl[s] = mix(curl[s], .35f, e), hdv = norm(mix(hdv, norm(w - sh), e)); }
     P.arm(s, sh, w, pole, hdv);
   }
   P.out(&bones[(size_t)i * MAXJ * 12], W, curl);
@@ -156,15 +159,6 @@ void Scene::pose(Sim& S, int i, const M4& W, F dt) {
   F sr = r.star > 0 ? sat(r.star * 2) : -fade[i];
   put(PT_HELMET, R, L.a, L.b, V3(), sr);
   if (L.kit) put(PT_GLASS, R, L.a, L.b, V3(), sr);
-  // かさ
-  if (p.gl > .05f) {
-    M4 hnd = W * P.G[g.bone[BN_HAND + 1]];
-    F q = ease(p.gl);
-    M4 um; um.p = hnd.p + W.dir(V3(0, .02f, .06f)), um.y = norm(mix(W.y, V3(0, 1, 0), .5f)), um.z = norm(W.z - um.y * dot(W.z, um.y)), um.x = cross(um.y, um.z);
-    F sx = mix(.12f, 1.55f, q), sy = mix(1.1f, 1.25f, q);
-    um.x *= sx, um.z *= sx, um.y *= sy;
-    put(PT_ROD, um, L.umb, L.b), put(PT_CANOPY, um, L.umb, L.b);
-  }
 }
 
 // 観客: 7つの姿勢(手をふる・手をたたく・かさを持つ…)を、毎コマ計算して、みんなで使い回す

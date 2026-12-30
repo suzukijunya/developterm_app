@@ -101,7 +101,7 @@ EXPORT("kt_menu") void kt_menu(F dt, F az, F h, F dist, F ty, F sx, F fov) {
   G.frame(S, dt);
 }
 EXPORT("kt_skip") void kt_skip(int phase) { if (S.phase == 0 && phase == 1) S.phT = std::max(S.phT, 99.f); }
-enum { P_VTX, P_IDX, P_CHUNK, P_TF, P_LIGHT, P_CROWD, P_TEXA, P_TEXB, P_RIP, P_SMP, P_CPS, P_RIGB = 19, P_PVTX, P_PIDX, P_PRANGE, P_VIEW = 30, P_RC, P_BK, P_INST, P_DRAW, P_CINST, P_CDRAW, P_PV, P_BONES, P_LI, P_EV, P_BOXES, P_COINS, P_SND, P_IN, P_MV, P_BODY, P_RAMPS, P_WHERE, P_PADS, P_LINEK };
+enum { P_VTX, P_IDX, P_CHUNK, P_TF, P_LIGHT, P_CROWD, P_TEXA, P_TEXB, P_RIP, P_SMP, P_CPS, P_RIGB = 19, P_PVTX, P_PIDX, P_PRANGE, P_VIEW = 30, P_RC, P_BK, P_INST, P_DRAW, P_CINST, P_CDRAW, P_PV, P_BONES, P_LI, P_EV, P_BOXES, P_COINS, P_SND, P_IN, P_MV, P_BODY, P_RAMPS, P_WHERE, P_PADS, P_LINEK, P_TRICK, P_MAN };
 EXPORT("kt_ptr") void* kt_ptr(int k) {
   switch (k) {
     case P_VTX: return M->v.data(); case P_IDX: return M->ix.data(); case P_CHUNK: return C.data(); case P_TF: return M->tf.data(); case P_LIGHT: return M->lights.data();
@@ -109,7 +109,7 @@ EXPORT("kt_ptr") void* kt_ptr(int k) {
     case P_RIGB: return rigBuf; case P_PVTX: return PM->v.data(); case P_PIDX: return PM->ix.data(); case P_PRANGE: return PR;
     case P_VIEW: return G.view; case P_RC: return G.rc; case P_BK: return G.bk; case P_INST: return G.inst.data(); case P_DRAW: return G.draws.data(); case P_CINST: return G.cinst.data(); case P_CDRAW: return G.cdraws.data();
     case P_PV: return G.pv.data(); case P_BONES: return G.bones.data(); case P_LI: return G.li; case P_EV: return S.ev; case P_BOXES: return T.boxes.data(); case P_COINS: return T.coins.data(); case P_SND: return snd.data();
-    case P_IN: return roadIn.data(); case P_MV: return S.mv; case P_BODY: return G.body; case P_RAMPS: return T.ramps.data(); case P_WHERE: return where; case P_PADS: return T.pads.data(); case P_LINEK: return T.lineK.data();
+    case P_IN: return roadIn.data(); case P_MV: return S.mv; case P_BODY: return G.body; case P_RAMPS: return T.ramps.data(); case P_WHERE: return where; case P_PADS: return T.pads.data(); case P_LINEK: return T.lineK.data(); case P_TRICK: return G.trick; case P_MAN: return G.man;
   }
   return nullptr;
 }

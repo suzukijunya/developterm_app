@@ -2,11 +2,11 @@
 (() => {
   const KT = (window.KT ||= {});
   // 番号の順は kart/src/sound.h の enum Snd と同じ
-  const SND = "COUNT GO HOP LAND SPLASH TURBO1 TURBO2 TURBO3 BOOST PAD COIN BOX TICK ITEM THROW HIT WALL BUMP TRICK UMB FALL RESCUE LAP FINAL WIN GOAL WARN BOOM CHARGE1 CHARGE2 CHARGE3 BLOCK GUST BELL STALL UP DOWN THUNDER UI OK BACK FIRE ICE rain wind tyre skid wheel chain crowd water train star".split(" ");
+  const SND = "COUNT GO HOP LAND SPLASH TURBO1 TURBO2 TURBO3 BOOST PAD COIN BOX TICK ITEM THROW HIT WALL BUMP TRICK CRASH FALL RESCUE LAP FINAL WIN GOAL WARN BOOM CHARGE1 CHARGE2 CHARGE3 BLOCK GUST BELL STALL UP DOWN THUNDER UI OK BACK FIRE ICE rain wind tyre skid wheel chain crowd water train star".split(" ");
   const LOOPS = SND.filter((s) => s === s.toLowerCase());
   const SR = 44100, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
   // 出来事の番号(sim.h の enum Ev と同じ順)
-  const EV = (KT.EV = Object.fromEntries("COUNT GO HOP LAND TURBO BOOST PAD COIN BOX ROULETTE ITEM USE HIT WALL BUMP TRICK GLIDE FALL RESCUE LAP FINISH WARN THROW BOOM CHARGE BLOCK WIND BELL STALL SLIP RANK SPLASH THUNDER ALLDONE".split(" ").map((k, i) => [k, i])));
+  const EV = (KT.EV = Object.fromEntries("COUNT GO HOP LAND TURBO BOOST PAD COIN BOX ROULETTE ITEM USE HIT WALL BUMP TRICK FLY FALL RESCUE LAP FINISH WARN THROW BOOM CHARGE BLOCK WIND BELL STALL SLIP RANK SPLASH THUNDER ALLDONE STICK CRASH THUD".split(" ").map((k, i) => [k, i])));
   const IT = (KT.IT = Object.fromEntries("NONE GEL GEL3 BOTTLE BOTTLE3 FIRE CONE CONE3 IMO BELL BUBBLE HELM TRAIN WIND COMET COINS".split(" ").map((k, i) => [k, i])));
 
   // ---------- 曲 ----------
@@ -220,8 +220,11 @@
         }
         case EV.WALL: return e.a === 2 ? P("BLOCK", 0.3, { p: e.p, r: 1.4 }) : P("WALL", clamp(0.12 + e.x * 0.07, 0, 0.75) * (me ? 1 : 0.7), { r: R() });
         case EV.BUMP: return this.play("BUMP", { g: 0.55, p: me ? null : e.p, r: R() });
-        case EV.TRICK: return P("TRICK", me ? 0.5 : 0.3, { r: e.a === 4 ? 1.12 : 1 });
-        case EV.GLIDE: return P("UMB", me ? 0.8 : 0.45, { r: R(0.04) });
+        case EV.FLY: return P("THROW", me ? 0.5 : 0.25, { r: 0.62 }), P("HOP", me ? 0.4 : 0.2, { r: 0.8 });
+        case EV.TRICK: return e.b ? P("TRICK", me ? 0.42 : 0.22, { r: Math.pow(2, (e.b - 1) / 6) }) : P("THROW", me ? 0.42 : 0.2, { r: e.a === 5 ? 1.5 : 1.15 }); // 回り始め: 風を切る音 / 1回転し終えた: 鈴
+        case EV.STICK: return P("BOOST", me ? 0.6 : 0.3), me && P("ITEM", e.a === 2 ? 0.55 : 0.3, { r: e.a === 2 ? 1 : 0.84 });
+        case EV.CRASH: return P("CRASH", me ? 0.95 : 0.6, { r: R(0.04) });
+        case EV.THUD: return P("WALL", clamp(e.x * 0.05, 0.1, 0.5) * (me ? 1 : 0.6), { r: 0.72 + Math.random() * 0.2 }), e.a && P("SPLASH", clamp(e.x * 0.04, 0.05, 0.4), { r: 1.25 });
         case EV.FALL: return me && P("FALL", 0.5);
         case EV.RESCUE: return me && P("RESCUE", 0.5);
         case EV.LAP: return me && !e.b && P("LAP", 0.6);

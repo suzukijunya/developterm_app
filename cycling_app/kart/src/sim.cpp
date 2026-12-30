@@ -1,4 +1,4 @@
-// 走りの計算: ハンドル・ドリフトのためダッシュ・ジャンプの技・壁・ぶつかり合い・順位
+// 走りの計算: ハンドル・ドリフトのためダッシュ・ジャンプ・壁・ぶつかり合い・順位(空中の技は sim_trick.cpp)
 #include "sim.h"
 
 // エアロ(最高速)/ スプリント(ダッシュが長い)/ オールラウンド / クリテリウム(加速と小回り)/ どっしり(重い)
@@ -58,7 +58,7 @@ void Sim::boost(Racer& r, F T, F k, int kind) {
 
 bool Sim::hit(Racer& r, int kind, int by, int item) {
   if (r.state != RS_RUN || r.inv > 0 || r.star > 0 || r.train > 0) return false;
-  r.state = kind ? RS_FLIP : RS_SPIN, r.stT = 0, r.hitBy = by, r.boostT = 0, r.boostK = 1, r.dd = 0, r.charge = 0, r.tier = 0, r.trick = 0, r.glide = false;
+  r.state = kind ? RS_FLIP : RS_SPIN, r.stT = 0, r.hitBy = by, r.boostT = 0, r.boostK = 1, r.dd = 0, r.charge = 0, r.tier = 0, r.fly = false;
   int lost = std::min(3, r.coins);
   r.coins -= lost;
   if (kind) r.vy = 8.4f, r.air = true, r.airT = 0, r.v *= .25f;
@@ -81,7 +81,7 @@ void Sim::rescue(Racer& r) {
   }
   F w = t->loop ? 2.f : std::min(2.f, std::max(.3f, t->at(s).hw - .7f));
   r.s = t->wrapS(s), r.d = clampf(r.d, -w, w), r.p = t->pos(r.s, r.d, 2.2f), r.dir = t->yawAt(r.s), r.idx = t->wrap((int)(r.s / t->ds + .5f));
-  r.v = 0, r.vy = 0, r.kick = V3(), r.air = true, r.airT = 0, r.glide = false, r.dd = 0, r.charge = 0, r.boostT = 0, r.body = 0, r.lean = 0, r.trick = 0, r.state = RS_RUN, r.inv = 2.0f;
+  r.v = 0, r.vy = 0, r.kick = V3(), r.air = true, r.airT = 0, r.fly = false, r.dd = 0, r.charge = 0, r.boostT = 0, r.body = 0, r.lean = 0, r.aF = r.aS = r.aR = 0, r.state = RS_RUN, r.inv = 2.0f;
   event(EV_RESCUE, r.id, r.p);
 }
 
@@ -111,10 +111,11 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
     }
   }
   r.inv = std::max(0.f, r.inv - h), r.star = std::max(0.f, r.star - h), r.wind = std::max(0.f, r.wind - h), r.imo = std::max(0.f, r.imo - h), r.stall = std::max(0.f, r.stall - h);
-  r.landT += h, r.hopT += h, r.rampT += h, r.wallT += h, r.useT += h, r.coinT += h, r.bumpT = std::max(0.f, r.bumpT - h);
-  bool run = r.state == RS_RUN && go;
+  r.landT += h, r.hopT += h, r.rampT += h, r.wallT += h, r.useT += h, r.coinT += h, r.resT += h, r.bumpT = std::max(0.f, r.bumpT - h);
+  bool run = r.state == RS_RUN && go, sky = r.fly && r.air; // sky: ジャンプ台から飛んでいる(ボタンは、車体を回すのに使う)
   F top = topOf(r), sp = std::fabs(r.v);
-  bool gas = run && ((q.btn & B_GAS) || (autoGas && !r.ai && !(q.btn & B_BRAKE))) && r.stall <= 0, brk = run && (q.btn & B_BRAKE);
+  bool gas = run && !sky && ((q.btn & B_GAS) || (autoGas && !r.ai && !(q.btn & B_BRAKE))) && r.stall <= 0, brk = run && !sky && (q.btn & B_BRAKE);
+  if (brk && !r.ai && (r.rampT < .05f || t->rampH(r.s + r.v * .4f, r.d) > 0)) brk = false, gas = r.stall <= 0; // 台のすぐ手前と上で ↓ を押すのは、後ろへ回るため。ブレーキにしない
 
   // アシスト列車: 道の線にそって、自動で速く走る
   if (r.train > 0) {
@@ -136,19 +137,10 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
     F need = smooth(lim - 2.0f, lim + .6f, std::fabs(nd));
     if (need > 0 && nd * -std::sin(a) >= -.5f) st = mix(st, clampf((nd > 0 ? -1.f : 1.f) + k * .5f, -1, 1), need * .9f);
   }
-  r.st = damp(r.st, st, r.air ? 7.f : 13.f, h);
+  r.st = damp(r.st, sky ? 0 : st, r.air ? 7.f : 13.f, h);
 
   // ドリフト: 小さく跳ねて、着地のときにハンドルを切っていた側へ滑りはじめる
-  if (run && (press & B_DRIFT)) {
-    if (r.rampT < .32f && r.air && !r.trick) { // ジャンプの技
-      r.trick = std::fabs(st) > .4f ? (st > 0 ? 2 : 1) : (q.btn & B_BACK) ? 4 : (r.rampKind == 2 ? 4 : 3), r.trickT = 0, event(EV_TRICK, r.id, r.p, r.trick);
-    } else if (!r.air) {
-      F sl = 0; int kd = 0;
-      if (t->rampH(r.s, r.d, &sl, &kd) > 0) r.trickW = .3f; // 台の上で早めに押した分も、技にする
-      else r.vy = 3.1f, r.air = true, r.airT = 0, r.hopT = 0, r.wantDrift = true, event(EV_HOP, r.id, r.p);
-    }
-  }
-  r.trickW = std::max(0.f, r.trickW - h);
+  if (run && (press & B_DRIFT) && !r.air && t->rampH(r.s, r.d) <= 0) r.vy = 3.1f, r.air = true, r.airT = 0, r.hopT = 0, r.wantDrift = true, event(EV_HOP, r.id, r.p);
   bool hold = q.btn & B_DRIFT;
   if (run && hold && !r.air && !r.dd && r.v > 9.5f && std::fabs(st) > .28f && (r.wantDrift || r.landT < .25f)) r.dd = st > 0 ? 1 : -1, r.charge = 0, r.tier = 0, r.wantDrift = false;
   if (!hold) r.wantDrift = false;
@@ -172,15 +164,19 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
   if (r.dd) w = r.dd * (1.17f + .70f * r.st * r.dd) * B.drift * mix(.75f, 1.f, sat(sp / 18));
   else w = r.st * 1.42f * B.turn * sf;
   if (!t->loop && !r.air) w *= tightAt(r.s);
-  if (r.air) w *= r.glide ? .8f : r.dd ? .8f : .45f;
+  if (r.air) w *= sky ? 0.f : r.dd ? .8f : .45f;
   if (r.off && r.boostT <= 0 && r.star <= 0) w *= .92f;
   if (r.v < -.1f) w = -w;
   if (r.train <= 0) r.dir = wrapA(r.dir - w * h); // yaw は左が +、右へ曲がると減る
+  if (sky && r.train <= 0) { // 飛んでいる間は、ひとりでに道にそって進む(ハンドルは、車体を回すのに使う)
+    F ls = r.s + r.v * .3f, wd = std::max(.4f, t->at(ls).hw - .9f);
+    r.dir = dampA(r.dir, t->yawAt(ls) - std::atan2(clampf(r.lane, -wd, wd) - r.d, std::max(8.f, r.v * .8f)), 3.2f, h);
+  }
   F wantBody = r.dd ? -r.dd * (.40f + .22f * r.st * r.dd) : -r.st * .06f * sat(sp / 12);
   r.body = damp(r.body, wantBody, r.dd ? 7.f : 9.f, h);
   r.slide = damp(r.slide, r.dd ? -r.dd * r.v * (.085f - .05f * r.st * r.dd) : 0, 5, h); // 外へ少しふくらむ
   F gl = clampf(w * r.v / 9.8f, -1.2f, 1.2f);
-  r.lean = damp(r.lean, r.state == RS_RUN ? (r.glide ? r.st * .5f : r.air ? r.lean * .92f : clampf(std::atan(gl) * .62f, -.62f, .62f)) : 0, 8.5f, h);
+  r.lean = damp(r.lean, r.state == RS_RUN ? (sky ? 0 : r.air ? r.lean * .92f : clampf(std::atan(gl) * .62f, -.62f, .62f)) : 0, 8.5f, h);
 
   // 速さ
   bool dash = r.boostT > 0;
@@ -190,12 +186,14 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
   if (r.wind > 0) mul *= .66f;
   if (r.star > 0) mul *= 1.13f;
   if (dash) {
-    r.boostT -= h, mul *= r.boostK;
+    r.boostT -= sky ? h * .5f : h, mul *= r.boostK;
     if (r.boostT <= 0) r.boostT = 0, r.boostK = 1;
   }
   F lim = top * mul;
   if (r.dd && !dash) lim *= .985f;
-  if (gas || (dash && run)) {
+  if (sky) { // 空中では、こいでもブレーキでも変わらない。遅いときだけ、少し足す
+    if (run && !r.leap) r.v = damp(r.v, r.rampKind == 2 ? topBase * 1.12f : std::max(r.v, top * .98f), .9f, h);
+  } else if (gas || (dash && run)) {
     F a = (dash ? 30.f : 11.2f * B.acc) * (1 - std::pow(sat(r.v / std::max(1.f, lim)), dash ? 3.f : 2.2f));
     if (r.v < 0) a = 24;
     if (r.v < lim) r.v = std::min(lim, r.v + a * h + (r.v > lim * .9f ? .8f * h : 0));
@@ -225,6 +223,7 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
   } else r.slipT = std::max(0.f, r.slipT - h * 2);
   r.slipFx = damp(r.slipFx, sat(r.slipT / 1.35f), 5, h);
 
+  tricks(r, q, h);
   if (r.state != RS_FALL) ground(r, h);
   else r.vy -= GRAV * h, r.p.y += r.vy * h, r.p += fwdOf(r.dir) * (r.v * h);
   if (r.state != RS_FALL) items(r, q, h);
@@ -255,49 +254,49 @@ void Sim::ground(Racer& r, F h) {
   Ground g = t->ground(r.p + V3(0, .5f, 0), r.idx);
   // 切れ目や道の外では、足もとが遠い → 落ちる
   bool pit = !g.road && (e.fl & (FL_GAP | FL_BRIDGE));
-  if (!t->loop && (e.fl & FL_GAP)) { // 行って終わりのコースの大ジャンプ: 道の点の高さが、飛ぶ線そのもの(だれも落ちない)
+  if (r.state == RS_CRASH) { // 転んでいる
+    tumble(r, g, pit && t->loop, h);
+    if (pit && t->loop && r.p.y < e.p.y - 5.5f) r.state = RS_FALL, r.stT = 0, event(EV_FALL, r.id, r.p);
+  } else if (!t->loop && (e.fl & FL_GAP)) { // 行って終わりのコースの大ジャンプ: 道の点の高さが、飛ぶ線そのもの(だれも落ちない)
     F y = t->baseY(r.s, r.d);
-    if (!r.leap) r.leap = true, r.air = r.glide = true, r.airT = 0, r.rampT = 0, r.rampKind = 2, r.vy = 0, r.lift = std::max(0.f, r.p.y - y), r.liftV = 1.6f, event(EV_GLIDE, r.id, r.p);
+    if (!r.leap) {
+      r.leap = true, r.air = true, r.airT = 0, r.rampT = 0, r.rampKind = 2, r.vy = 0, r.lift = std::max(0.f, r.p.y - y), r.liftV = 2.4f;
+      if (!r.fly) r.fly = true, takeoff(r);
+    }
     r.airT += h, r.liftV -= 3.2f * h, r.lift = std::max(0.f, r.lift + r.liftV * h);
-    if (r.trick) r.trickT += h;
-    if (r.trickW > 0 && !r.trick && r.airT < .3f) r.trick = std::fabs(r.st) > .4f ? (r.st > 0 ? 2 : 1) : 4, r.trickT = 0, r.trickW = 0, event(EV_TRICK, r.id, r.p, r.trick);
     if (r.state == RS_RUN) r.v = damp(r.v, std::max(topBase * 1.12f, std::min(r.v, topBase * 1.4f)), 1.6f, h);
     F y1 = y + r.lift;
     r.vy = damp(r.vy, clampf((y1 - r.p.y) / h, -14, 14), 30, h), r.p.y = y1;
   } else if (r.air) {
     r.leap = false;
-    r.airT += h;
-    F gv = GRAV;
-    if (r.glide) gv = r.vy > 0 ? 12.f : 6.4f;
-    r.vy -= gv * h;
-    if (r.glide) r.vy = std::max(r.vy, -7.2f), r.v = damp(r.v, topBase * 1.12f, 1.2f, h);
-    r.p.y += r.vy * h;
-    if (r.trick) r.trickT += h;
-    if (r.trickW > 0 && !r.trick && r.airT < .3f && r.rampT < .32f) r.trick = std::fabs(r.st) > .4f ? (r.st > 0 ? 2 : 1) : r.rampKind == 2 ? 4 : 3, r.trickT = 0, r.trickW = 0, event(EV_TRICK, r.id, r.p, r.trick);
-    if (r.p.y <= g.h && r.vy <= 0 && !pit) { // 着地
+    r.airT += h, r.vy -= (r.fly ? FLY_G : GRAV) * h, r.p.y += r.vy * h;
+    bool down = r.p.y <= g.h;
+    if (!down && r.fly && r.vy <= 0 && r.p.y < g.h + .6f && (r.aF != 0 || r.aS != 0 || r.aR != 0)) down = lowest(frameOf(r, 0, r.lean) * trickM(r), V3(r.p.x, g.h, r.p.z), g.n, true) <= 0; // 傾いていると、車輪のはしや頭が、先に地面につく
+    if (down && r.vy <= 0 && !pit && !(r.fly && r.state == RS_RUN && touchdown(r))) { // 着地(転んだときは、ここを通らず、次から tumble が動かす)
       F imp = -r.vy;
       r.p.y = g.h, r.air = false, r.vy = 0, r.landT = 0;
-      if (r.state == RS_RUN) {
-        if (r.trick && r.trickT > .18f) boost(r, r.rampKind == 2 ? 1.3f : .95f, 1.28f, 2);
-        if (imp > 2.4f && r.airT > .3f) event(EV_LAND, r.id, r.p, g.surf == SF_FLOOD, 0, imp);
-      }
+      if (r.state == RS_RUN && imp > 2.4f && r.airT > .3f) event(EV_LAND, r.id, r.p, g.surf == SF_FLOOD, 0, imp);
       if (g.surf == SF_FLOOD && imp > 2.4f) for (int k = 0; k < 26; k++) { F a = rng.r(0, TAU), q = rng.r(1.5f, 4.5f); part(0, r.p, V3(std::cos(a) * q, rng.r(2, 6), std::sin(a) * q) + mv * .4f, .8f, .11f, 0xc8dcff, 190); }
       if (r.id == 0) cam.shake = std::max(cam.shake, sat(imp / 16) * .5f);
-      r.trick = 0, r.glide = false, r.airT = 0;
+      r.fly = false, r.airT = 0;
     }
     if (pit && r.p.y < e.p.y - 5.5f && r.state != RS_FALL) r.state = RS_FALL, r.stT = 0, event(EV_FALL, r.id, r.p);
     if (r.p.y < (t->loop ? 0.f : e.p.y) - 14) r.state = RS_FALL, r.stT = 0;
   } else {
     F sl = 0; int kd = 0;
     bool onRamp = t->rampH(r.s, r.d, &sl, &kd) > 0;
+    r.onT = onRamp ? r.onT + h : r.rampT < .1f ? r.onT : 0;
     if (onRamp) r.rampT = 0, r.rampKind = kd;
     if (kd == 2 && r.v < topBase * 1.05f && r.state == RS_RUN) r.v = std::min(topBase * 1.12f, r.v + 40 * h); // 大ジャンプの台は、勝手に加速する
     F next = r.p.y + (r.vy - GRAV * h) * h;
     if (pit || g.h < next - .03f) { // 地面が離れた → 飛ぶ
       r.air = true, r.airT = 0;
       if (r.rampT < .1f) {
-        r.vy = std::max(r.vy, r.rampKind == 2 ? 7.6f : 5.4f);
-        if (r.rampKind == 2) r.glide = true, event(EV_GLIDE, r.id, r.p);
+        r.vy = r.rampKind == 2 ? clampf(r.vy, 8.8f, 9.4f) : clampf(r.vy, 7.2f, 7.8f) * clampf(r.v / 16, .5f, 1);
+        F a = 0;
+        while (a < 90 && (t->at(r.s + 3 + a).fl & FL_GAP)) a += 2; // 切れ目があれば、必ずとどく強さで飛ぶ
+        if (a > 0) { r.v = std::max(r.v, topBase * .8f); F T = (a + 9) / r.v; r.vy = std::max(r.vy, (t->baseY(r.s + a + 9, r.d) + .8f - r.p.y) / T + .5f * FLY_G * T); }
+        r.fly = true, takeoff(r);
       } else r.vy = std::min(r.vy, 2.f);
       r.p.y += r.vy * h;
     } else {
@@ -309,7 +308,8 @@ void Sim::ground(Racer& r, F h) {
   }
   // 体の前後の傾き
   V3 f = fwdOf(r.dir);
-  F pt = r.air ? clampf(std::atan2(r.vy, std::max(6.f, r.v)) * (r.glide ? .5f : .8f), -.5f, .6f) : std::atan2(-dot(g.n, f), std::max(.3f, g.n.y));
+  F pt = std::atan2(-dot(g.n, f), std::max(.3f, g.n.y)), pa = clampf(std::atan2(r.vy, std::max(6.f, r.v)) * (r.fly ? .5f : .8f), -.5f, .6f);
+  if (r.air) pt = r.fly && !pit ? mix(clampf(pt, -.3f, .3f), pa, smooth(.05f, .5f, r.left)) : pa; // 着地の前に、道の傾きに合わせる
   r.pitch = damp(r.pitch, pt, r.air ? 5.f : 14.f, h);
   r.n = damp(r.n, r.air ? V3(0, 1, 0) : g.n, 10, h);
 }
@@ -361,6 +361,17 @@ void Sim::walls(Racer& r, F h) {
 
 // 選手どうしのぶつかり合い
 void Sim::pairs(F h) {
+  // 投げ出されて道に寝ている乗り手の上は、走らない: 横へ押し出す
+  for (const Racer& a : R) {
+    if (a.state != RS_CRASH || a.limp < .3f) continue;
+    V3 m = a.p + fwdOf(a.dir) * a.bz + rightOf(a.dir) * a.bx, f = fwdOf(a.dir), rt = rightOf(a.dir);
+    for (Racer& b : R) {
+      if (b.id == a.id || b.state == RS_FALL || b.p.y - a.p.y > 1.4f) continue;
+      V3 v = b.p - m;
+      F lx = dot(v, rt), lz = dot(v, f);
+      if (std::fabs(lx) < .8f && std::fabs(lz) < 1.5f) b.p += rt * ((lx < 0 ? -1.f : 1.f) * (.8f - std::fabs(lx)) * std::min(1.f, 14 * h));
+    }
+  }
   for (int i = 0; i < NR; i++)
     for (int j = i + 1; j < NR; j++) {
       Racer &a = R[i], &b = R[j];

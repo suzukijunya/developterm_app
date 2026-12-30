@@ -79,7 +79,7 @@ void makeSound(int k, F sr, std::vector<F>& out) {
     case SN_COUNT: sec = .5f; break; case SN_GO: sec = 1.3f; break; case SN_HOP: sec = .22f; break; case SN_LAND: sec = .6f; break; case SN_SPLASH: sec = 1.1f; break;
     case SN_TURBO1: case SN_TURBO2: case SN_TURBO3: sec = 1.0f; break; case SN_BOOST: sec = 1.2f; break; case SN_PAD: sec = .9f; break; case SN_COIN: sec = .7f; break; case SN_BOX: sec = 1.1f; break;
     case SN_TICK: sec = .07f; break; case SN_ITEM: sec = .9f; break; case SN_THROW: sec = .5f; break; case SN_HIT: sec = 1.3f; break; case SN_WALL: sec = .7f; break; case SN_BUMP: sec = .35f; break;
-    case SN_TRICK: sec = .9f; break; case SN_UMB: sec = .8f; break; case SN_FALL: sec = 1.1f; break; case SN_RESCUE: sec = 1.4f; break; case SN_LAP: sec = 1.2f; break; case SN_FINAL: sec = 2.2f; break;
+    case SN_TRICK: sec = .9f; break; case SN_CRASH: sec = 1.9f; break; case SN_FALL: sec = 1.1f; break; case SN_RESCUE: sec = 1.4f; break; case SN_LAP: sec = 1.2f; break; case SN_FINAL: sec = 2.2f; break;
     case SN_WIN: sec = 4.2f; break; case SN_GOAL: sec = 3.0f; break; case SN_WARN: sec = .32f; break; case SN_BOOM: sec = 1.9f; break; case SN_CHARGE1: case SN_CHARGE2: case SN_CHARGE3: sec = .5f; break;
     case SN_BLOCK: sec = .8f; break; case SN_GUST: sec = 2.0f; break; case SN_BELL: sec = 3.2f; break; case SN_STALL: sec = .9f; break; case SN_UP: case SN_DOWN: sec = .4f; break; case SN_THUNDER: sec = 6.0f; break;
     case SN_UI: sec = .08f; break; case SN_OK: sec = .7f; break; case SN_BACK: sec = .3f; break; case SN_FIRE: sec = .9f; break; case SN_ICE: sec = 1.4f; break;
@@ -126,9 +126,14 @@ void makeSound(int k, F sr, std::vector<F>& out) {
     case SN_WALL: thump(b, 0, 210, 70, .02f, .9f, .06f), metal(b, 0, 290, .28f, .09f), sweepN(b, .01f, .5f, 2100, 1100, 2.2f, .55f, .01f, .11f); break;
     case SN_BUMP: thump(b, 0, 190, 80, .02f, 1, .05f), sweepN(b, 0, .12f, 1300, 500, .8f, .6f, .001f, .025f), metal(b, 0, 640, .08f, .04f); break;
     case SN_TRICK: { int m[5] = {76, 81, 85, 88, 93}; for (int i = 0; i < 5; i++) bell(b, i * .038f, note(m[i]), .24f, .13f, (i - 2) * .3f, 3.01f, .8f); sweepN(b, 0, .6f, 900, 7000, 1.2f, .55f, .10f, .13f); break; }
-    case SN_UMB: { // かさがバサッと開く
-      Svf s; b.mono(0, .5f, 0, [&](F t, F) { F fl = .55f + .45f * std::sin(TAU * (38 * t - 20 * t * t)); s.set(420 + 2300 * ex(t, .05f), .8f, sr), s.in(wn()); return s.lp * at(t, .004f) * ex(t, .10f) * (t < .02f ? 1 : fl) * 2.2f; });
-      thump(b, 0, 260, 90, .02f, .8f, .04f), metal(b, .01f, 1500, .07f, .05f), sweepN(b, .05f, .7f, 500, 1500, .9f, .35f, .12f, .2f); break;
+    case SN_CRASH: { // 自転車ごと路面にたたきつけられて、ガリガリとすべる
+      thump(b, 0, 200, 38, .035f, 1.2f, .15f), sweepN(b, 0, .40f, 6000, 900, .7f, 1.0f, .0008f, .05f);
+      const F T[7] = {.004f, .085f, .20f, .37f, .60f, .86f, 1.18f}, H[7] = {360, 540, 690, 430, 610, 480, 750};
+      for (int i = 0; i < 7; i++) metal(b, T[i], H[i], .36f * std::pow(.76f, (F)i), .17f - i * .012f, (i % 3 - 1) * .5f), thump(b, T[i], 230, 80, .02f, .5f * std::pow(.7f, (F)i), .05f);
+      Svf s, s2; F g = 0, gt = 0; // すべる音: ざらざらした雑音の大きさを、細かく でたらめに変える
+      b.mono(.04f, 1.75f, .1f, [&](F t, F dt) { if ((gt -= dt) <= 0) gt = rr(.004f, .018f), g = rr(.15f, 1); s.set(1500 - 500 * t, 1.1f, sr), s.in(wn()), s2.set(420, .8f, sr), s2.in(wn()); return (s.bp * 1.1f + s2.lp * .8f) * (.35f + .65f * g) * at(t, .05f) * fadeEnd(t, 1.7f, 1.25f) * .62f; });
+      for (int i = 0; i < 26; i++) drop(b, .05f + ru() * 1.2f, rr(2600, 9000), rr(.0008f, .003f), rr(.05f, .30f) * (1 - i / 34.f), rr(-.7f, .7f));
+      break;
     }
     case SN_FALL: { F p = 0; b.mono(0, 1.05f, 0, [&](F t, F dt) { p += 1500 * std::pow(.22f, t) * (1 + .012f * std::sin(TAU * 7 * t)) * dt; return std::sin(TAU * p) * .5f * at(t, .03f) * fadeEnd(t, 1.05f, .4f); }); sweepN(b, 0, 1.05f, 1200, 350, .8f, .4f, .2f, .5f); break; }
     case SN_RESCUE: { int m[4] = {69, 73, 76, 81}; for (int i = 0; i < 4; i++) { F f = note(m[i]); b.mono(i * .09f, 1.1f, (i - 1.5f) * .3f, [&](F t, F) { return (std::sin(TAU * f * t) + .3f * std::sin(TAU * 2 * f * t)) * .28f * at(t, .05f) * ex(t, .32f); }); bell(b, i * .09f, f * 4, .06f, .15f); } sweepN(b, 0, 1.2f, 500, 3000, .8f, .3f, .3f, .3f); break; }

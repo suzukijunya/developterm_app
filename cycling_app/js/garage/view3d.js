@@ -2358,6 +2358,7 @@ const View3D = (() => {
   function updateRider() {
     if (!riderGroup || !state) return;
     const THREE = T();
+    for (const o of rig ? [riderGroup, rig.root] : [riderGroup]) o.position.set(0, 0, 0), o.quaternion.identity(); // thrown() で動かした分を、もとへ
     const pose = Fit.rider(state.fit.bike, state.fit.seg, anim.crank);
     const caps = Fit.capsules(pose, state.fit.seg);
     const up = new THREE.Vector3(0, 1, 0);
@@ -2434,24 +2435,25 @@ const View3D = (() => {
     // 本物の人体モデルが読み込めていれば、そちらを同じ姿勢にして、プログラムで組んだ体は隠す(ヘルメットとサングラスは使う)
     const rigOn = poseRig(pose);
     if (rigOn) for (const o of riderGroup.children) if (o !== helmet && o !== glasses) o.visible = false;
-    if (rigOn) {
-      const hp = rig.headPos;
-      const ang = rig.headAng; // 頭の上向きの軸の角度(水平から)
-      const up = new THREE.Vector3(Math.cos(ang), Math.sin(ang), 0), fw = new THREE.Vector3(Math.sin(ang), -Math.cos(ang), 0);
-      const hr = 0.098 * rig.scale * 100; // 頭の半径の目安
-      const c = hp.clone().addScaledVector(up, hr * 0.95).addScaledVector(fw, hr * 0.12);
-      // ヘルメットは額の上にのせる(低いと目が隠れる)。前を少し上げて、目とサングラスが見えるように
-      helmet.position.copy(c).addScaledVector(up, hr * 0.52).addScaledVector(fw, -hr * 0.1);
-      helmet.scale.set(hr * 1.3, hr * 1.3, hr * 1.12);
-      helmet.rotation.set(0, 0, ang - Math.PI / 2 + 0.1);
-      glasses.position.copy(c).addScaledVector(fw, hr * 0.42).addScaledVector(up, -hr * 0.02);
-      glasses.scale.setScalar(hr * 0.8);
-      // 弧(輪の一部)のまん中を顔の前へ、輪の面を頭の上向きの軸に直角に向ける(前は弧が頭の後ろ側へ回り、レンズが頭の中に隠れていた)
-      const mid = new THREE.Vector3(Math.cos(Math.PI * 0.475), Math.sin(Math.PI * 0.475), 0), z0 = new THREE.Vector3(0, 0, 1);
-      const L = new THREE.Matrix4().makeBasis(mid, new THREE.Vector3().crossVectors(z0, mid), z0);
-      const W = new THREE.Matrix4().makeBasis(fw, new THREE.Vector3().crossVectors(up, fw), up);
-      glasses.quaternion.setFromRotationMatrix(W.multiply(L.transpose()));
-    }
+    if (rigOn) capOn(helmet, glasses, rig.headPos, rig.headAng, rig.scale);
+  }
+  // 人体モデルの頭に、ヘルメットとサングラスをのせる(hp: 首の付け根、ang: 頭の上向きの軸の、水平からの角度)
+  function capOn(helmet, glasses, hp, ang, scale) {
+    const THREE = T();
+    const up = new THREE.Vector3(Math.cos(ang), Math.sin(ang), 0), fw = new THREE.Vector3(Math.sin(ang), -Math.cos(ang), 0);
+    const hr = 0.098 * scale * 100; // 頭の半径の目安
+    const c = hp.clone().addScaledVector(up, hr * 0.95).addScaledVector(fw, hr * 0.12);
+    // ヘルメットは額の上にのせる(低いと目が隠れる)。前を少し上げて、目とサングラスが見えるように
+    helmet.position.copy(c).addScaledVector(up, hr * 0.52).addScaledVector(fw, -hr * 0.1);
+    helmet.scale.set(hr * 1.3, hr * 1.3, hr * 1.12);
+    helmet.rotation.set(0, 0, ang - Math.PI / 2 + 0.1);
+    glasses.position.copy(c).addScaledVector(fw, hr * 0.42).addScaledVector(up, -hr * 0.02);
+    glasses.scale.setScalar(hr * 0.8);
+    // 弧(輪の一部)のまん中を顔の前へ、輪の面を頭の上向きの軸に直角に向ける(前は弧が頭の後ろ側へ回り、レンズが頭の中に隠れていた)
+    const mid = new THREE.Vector3(Math.cos(Math.PI * 0.475), Math.sin(Math.PI * 0.475), 0), z0 = new THREE.Vector3(0, 0, 1);
+    const L = new THREE.Matrix4().makeBasis(mid, new THREE.Vector3().crossVectors(z0, mid), z0);
+    const W = new THREE.Matrix4().makeBasis(fw, new THREE.Vector3().crossVectors(up, fw), up);
+    glasses.quaternion.setFromRotationMatrix(W.multiply(L.transpose()));
   }
 
   // ---------- ライダーの本物の人体モデル(Microsoft Rocketbox "Sports_Male_01"・MITライセンス) ----------
@@ -2525,17 +2527,20 @@ const View3D = (() => {
   }
 
   // 骨を、位置 pos(root の中の座標)に置き、基準の向き(rest)から R だけ回した向きにする
-  function poseRig(pose) {
-    if (!rig || !state) return false;
+  // m: 投げ出された選手(thrown)。{ node(骨組みの入れ物), bones, fit, headPos, headAng }。なければ、自転車に乗っている自分
+  function poseRig(pose, m) {
+    if (!rig || !(m || state)) return false;
     const THREE = T();
-    const { bones, rest } = rig;
-    if (rig.root.parent !== root) root.add(rig.root);
-    rig.root.visible = anim.rider;
-    const sc = (state.fit.seg.H || 1.72) / rig.height; // cm → m と身長合わせ
-    rig.scale = sc;
-    rig.model.scale.setScalar(sc);
-    rig.root.updateMatrixWorld(true);
-    const rootQ = root.getWorldQuaternion(new THREE.Quaternion());
+    const { rest } = rig, { bones } = m || rig, { fit } = m || state, base = m ? m.node : root;
+    const sc = (fit.seg.H || 1.72) / rig.height; // cm → m と身長合わせ
+    if (!m) {
+      if (rig.root.parent !== root) root.add(rig.root);
+      rig.root.visible = anim.rider;
+      rig.scale = sc;
+      rig.model.scale.setScalar(sc);
+      rig.root.updateMatrixWorld(true);
+    }
+    const rootQ = base.getWorldQuaternion(new THREE.Quaternion());
     // 計算の途中の入れ物(毎コマ骨の数だけ作って捨てると、掃除でコマが落ちることがあるので、使い回す)
     const W = rig.work || (rig.work = { x: new THREE.Vector3(), y: new THREE.Vector3(), z: new THREE.Vector3(), u: new THREE.Vector3(0, 1, 0.01), p: new THREE.Vector3(), m: new THREE.Matrix4(), a: new THREE.Quaternion(), b: new THREE.Quaternion(), w: new THREE.Quaternion(), q: new THREE.Quaternion() });
     // 向きの基準: (主軸 a, 目印 h) から直交する3軸を作って、o に入れる
@@ -2556,13 +2561,14 @@ const View3D = (() => {
       const worldQ = W.w.copy(rootQ).multiply(R).multiply(rest[name].q);
       const pq = b.parent.getWorldQuaternion(W.q);
       b.quaternion.copy(pq.invert().multiply(worldQ));
-      if (p) b.position.copy(b.parent.worldToLocal(root.localToWorld(W.p.copy(p))));
+      if (p) b.position.copy(b.parent.worldToLocal(base.localToWorld(W.p.copy(p))));
       b.updateMatrixWorld(true);
     };
     // 腰の骨はお尻の肉より前にあるので、そのままだとサドルの前のほうに座って見える。
     // 腰を少し後ろへ下げて、お尻がサドルの広い所に乗るようにする(ひざは脚の長さを保って解き直す)
     // 立ちこぎ(サドルから腰を浮かせているとき)は、ずらさない
-    const HIPB = new THREE.Vector3(-0.065, -0.008, 0).multiplyScalar(1 - Math.max(0, Math.min(1, state.fit.bike.p.stand || 0)));
+    const stand = m ? 1 : Math.max(0, Math.min(1, fit.bike.p.stand || 0));
+    const HIPB = new THREE.Vector3(-0.065, -0.008, 0).multiplyScalar(1 - stand);
     const hip = V(pose.hipMid).add(HIPB), sh = V(pose.shoulderMid);
     const spine = sh.clone().sub(hip);
     // 背中を少し丸める: 腰は立て気味、胸は前に倒す
@@ -2575,7 +2581,6 @@ const View3D = (() => {
     const head = V(pose.head);
     // 首: 背中の続きで前へ伸ばす(背中より少しだけ起こす)。立てすぎると、頭が後ろへ引けて見える
     const spineAng = Math.atan2(spine.y, spine.x);
-    const stand = Math.max(0, Math.min(1, state.fit.bike.p.stand || 0));
     const neckAng = Math.min(Math.atan2(head.y - sh.y, head.x - sh.x), spineAng + 0.3 - 0.12 * stand);
     const neckDir = new THREE.Vector3(Math.cos(neckAng), Math.sin(neckAng), 0);
     const neckP = along(rig.frac.Neck);
@@ -2586,13 +2591,13 @@ const View3D = (() => {
     const neckLen = rest.Head.p.distanceTo(rest.Neck.p) * sc;
     const headP = neckP.clone().addScaledVector(neckDir, neckLen);
     set("Head", headP, rig.up, rig.right, new THREE.Vector3(Math.cos(headAng), Math.sin(headAng), 0), Z);
-    rig.headPos.copy(headP);
-    rig.headAng = headAng;
+    (m || rig).headPos.copy(headP);
+    (m || rig).headAng = headAng;
     for (const sd of ["R", "L"]) {
       const l = pose.legs[sd];
       const H0 = V(l.hip), K0 = V(l.knee), A = V(l.ankle), To = V(l.toe);
       // 見た目だけ: 足をペダルの踏み面の真ん中へ寄せる(計算の足の位置はクランクのすぐ外。ペダルの踏み面はもう少し外にある)
-      const out = (sd === "R" ? 1 : -1) * 0.045;
+      const out = m ? 0 : (sd === "R" ? 1 : -1) * 0.045;
       A.z += out;
       To.z += out;
       const H = H0.clone().add(HIPB);
@@ -2614,11 +2619,11 @@ const View3D = (() => {
       const S = V(a.shoulder), G0 = V(a.hand);
       let E = V(a.elbow), Hd = G0;
       // a.hand は握る位置(手のひらの中心)。手首はそこから手のひらの長さだけ手前に置き、ひじを解き直す
-      const grip = (state.build && state.build.pos && state.build.pos.hands) || "hoods";
+      const grip = (!m && state.build && state.build.pos && state.build.pos.hands) || "hoods";
       const f0 = G0.clone().sub(E).normalize();
       const zs = sd === "R" ? 1 : -1;
       // kg: 0 = ブラケット 〜 1 = 下ハン。持ちかえの途中(poseAt の blend)は、その間の向きにする(前は、まん中で向きが切りかわって、手が1コマで2cm 飛んだ)
-      const kg = state.fit.bike.p.hands === "blend" && state.fit.bike.grips && state.fit.bike.grips.blend ? state.fit.bike.grips.blend.k : grip === "drops" ? 1 : 0;
+      const kg = m ? 0 : state.fit.bike.p.hands === "blend" && state.fit.bike.grips && state.fit.bike.grips.blend ? state.fit.bike.grips.blend.k : grip === "drops" ? 1 : 0;
       const hDir = f0.clone().multiplyScalar(1 - 0.45 * kg).add(new THREE.Vector3(0.45 * kg, -0.1 * kg, 0)).normalize();
       {
         const palm = 0.085 * (sc * rig.height / 1.72);
@@ -2645,7 +2650,7 @@ const View3D = (() => {
       // 手: ブラケットを握る向き(前腕の続きで、手のひらを内側に)
       set(sd + "_Hand", Hd, rd("Forearm", "Hand"), rig.fwd, grip === "tops" ? f.clone().applyAxisAngle(Z, -0.25) : hDir, hf);
       // 指を曲げて、ハンドルを握らせる
-      for (let i = 0; i <= 4; i++)
+      for (let i = 0; i <= 4 && !m; i++)
         for (const j of ["", "1", "2"]) {
           const fb = rig.model.getObjectByName(`Bip01_${sd}_Finger${i}${j}`);
           if (!fb) continue;
@@ -2655,6 +2660,59 @@ const View3D = (() => {
         }
     }
     return true;
+  }
+
+  // 自転車から投げ出された乗り手(レースで転んだとき。js/kart/street.js から、毎コマ)。
+  // m: { base(自転車と乗り手の入れ物), node(骨組みの入れ物), group(ヘルメットとサングラスの入れ物), cap: [ヘルメット, サングラス], bones, fit }。null なら自分
+  // g: 選手の入れ物(原点は車輪の接地点)、W: 乗り手の置き場所(世界の行列。乗り手だけを乗せた、見えない自転車の場所)、
+  // t[i]〜: 左手・右手・左足・右足の行き先(見えない自転車から見た x 左・y 上・z 前)、k: 力のぬけ具合(0 = こぐ姿勢のまま)
+  let self = null;
+  function thrown(m, g, W, t, i, k) {
+    if (!rig || !(m || (state && root && riderGroup))) return;
+    const THREE = T();
+    if (!m) {
+      m = self ||= {};
+      Object.assign(m, { base: root, node: rig.root, group: riderGroup, cap: ["helmet", "glasses"].map((n) => riderGroup.getObjectByName(n)), bones: rig.bones, fit: state.fit });
+    }
+    const w = (m.w ||= { A: new THREE.Matrix4(), B: new THREE.Matrix4(), s: new THREE.Vector3(), keep: BAKE_BONES.map(() => [new THREE.Vector3(), new THREE.Quaternion()]), cap: [0, 1].map(() => [new THREE.Vector3(), new THREE.Quaternion()]) });
+    m.headPos ||= new THREE.Vector3();
+    // 乗り手の部品だけを、W の場所へ動かす(自転車の揺れ・体格の大きさは、そのまま)
+    m.base.updateWorldMatrix(true, false);
+    const inv = w.A.copy(m.base.matrixWorld).invert(), wt = m.node.scale.z;
+    const toBase = w.B.multiplyMatrices(inv, g.matrixWorld).clone(); // 選手の入れ物の座標 → base の座標
+    w.B.multiplyMatrices(inv, W).multiply(new THREE.Matrix4().copy(g.matrixWorld).invert()).multiply(m.base.matrixWorld).decompose(m.node.position, m.node.quaternion, w.s);
+    m.group.position.copy(m.node.position), m.group.quaternion.copy(m.node.quaternion);
+    m.node.scale.z = 1;
+    m.node.updateWorldMatrix(false, true);
+    if (k > 0) {
+      const { bike: bk, seg: s } = m.fit, bone = (j) => m.bones[BAKE_BONES[j]];
+      w.keep.forEach((q, j) => (q[0].copy(bone(j).position), q[1].copy(bone(j).quaternion)));
+      const at = (j) => new THREE.Vector3(t[i + j * 3 + 2], t[i + j * 3 + 1], -t[i + j * 3]).applyMatrix4(toBase);
+      const e = m.node.matrixWorld.elements, up = new THREE.Vector3(e[1], e[5], e[9]).normalize(); // 体から見た、空の向き
+      const v3 = (x, y, z) => new THREE.Vector3(x, y, z), sd = v3(Math.cos(0.8), Math.sin(0.8), 0), back = v3(-sd.y, sd.x, 0);
+      const hip = v3(bk.saddle.x + (0.06 * s.H) / 1.72, bk.saddle.y + (0.045 * s.H) / 1.72, 0), sh = hip.clone().addScaledVector(sd, s.torso), na = 0.95;
+      // a から b へ、長さ l1・l2 の2本の骨。曲がる向きは pole
+      const ik = (a, b, l1, l2, pole) => {
+        const d = b.clone().sub(a), L = Math.max(Math.abs(l1 - l2) + 0.03, Math.min(l1 + l2 - 0.01, d.length()));
+        d.normalize(), b.copy(a).addScaledVector(d, L);
+        const u = (l1 * l1 - l2 * l2 + L * L) / (2 * L), n = pole.addScaledVector(d, -pole.dot(d));
+        return a.clone().addScaledVector(d, u).addScaledVector(n.normalize(), Math.sqrt(Math.max(0, l1 * l1 - u * u)));
+      };
+      const pose = { hipMid: hip, shoulderMid: sh, head: sh.clone().add(v3(Math.cos(na) * 0.2, Math.sin(na) * 0.2, 0)), legs: {}, arms: {} };
+      for (const n of [0, 1]) {
+        const q = n ? 1 : -1, sg = n ? "R" : "L"; // 0 = 左(-z)
+        const H = hip.clone().setZ(q * s.hipHalf), A = at(2 + n), knee = ik(H, A, s.thigh, s.shank, v3(0, 0, q * 0.25).sub(back).addScaledVector(up, 0.7));
+        pose.legs[sg] = { hip: H, knee, ankle: A, toe: A.clone().addScaledVector(v3(0, 0, 0).addScaledVector(back, -0.7).addScaledVector(sd, -0.7).normalize(), 0.13) };
+        const S = sh.clone().setZ(q * s.shoulderHalf), D = at(n), elbow = ik(S, D, s.upperArm, s.forearm, v3(0, 0, q).addScaledVector(back, 0.6).addScaledVector(up, 0.7));
+        pose.arms[sg] = { shoulder: S, elbow, hand: D };
+      }
+      poseRig(pose, m);
+      w.cap.forEach((q, j) => (q[0].copy(m.cap[j].position), q[1].copy(m.cap[j].quaternion)));
+      capOn(m.cap[0], m.cap[1], m.headPos, m.headAng, (s.H || 1.72) / rig.height);
+      const mix = (o, q) => (o.position.lerpVectors(q[0], o.position, k), o.quaternion.slerpQuaternions(q[1], o.quaternion.clone(), k));
+      w.keep.forEach((q, j) => mix(bone(j), q)), w.cap.forEach((q, j) => mix(m.cap[j], q));
+    }
+    m.node.scale.z = wt;
   }
 
   // ---------- 空気の流れ(イメージ) ----------
@@ -4550,7 +4608,7 @@ const View3D = (() => {
       for (const o of riderGroup.children.slice()) if (o !== helmet && o !== glasses) riderGroup.remove(o);
       // 人体モデルの複製を、この入れ物に入れる(ここで作った姿勢の骨を、複製の骨へ写して使う)
       inner.add(rc);
-      res = { root: out, inner, bones: cb, extra: [helmet, glasses], keys, nK, per, R: bk.R, crank: bk.p.crank, bike: bikeGroup };
+      res = { root: out, inner, bones: cb, extra: [helmet, glasses], keys, nK, per, R: bk.R, crank: bk.p.crank, bike: bikeGroup, fit };
     } catch (e) {
       console.error(e);
       res = null;
@@ -4579,5 +4637,5 @@ const View3D = (() => {
     if (renderer) renderer.dispose();
   }
 
-  return { hold, setPhotoBike, bikeObj: () => bikeGroup, headless, bakeRider, eyeWorld, hideHead, brightHands, fitBike, tick, poseAt, hasRig, wheelRadius, partIcons, setScan, updateScan, hasScan, startMovie, stopMovie, partBox, equipFx, setPhotoreal, onClerk, waveClerk, create, setModel, setRider, setFlow, setPedaling, setExploded, highlight, clearHighlight, animateMount, setView, resize, dispose };
+  return { hold, setPhotoBike, bikeObj: () => bikeGroup, headless, bakeRider, thrown, BAKE_BONES, eyeWorld, hideHead, brightHands, fitBike, tick, poseAt, hasRig, wheelRadius, partIcons, setScan, updateScan, hasScan, startMovie, stopMovie, partBox, equipFx, setPhotoreal, onClerk, waveClerk, create, setModel, setRider, setFlow, setPedaling, setExploded, highlight, clearHighlight, animateMount, setView, resize, dispose };
 })();

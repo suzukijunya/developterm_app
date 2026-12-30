@@ -51,7 +51,11 @@ void Sim::fx(F h) {
       }
       if (r.train > 0) for (int i = 0; i < 4; i++) part(1, r.p + rr * rng.r(-1.1f, 1.1f) + V3(0, rng.r(.1f, 1.9f), 0) + f * rng.r(0, 3), mv * .1f, .5f, .04f, i & 1 ? 0x6affe8 : 0xffffff);
       if (r.wind > 0) part(2, r.p + f * 2.2f + V3(rng.r(-.8f, .8f), rng.r(.3f, 1.6f), rng.r(-.8f, .8f)), f * -9, .35f, .08f, 0xd8e8ff, 90);
-      if (r.trick && r.trickT < .5f) part(4, r.p + V3(rng.r(-.6f, .6f), rng.r(.2f, 1.6f), rng.r(-.6f, .6f)), mv * .8f, .4f, .08f, rng.f() < .5f ? 0xffe070 : 0x7ae8ff);
+      if (r.fly && r.air && wet && r.airT < 1.1f) { // 回る車輪から、道の水が飛びちる
+        M4 W = frameOf(r, 0, r.lean) * trickM(r);
+        F w = std::max(std::fabs(r.wF), std::fabs(r.wS)), k = 1 - r.airT / 1.1f;
+        for (int i = 0; i < 2; i++) { V3 at = W.pt(V3(0, .335f, i ? .5f : -.5f)), out = norm(at - W.pt(V3(0, .78f, 0))); part(0, at + out * .3f, mv * .9f + V3(0, r.vy * .8f, 0) + out * (w * .5f) + V3(rng.r(-.9f, .9f), rng.r(-.9f, .9f), rng.r(-.9f, .9f)), rng.r(.3f, .6f), rng.r(.02f, .05f), 0xcfe0ff, (int)(150 * k)); }
+      }
       if (r.state == RS_FLIP && r.stT < .5f) part(2, r.p + V3(0, .6f, 0), V3(rng.r(-1, 1), 1, rng.r(-1, 1)), 1.0f, .3f, 0x9098a8, 60);
       if (r.fin && r.id == 0 && phT < 5) for (int i = 0; i < 3; i++) { static const int C[6] = {0xff4d6a, 0xffd23f, 0x3fd0ff, 0x7dff6a, 0xff8ae0, 0xffffff}; part(3, r.p + f * rng.r(3, 9) + rr * rng.r(-4, 4) + V3(0, rng.r(3.5f, 6), 0), mv * .8f + V3(rng.r(-1, 1), rng.r(-1, .5f), rng.r(-1, 1)), 2.6f, .06f, C[rng.i(6)]); }
     }
@@ -112,20 +116,29 @@ void Sim::camera(F h) {
     } else {
       F want = r.dir - r.dd * .10f - r.st * .035f;
       if (!c.init) c.yaw = want, c.y = r.p.y, c.fov = 56, c.dist = 4.9f, c.pitch = 0;
+      // 飛んでいる間: 車体の向きが見えるように、少しはなれて、ななめ後ろから見る。着地したら、まうしろへもどる
+      bool sky = r.fly && r.air && r.state == RS_RUN;
+      if (sky && c.sky < .02f) c.side = r.d > 0 ? 1 : -1; // 道のまん中の側から
+      bool down = r.state == RS_CRASH;
+      c.sky = damp(c.sky, down ? .7f : sky ? 1.f : 0.f, down ? 3.f : 4.5f, h);
+      c.fall = damp(c.fall, down && r.upK < .5f ? 1.f : 0.f, down ? 5.f : 3.f, h);
+      c.off = damp(c.off, down ? (fwdOf(r.dir) * r.bz + rightOf(r.dir) * r.bx) * .62f : V3(), 7, h);
       c.yaw = dampA(c.yaw, want, r.state == RS_RUN ? (r.dd ? 6.0f : 7.5f) : 1.2f, h);
-      c.y = damp(c.y, r.p.y, r.air ? 5.5f : 13.f, h);
-      c.dist = damp(c.dist, 3.9f + .75f * spd + .5f * bo + (r.glide ? 1.6f : 0), 3.5f, h);
-      c.fov = damp(c.fov, 54 + 9 * spd + 9 * bo, bo > 0 ? 7.f : 2.6f, h);
+      c.y = damp(c.y, r.p.y + (r.fly && r.air ? std::max(-1.7f, std::min(r.vy, 0.f) * .1f) : 0.f), r.fly ? 9.f : r.air ? 5.5f : 13.f, h); // 落ちるときは、おくれずに追う
+      c.dist = damp(c.dist, 3.9f + .75f * spd + .5f * bo, 3.5f, h);
+      c.fov = damp(c.fov, 54 + 9 * spd + 9 * bo - (sky ? 7.f : 0.f), bo > 0 ? 7.f : sky ? 4.f : 2.6f, h);
       // 坂では、道の傾きに合わせて見下ろす・見上げる
       const Smp& q = t->at(r.s + 3);
       F pt = r.air ? 0 : clampf(q.t.y, -.35f, .35f);
       c.pitch = damp(c.pitch, pt, 4, h);
-      F yaw = look ? c.yaw + PI : c.yaw;
+      F yaw = (look ? c.yaw + PI : c.yaw) - c.side * .52f * c.sky;
       V3 f = fwdOf(yaw);
       F ph = look ? -c.pitch : c.pitch;
       V3 base(r.p.x, c.y, r.p.z);
-      eye = base - f * c.dist + V3(0, 1.72f + (r.glide ? .5f : 0) - ph * c.dist * .85f, 0);
-      at = base + f * 5.2f + V3(0, .98f + ph * 5.2f - (r.glide ? 1.5f : 0), 0);
+      base += c.off;
+      F D = mix(c.dist + 1.1f * c.sky, 3.9f, c.fall), A = mix(mix(5.2f, 1.6f, c.sky), .5f, c.fall);
+      eye = base - f * D + V3(0, mix(1.72f + .25f * c.sky, 1.55f, c.fall) - ph * D * .85f, 0);
+      at = base + f * A + V3(0, mix(.98f, .5f, c.fall) + ph * A, 0);
       fov = c.fov;
       inside(eye, r.idx);
     }
