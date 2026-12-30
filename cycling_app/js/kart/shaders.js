@@ -93,6 +93,8 @@ vec3 dynSpec(vec3 p,vec3 n,vec3 v,float a){
   const PROBE = `
 uniform sampler2DArray uProbe; uniform sampler2D uPIdx; uniform vec4 uPP[NPROBE]; uniform vec4 uPD[NPROBE];
 vec2 octa(vec3 d){ d/=abs(d.x)+abs(d.y)+abs(d.z); vec2 q=d.y>=0.?d.xz:(1.-abs(d.zx))*vec2(d.x>=0.?1.:-1.,d.z>=0.?1.:-1.); return q*.5+.5; }
+// でこぼこの向きが、となりの点とちがうほど、つやを広げる(1点ごとに「光る・光らない」に分かれて、白い点が散らばるのを防ぐ)。a: 粗さの2乗
+float wide(vec3 n,float a){ vec3 x=dFdx(n),y=dFdy(n); return sqrt(min(a*a+min(.3183*(dot(x,x)+dot(y,y)),.18),1.)); }
 vec3 probe1(int i,vec3 p,vec3 r,float rough){
   vec3 c=uPP[i].xyz; vec4 D=uPD[i]; // D.xy: 道の右の向き / z,w: 左右の壁までの距離
   vec3 q=p-c; float a=dot(q.xz,D.xy), b=dot(r.xz,D.xy);
@@ -191,7 +193,9 @@ void main(){
   if(LM.z>.5){ E=irr(g0,g1,N); Ld=g1*.45; }
   else { E=texture(uLM,LM.xy).rgb; Ld=texture(uLMD,LM.xy).xyz*2.-1.; }
   E+=uMisc.y*vec3(.55,.65,.95)*(.35+.65*max(N.y,0.));
-  vec3 col=vec3(0), alb=vec3(0), em=vec3(0); float rough=.6,f0=.04,ao=1.; vec3 n=N; bool spec=true, road=false; float wet=0.,pud=0.; 
+  vec3 col=vec3(0), alb=vec3(0), em=vec3(0); float rough=.6,f0=.04,ao=1.; vec3 n=N; bool spec=true, road=false; float wet=0.,pud=0.;
+  // 道の映り込みと、つやに使う向き。でこぼこを周りの数点とならしたもの(1点ごとの向きで映すと、4K でも等倍でも、白と黒の点でざらつく)。粒の感じは gr(明るさのむら)で出す
+  vec3 nr=N; bool rs=false; float gr=1.;
   bool asph=M==0||M==15||M==39;
   if(M<16||M==39){
     float tm=uTM[M==39?0:M]; vec2 uv=(M==39?P.xz:UV)/tm; float ly=float(M==39?0:M);
@@ -209,7 +213,12 @@ void main(){
     // 面の細かいでこぼこ
     vec3 dx=dFdx(P),dy=dFdy(P); vec2 tx=dFdx(uv),ty=dFdy(uv);
     vec3 p2=cross(dy,N),p1=cross(N,dx),T=p2*tx.x+p1*ty.x,B=p2*tx.y+p1*ty.y; float im=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-12));
-    vec2 nm=(b.xy*2.-1.)*(1.-smoothstep(22.,70.,dist)*.8);
+    float fk=1.-smoothstep(22.,70.,dist)*.8; vec2 nm=(b.xy*2.-1.)*fk, nb=nm;
+    if(road){
+      rs=true;
+      if(asph) nb=(texture(uB,vec3(mat2(.825,.565,-.565,.825)*uv,ly),2.4).xy+texture(uB,vec3(mat2(.878,-.479,.479,.878)*uv*1.31+.37,ly),2.4).xy-1.)*fk*.42; // 2枚を別々の向きに回して重ねる(1枚だと、絵の画素の格子が見える)
+      else nb=(texture(uB,vec3(uv,ly),1.8).xy*2.-1.)*fk*.8;
+    }
     wet=road?C.a:.25;
     float open_=1.;
     if(road||N.y>.4) { open_=openSky(P+N*.05); }
@@ -226,12 +235,12 @@ void main(){
       if(M==12) pud*=.35;
       float dry=mix(rough,rough*.55,w1);
       rough=mix(mix(dry,M==12?.10:.20,w1),.022,pud); f0=mix(.035,.025,pud);
-      nm*=mix(1.,.55,w1)*(1.-pud); ao=mix(ao,1.,pud);
+      nm*=mix(1.,.55,w1)*(1.-pud); nb*=mix(1.,.55,w1)*(1.-pud); gr=mix(1.,.45+1.1*a.a,w1*(1.-pud)); ao=mix(ao,1.,pud);
       alb*=mix(1.,.60,w1)*mix(1.,.72,pud);
       wet=w1;
     }
-    n=normalize(N+(T*nm.x+B*nm.y)*im*1.15);
-    if(road&&dist<60.){ vec2 r=ripple(P.xz)*open_*smoothstep(60.,18.,dist); n=normalize(n+vec3(r.x,0.,r.y)*mix(.05,.34,pud)); }
+    n=normalize(N+(T*nm.x+B*nm.y)*im*1.15); nr=normalize(N+(T*nb.x+B*nb.y)*im*1.15);
+    if(road&&dist<60.){ vec2 r=ripple(P.xz)*open_*smoothstep(60.,18.,dist); vec3 w=vec3(r.x,0.,r.y)*mix(.05,.34,pud); n=normalize(n+w); nr=normalize(nr+w); }
 #endif
     if(M==39){ // 道の白い線: すりへって、下のアスファルトが見える
       float wr=smoothstep(.18,.62,a.a+vnoise(P.xz*3.1)*.55+C.a*.45-.35); vec3 w=C.rgb*.62*(.75+.25*vnoise(P.xz*9.));
@@ -263,8 +272,8 @@ void main(){
     vec3 dx=dFdx(P),dy=dFdy(P); vec2 tx=dFdx(UV),ty=dFdy(UV); vec3 p2=cross(dy,N),p1=cross(N,dx),T=normalize(p2*tx.x+p1*ty.x),B=vec3(0,1,0);
     float seed=fract(dot(floor(P/vec3(7.,3.,7.)),vec3(.137,.311,.713))+C.r*.61+C.a*3.1); float L=LQ(C.a);
     if(C.a>.001){ vec3 t=vec3(-dot(V,T),-V.y,dot(V,N)); em=room(UV,t,L*.62,C.rgb*C.rgb,seed); }
-    // ガラスの水滴
-    float dr=vnoise(P.xy*61.+P.z*47.)*vnoise(vec2(P.x+P.z,P.y*.3)*23.); n=normalize(N+(vec3(vnoise(UV*.9+seed*9.),vnoise(UV*1.1+3.),0.)-.5)*.02+T*(dr-.25)*.05);
+    // ガラスの水滴(1粒が1画素より小さくなる遠さでは消す。残すと白い点になる)
+    float dr=vnoise(P.xy*61.+P.z*47.)*vnoise(vec2(P.x+P.z,P.y*.3)*23.); n=normalize(N+(vec3(vnoise(UV*.9+seed*9.),vnoise(UV*1.1+3.),0.)-.5)*.02+T*(dr-.25)*.05*(1.-smoothstep(.12,.45,(fwidth(P.y)+fwidth(P.x+P.z))*61.)));
     alb=vec3(.01); rough=.03; f0=.09;
 #else
     em=C.rgb*C.rgb*LQ(C.a)*.34; alb=vec3(.02);
@@ -288,16 +297,18 @@ void main(){
   vec3 df=E*ao*cs+dyn(P,n,0.);
   col=alb*df+em;
 #ifndef LITE
+  if(rs) n=nr, rough=mix(max(rough,.30),rough,pud);
+  float al=wide(n,rs?sqrt(rough*rough*rough*rough+.03*(1.-pud)):rough*rough);
   if(spec&&M!=40){
     float nv=clamp(dot(n,V),.02,1.), fr=f0+(max(1.-rough,f0)-f0)*pow(1.-nv,5.); vec3 r=reflect(-V,n), R; float ok=0.;
-    if(road){ R=planar(P,n,V,rough,ok); if(ok<.99) R=mix(probes(P,r,rough),R,ok); }
-    else R=probes(P,r,rough);
+    if(road){ R=planar(P,n,V,max(rough,sqrt(wide(n,rough*rough))),ok); if(ok<.99) R=mix(probes(P,r,rough),R,ok); R*=gr; }
+    else R=probes(P,r,max(rough,sqrt(al)));
     if(LM.z<.5) R*=mix(1.,smoothstep(0.,.02,lum(E)),.5);
     col+=R*fr*mix(1.,cs,.5)*(M==8?3.:1.);
     // 光の来る向きの、つや
-    vec3 h=normalize(ld+V); float a=max(rough*rough,.03),nh=max(dot(n,h),0.),D=a*a/(PI*pow(nh*nh*(a*a-1.)+1.,2.));
+    vec3 h=normalize(ld+V); float a=max(al,.03),nh=max(dot(n,h),0.),D=a*a/(PI*pow(nh*nh*(a*a-1.)+1.,2.));
     col+=E*min(D,14.)*fr*dl*dl*.35*(road?.35:1.);
-    col+=dynSpec(P,n,V,rough*rough)*mix(.25,1.,wet);
+    col+=dynSpec(P,n,V,al)*mix(.25,1.,wet);
   }
   vec4 F=fogAt(gl_FragCoord.xy*uRes.zw,dot(P-uEye.xyz,uCZ.xyz)); col=col*F.a+F.rgb;
   float fd=max(0.,dist-uFogP.y); if(fd>0.){ float T=exp(-fd*.0042*uMisc.w); col=mix(sky(vec3(0.,.12,1.))*.8,col,T); }
@@ -454,16 +465,24 @@ void main(){
   const RAIN_FS = HEAD + `in vec2 q; in vec3 c; layout(location=0) out vec4 O; void main(){ float a=max(1.-q.x*q.x,0.)*smoothstep(0.,.25,q.y)*smoothstep(1.,.6,q.y); O=vec4(enc(c*a),0.); }`;
   // しぶき: 雨が当たった所の小さな王冠
   const SPL_VS = (g) => HEAD + GRID(g) + OCC + `
-out vec2 q; out vec3 c; flat out float sd;
+out vec2 q; out vec3 c; flat out float sd; flat out float sr;
 void main(){
   int id=gl_InstanceID; float per=.22+.12*hash12(vec2(id,5.)), t=uEye.w/per+hash12(vec2(id,9.))*7., n=floor(t), f=fract(t); vec2 h=hash22(vec2(id,n*1.37)), h2=hash22(vec2(id+77,n));
   float R=26.*sqrt(h.x)+.4, a=(h.y-.5)*2.5; vec2 fw=normalize(uCZ.xz); vec2 p=uEye.xz+vec2(fw.x*cos(a)-fw.y*sin(a),fw.x*sin(a)+fw.y*cos(a))*R; float y=occH(p)+.015;
   vec3 w=vec3(p.x,y,p.y); vec4 o=uVP*vec4(w,1.); vec2 k=vec2((gl_VertexID&1)*2-1,(gl_VertexID>>1)); q=vec2(k.x,k.y); sd=h2.x;
   float s=(.030+.045*h2.y)*(.35+.9*f); vec3 rt=normalize(uCX.xyz); w+=rt*k.x*s+vec3(0,1,0)*k.y*s*1.35; gl_Position=uVP*vec4(w,1.);
   if(o.w<.3||y>uEye.y+3.||y<-9.){ gl_Position=vec4(2.,2.,2.,1.); return; }
-  vec3 g0,g1; grid(w+vec3(0,.4,0),g0,g1); vec3 rd=normalize(w-uEye.xyz); vec3 L=g0*(1.+.9*max(dot(g1,rd),-.6))+vec3(.012,.015,.022); L+=dyn_(w); c=L*(1.-f)*uMisc.z*.75; q.y=q.y*1.15; gl_Position.z-=2e-5*gl_Position.w; sd=f;
+  vec3 g0,g1; grid(w+vec3(0,.4,0),g0,g1); vec3 rd=normalize(w-uEye.xyz); vec3 L=g0*(1.+.9*max(dot(g1,rd),-.6))+vec3(.012,.015,.022); L+=dyn_(w); c=L*(1.-f)*uMisc.z*.75; q.y=q.y*1.15; gl_Position.z-=2e-5*gl_Position.w; sd=f; sr=h2.x;
 }`.replace("L+=dyn_(w);", "");
-  const SPL_FS = HEAD + `in vec2 q; in vec3 c; flat in float sd; layout(location=0) out vec4 O; void main(){ float x=q.x,y=q.y; float r=abs(length(vec2(x*.9,(y-.12)*2.6))-.62-.2*sd); float ring=smoothstep(.22,.0,r)*.55*smoothstep(.45,.2,y); float jet=smoothstep(.16,.0,abs(abs(x)-(.16+y*.55*(.6+sd))))*smoothstep(1.,.3,y)*smoothstep(.0,.1,y); O=vec4(enc(c*(ring+jet*.8)),0.); }`;
+  const SPL_FS = HEAD + `in vec2 q; in vec3 c; flat in float sd; flat in float sr; layout(location=0) out vec4 O;
+void main(){
+  float r=length(vec2(q.x*.95,(q.y-.10)*3.2)), s=smoothstep(.15,.0,abs(r-.22-.6*sd))*.42*smoothstep(.5,.15,q.y); // 広がる輪
+  for(int i=0;i<6;i++){ // 飛びちる粒。高さのちがう放物線
+    float k=fract(sr*7.31+float(i)*.618),j=fract(sr*3.77+float(i)*.383),z=.06+.05*j; vec2 d=vec2((k*2.-1.)*(.10+.75*sd),.07+(1.1+2.2*j)*sd*(1.-sd*.9));
+    s+=smoothstep(z,z*.25,length((q-d)*vec2(1.,.75)))*(.45+.55*j);
+  }
+  O=vec4(enc(c*s),0.);
+}`;
 
   KT.glsl = { HEAD, GRID, OCC, FOG, DYN, PROBE, WORLD_VS, WORLD_FS, GLASS_FS, FULL_VS, SKY_VS, SKY_FS, FOG_FS, BLUR_FS, DOWN_FS, UP_FS, POST_FS, EXPO_FS, DECODE_FS, OCTA_FS, TOP_VS, TOP_FS, RAIN_VS, RAIN_FS, SPL_VS, SPL_FS };
 })();

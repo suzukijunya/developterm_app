@@ -59,9 +59,9 @@ vec3 shade(vec3 P,vec3 N,vec3 n,vec3 V,vec3 alb,float rough,float f0,float wrap,
 #ifndef LITE
   float nv=clamp(dot(n,V),.02,1.); vec3 F0=mix(vec3(f0),alb,metal), fr=F0+(max(vec3(1.-rough),F0)-F0)*pow(1.-nv,5.);
   vec3 r=reflect(-V,n); float occ=smoothstep(-.9,.1,r.y+.4);
-  c+=probes(P,r,rough)*fr*mix(.45,1.,occ);
-  float dl=length(b)*.45; vec3 ld=b*.45/max(dl,1e-3), h=normalize(ld+V); float al=max(rough*rough,.03),nh=max(dot(n,h),0.),D=al*al/(PI*pow(nh*nh*(al*al-1.)+1.,2.));
-  c+=E*min(D,14.)*fr*dl*.35; c+=dynSpec(P,n,V,rough*rough)*mix(vec3(1.),alb*6.,metal);
+  float al=wide(n,rough*rough); c+=probes(P,r,max(rough,sqrt(al)))*fr*mix(.45,1.,occ);
+  float dl=length(b)*.45; vec3 ld=b*.45/max(dl,1e-3), h=normalize(ld+V); float ag=max(al,.03),nh=max(dot(n,h),0.),D=ag*ag/(PI*pow(nh*nh*(ag*ag-1.)+1.,2.));
+  c+=E*min(D,14.)*fr*dl*.35; c+=dynSpec(P,n,V,al)*mix(vec3(1.),alb*6.,metal);
 #endif
   return c;
 }
@@ -195,7 +195,7 @@ void main(){
   else if(M==46){ float e=1.-abs(Q.y)/.42; a=0.; c=gl.rgb*e*e*F.a; }
   else {
     float on; vec3 n=normalize(N+beads(Q,N,smoothstep(9.,2.,dist)*(C.a<.5?.9:.0),on)); float fr=.05+.95*pow(1.-clamp(dot(n,V),0.,1.),4.5);
-    vec3 R=probes(P,reflect(-V,n),.04)+dynSpec(P,n,V,.02);
+    vec3 R=probes(P,reflect(-V,n),.04)+dynSpec(P,n,V,wide(n,.02));
     if(C.a<.5){ float rib=smoothstep(.02,.0,abs(fract(atan(Q.x,Q.z)/6.28318*8.+.5)-.5)*length(Q.xz)*.8); vec3 E=irr(g0,g1,N)+g0*.5; a=mix(.10,.55,rib)+.25*pow(1.-nv,2.); c=E*vec3(.85,.92,1.)*a*.55+R*fr; a+=fr*.5; }
     else { vec3 ir=.5+.5*cos(6.28318*(vec3(0.,.33,.67)+nv*1.3+Q.y*.6+uEye.w*.15)); float rim=pow(1.-nv,2.2); c=R*mix(vec3(fr),ir*fr*1.6,.6)+(ir*.55+.25)*rim*(.5+lum(g0))*1.1*gl.w+gl.rgb*(.25+rim*2.); a=(.05+.42*rim)*gl.w; }
   }
