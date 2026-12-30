@@ -81,6 +81,54 @@ function occOf(groups) {
     return (a >>> 6) * 67108864 + (b >>> 6);
   }
 }
+// 壁の上のふちの高さを、頂点ごとに書き出す(建物の足もとから・cm)。上のふちから垂れる雨だれのあとを描くのに使う(city.js の facMat)。
+// 0 = わからない(屋根・上のふちが斜めの壁)。32768 を足した値 = 上に軒が出ている壁(雨が流れない)。形そのものから作るので、保存した形にも使える(保存の形式は変わらない)
+function topOf(groups) {
+  const by = new Map(), tr = [];
+  const each = (fn) => {
+    for (const g of groups) {
+      if (g.kind !== "p") continue;
+      const { pos: P, anc: A, uv: U } = g, n = P.length / 9;
+      let ax = NaN, az = NaN, e = null;
+      for (let t = 0; t < n; t++) {
+        const o = t * 9, ux = P[o + 3] - P[o], uy = P[o + 4] - P[o + 1], uz = P[o + 5] - P[o + 2], vx = P[o + 6] - P[o], vy = P[o + 7] - P[o + 1], vz = P[o + 8] - P[o + 2];
+        if (A[o] !== ax || A[o + 2] !== az) {
+          (ax = A[o]), (az = A[o + 2]);
+          const k = ax + "," + az;
+          e = by.get(k);
+          if (!e) by.set(k, (e = { roof: false, w: [] }));
+        }
+        let nx = uy * vz - uz * vy, nz = ux * vy - uy * vx;
+        const ny = uz * vx - ux * vz, l = Math.hypot(nx, nz);
+        // 傾いた屋根のある建物は、軒が出ているので、壁の上のふちに雨が流れない
+        if (Math.abs(ny) > l * 0.2 || l < 1e-6) {
+          if (U[t * 6 + 1] < -104 && U[t * 6 + 1] > -106) e.roof = true;
+          continue;
+        }
+        (nx /= l), (nz /= l);
+        const d = (P[o] - ax) * nx + (P[o + 2] - az) * nz;
+        let w = null;
+        for (const q of e.w) if (Math.abs(q.d - d) < 0.12 && q.nx * nx + q.nz * nz > 0.999) { w = q; break; }
+        if (!w) e.w.push((w = { nx, nz, d, y: -1e9, x: 0, z: 0, two: false }));
+        fn(g, t, P, w, e, A[o + 1]);
+      }
+    }
+  };
+  // 1回目: 壁の面ごとに、いちばん高い所と、そこが横の辺になっているか(2点あるか)
+  each((g, t, P, w) => {
+    for (let o = t * 9; o < t * 9 + 9; o += 3) {
+      const y = P[o + 1];
+      if (y > w.y + 0.05) (w.y = y), (w.x = P[o]), (w.z = P[o + 2]), (w.two = false);
+      else if (y > w.y - 0.05 && Math.hypot(P[o] - w.x, P[o + 2] - w.z) > 0.4) w.two = true;
+    }
+  });
+  for (const g of groups) if (g.kind === "p") tr.push((g.top = new Uint16Array(g.pos.length / 3)).buffer);
+  each((g, t, P, w, e, y0) => {
+    const h = w.two ? Math.max(1, Math.min(32767, Math.round((w.y - y0) * 100))) + (e.roof ? 32768 : 0) : 0;
+    g.top[t * 3] = g.top[t * 3 + 1] = g.top[t * 3 + 2] = h;
+  });
+  return tr;
+}
 // 走る線からこの距離(m)までの建物は、壁の写真を使わない。PLATEAU の壁の写真は航空写真から作ったもので、1m に 4〜9点しかない。
 // 道から見ると黒と白のにじみにしか見えないので、写真のない建物と同じ、くっきりした外壁の絵と、窓・ベランダの部品で作る。
 // 壁の色は、その写真から読み取る(photoColors)。遠くの建物は写真のまま
@@ -212,7 +260,7 @@ self.onmessage = async (e) => {
       out.id = d.id;
       out.saved = true;
       for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer);
-      tr.push((out.occ = occOf(out.groups)).buffer);
+      tr.push((out.occ = occOf(out.groups)).buffer, ...topOf(out.groups));
       if (out.inst) tr.push(out.inst.buffer);
       if (out.foot) tr.push(out.foot.buffer);
       if (out.cut) tr.push(out.cut.buffer);
@@ -246,7 +294,7 @@ self.onmessage = async (e) => {
       const tr = [];
       for (const g of out.groups) tr.push(g.pos.buffer, g.nor.buffer, g.uv.buffer, g.col.buffer, g.anc.buffer);
       const occ = occOf(out.groups);
-      tr.push(out.inst.buffer, out.foot.buffer, occ.buffer);
+      tr.push(out.inst.buffer, out.foot.buffer, occ.buffer, ...topOf(out.groups));
       self.postMessage({ id: d.id, groups: out.groups, inst: out.inst, foot: out.foot, occ }, tr);
     } catch (err) {
       self.postMessage({ id: d.id, error: String((err && err.message) || err) });
@@ -274,7 +322,7 @@ self.onmessage = async (e) => {
         out.images = images;
       }
       out.id = d.id;
-      tr.push((out.occ = occOf(out.groups)).buffer);
+      tr.push((out.occ = occOf(out.groups)).buffer, ...topOf(out.groups));
       for (const im of out.images) tr.push(...(im.strips || [im.bitmap || im.bytes]));
       self.postMessage(out, tr);
     } catch (err) {

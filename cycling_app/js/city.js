@@ -19,7 +19,7 @@ const City = (() => {
   const NEAR = 420; // ルートからこれより遠い建物・道は作らない(m)。数を減らして軽くする
   const CLEAR = 3.5; // 走る線から、これより近い建物は建てない(m)
 
-  let renderer, scene, camera;
+  let renderer, scene, camera, multiS = false; // multiS: 画面に直接描くとき、1画素をいくつかに分けて塗れるか
   let route = null; // { xy: [[x,z]...], cum: [], length, lat0, lon0, kx, kz }
   let me, rival, routeStrip, ground;
   let tiles = new Map(); // "ix:iy" → { state, group }
@@ -357,6 +357,7 @@ const City = (() => {
           g.uv.copyWithin(w * 2, v0 * 2, v1 * 2);
           g.col.copyWithin(w * 3, v0 * 3, v1 * 3);
           anc.copyWithin(w * 3, v0 * 3, v1 * 3);
+          if (g.top) g.top.copyWithin(w, v0, v1);
         }
         w += v1 - v0;
       };
@@ -369,7 +370,7 @@ const City = (() => {
         if (s >= 0) put(s, v1);
       };
       for (let v = 0; v < nv; v += 6000) part(v, Math.min(nv, v + 6000)), rest.due() && (await rest());
-      if (w < nv) Object.assign(g, { pos: g.pos.slice(0, w * 3), nor: g.nor.slice(0, w * 3), uv: g.uv.slice(0, w * 2), col: g.col.slice(0, w * 3), anc: anc.slice(0, w * 3) });
+      if (w < nv) Object.assign(g, { pos: g.pos.slice(0, w * 3), nor: g.nor.slice(0, w * 3), uv: g.uv.slice(0, w * 2), col: g.col.slice(0, w * 3), anc: anc.slice(0, w * 3), top: g.top && g.top.slice(0, w) });
     }
     // 細部(窓枠・ベランダ・室外機など): 1つぶん KIT_STRIDE 個の数。11・13番目がその建物の中心
     if (d.inst && d.inst.length) {
@@ -1734,7 +1735,11 @@ const City = (() => {
       const m = new THREE.MeshStandardMaterial({ map: mapT, emissiveMap: tex(b), emissive: 0xffffff, emissiveIntensity: 0, vertexColors: true, roughness: 0.92, metalness: 0, envMapIntensity: 1 });
       const gf = groundFloor(kind);
       // cell: 窓の明かりを窓ごとに変えるための、横の窓の区切り(u の小数 × A + B の整数部)
-      m.userData.fac = { mask: lin(k), ground: tex(gf.cv), gmask: lin(gf.mk), gw: gf.gw, fw: [7, 7.2, 6, 7.2, 6, 7][kind], st: kind, cell: [[2, 0], [2, 0], [4, 0], [4.361, -0.17], [3, 0], [2, 0.352]][kind] };
+      // wins・wing: 上の階の窓・1階の窓の場所 [左, 右, 窓台の下, 窓の上](m。上の階は、その階の床から)。窓台のはしの下の雨だれに使う
+      const V4 = (l, n) => Array.from({ length: n }, (_, i) => new THREE.Vector4(...(l[i] || [-99, -99, 0, 0]))), g0 = [[3.4, 5, 0.9, 2.1], [8, 9.6, 0.9, 2.1], [19, 20.6, 0.9, 2.1]];
+      const wins = V4({ 0: [[0.93, 2.953, 0.8, 2.25], [4.102, 5.633, 0.8, 2.25]], 1: [[0.394, 3.206, 0.76, 2.45], [3.994, 6.806, 0.76, 2.45]], 4: [[0.328, 1.688, 1.1, 2.57], [2.32, 3.68, 1.1, 2.57], [4.313, 5.672, 1.1, 2.57]], 5: [[0.82, 1.531, 0.6, 2.45], [3.008, 5.633, 1.15, 2.1]] }[kind] || [], 3);
+      const wing = V4({ 0: g0, 5: g0, 1: [[2.07, 3.23, 0.96, 1.94], [5.67, 6.83, 0.96, 1.94], [16.47, 17.63, 0.96, 1.94], [20.07, 21.23, 0.96, 1.94]] }[kind] || [], 4);
+      m.userData.fac = { mask: lin(k), ground: tex(gf.cv), gmask: lin(gf.mk), gw: gf.gw, fw: [7, 7.2, 6, 7.2, 6, 7][kind], fh: [6.4, 5.8, 8, 6, 7, 6.4][kind], wins, wing, st: kind, cell: [[2, 0], [2, 0], [4, 0], [4.361, -0.17], [3, 0], [2, 0.352]][kind] };
       kind++;
       return m;
     };
@@ -2133,6 +2138,7 @@ const City = (() => {
   const popU = { uPopT: { value: 0 }, uG3: { value: null }, uShops: { value: null } };
   // 道・木・電柱など: Googleの3Dと組み合わせるときは、近くだけ描く(遠くは Google の街にまかせる)
   const clipU = { uClip: { value: 1e9 } };
+  const leafU = { value: 0 }; // 木の葉を通りぬける日光の強さ(setTime)
   function clipMat(m) {
     if (!m || !(m.isMeshLambertMaterial || m.isMeshStandardMaterial) || m.onBeforeCompile !== T().Material.prototype.onBeforeCompile) return m;
     m.onBeforeCompile = (sh) => {
@@ -2264,8 +2270,125 @@ const City = (() => {
     const on = (code) => "#if NUM_POINT_LIGHTS > 0\n" + code + "\n#endif\n";
     C.lights_pars_begin = on(LAMP_GLSL) + C.lights_pars_begin;
     C.lights_fragment_begin = C.lights_fragment_begin.replace("#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )", "#if 0"); // 印のライトは、光らせない
+    RiderSh.init(C, L);
+    // 日光がかすめる壁(光とほぼ平行の面。約15度まで)は、暗くしていく。本物の壁は細かくざらざらしていて、かすめる光では陰になる。
+    // 影の地図の1点(約4cm)も、こういう壁の上では長くのびて、ひさしの影のふちが ななめのギザギザに見えていた。道や屋根など、横向きの面はそのまま
+    if (!WD) C.lights_fragment_begin = C.lights_fragment_begin.replace("getDirectionalLightInfo( directionalLight, geometry, directLight );", "getDirectionalLightInfo( directionalLight, geometry, directLight );\n\t\tdirectLight.color *= mix( smoothstep( 0.0, 0.26, dot( geometry.normal, directLight.direction ) ), 1.0, smoothstep( 0.35, 0.7, abs( dot( geometry.normal, viewMatrix[ 1 ].xyz ) ) ) );");
     C.lights_fragment_end = on(LAMP_LIGHT) + C.lights_fragment_end;
   }
+  // ---------- 選手の影(毎コマ) ----------
+  // まわりの影の地図(160m四方・1点4cm)は、1秒に約30回だけ作り直す。その間に、速い選手は0.8mほど進むので、
+  // 選手の影だけがタイヤから遅れ、前後にガタガタ揺れていた。選手の影は、1人に1枚の小さな地図(3.8m四方・1点0.7cm)に、毎コマ描く。
+  // まわりの影の地図には選手を描かない。日の当たるどの面も、まわりの影と、この8枚の両方を見る
+  const RiderSh = (() => {
+    const N = 8, TS = 512, HALF = 1.9, UP = 3, DEEP = 60; // 地図1枚の、点の数・半分の広さ(m)・光の側へのゆとり・影の届く長さ
+    const act = [];
+    let u = null, rt = null, sh = null, root = null, cams = null, cur = 0, wait = false, X, Y, Z, C0;
+    // uHs: [0] 横の軸と人数 / [1] 縦の軸と、1m先の1画素の大きさ / [2] 光の進む向きと、地図の1点の大きさ /
+    // [3][4] 8人の中心の横 / [5][6] 縦 / [7][8] 奥行き(光から見た位置。いない人は、ずっと遠く)
+    const IN = HALF * 0.96, GLSL = `
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  uniform vec4 uHs[ 9 ];
+  uniform sampler2D uHsT[ 1 ];
+  float riderShadow( vec3 vp, vec3 n ) {
+    if ( uHs[ 0 ].w < 0.5 ) return 1.0;
+    vec3 q = ( vp + n * 0.012 - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix ); // 街の中の位置(cameraPosition は、Lambert の材質には渡されないので使わない)
+    q = vec3( dot( q, uHs[ 0 ].xyz ), dot( q, uHs[ 1 ].xyz ), dot( q, uHs[ 2 ].xyz ) );
+    vec4 a0 = max( abs( q.x - uHs[ 3 ] ), abs( q.y - uHs[ 5 ] ) ), a1 = max( abs( q.x - uHs[ 4 ] ), abs( q.y - uHs[ 6 ] ) ), am = min( a0, a1 );
+    if ( min( min( am.x, am.y ), min( am.z, am.w ) ) > ${IN.toFixed(3)} ) return 1.0; // ほとんどの画素は、ここで終わる
+    float s = 1.0, k = clamp( -vp.z * uHs[ 1 ].w / uHs[ 2 ].w, 1.0, 6.0 ); // 遠くでは、画面の1画素ぶんまでぼかす(ちらつかないように)
+    for ( int j = 0; j < ${N}; j ++ ) {
+      int h = j >> 2, l = j & 3;
+      if ( ( h < 1 ? a0[ l ] : a1[ l ] ) > ${IN.toFixed(3)} ) continue;
+      vec3 d = q - vec3( uHs[ 3 + h ][ l ], uHs[ 5 + h ][ l ], uHs[ 7 + h ][ l ] );
+      if ( d.z < -${(UP - 1).toFixed(1)} || d.z > ${(DEEP - 2).toFixed(1)} ) continue;
+      float z = ( d.z + ${UP.toFixed(1)} ) / ${(UP + DEEP).toFixed(1)} - 0.0001, r = 0.0;
+      vec2 S = vec2( ${(TS * 4).toFixed(1)}, ${(TS * 2).toFixed(1)} ) / k, a = ( d.xy * ${(0.5 / HALF).toFixed(6)} + 0.5 + vec2( float( l ), float( h ) ) ) * vec2( 0.25, 0.5 ), f = fract( a * S + 0.5 );
+      a -= f / S;
+      for ( int m = 0; m < 16; m ++ ) {
+        vec2 g = vec2( float( m & 3 ), float( m >> 2 ) ) - 1.0;
+        r += ( g.x < -0.5 ? 1.0 - f.x : g.x > 1.5 ? f.x : 1.0 ) * ( g.y < -0.5 ? 1.0 - f.y : g.y > 1.5 ? f.y : 1.0 ) * texture2DCompare( uHsT[ 0 ], a + g / S, z );
+      }
+      s *= r / 9.0;
+    }
+    return s;
+  }
+#else
+  float riderShadow( vec3 vp, vec3 n ) { return 1.0; }
+#endif
+`;
+    // three.js の影の計算に足す(どの材質を描くよりも前に、1回だけ。lampInit から)
+    function init(C, L) {
+      if (u) return;
+      const THREE = T();
+      u = Array.from({ length: 9 }, () => new THREE.Vector4());
+      rt = new THREE.WebGLRenderTarget(TS * 4, TS * 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      rt.texture.name = "riderShadow";
+      const tx = [rt.texture];
+      for (const k of ["lambert", "phong", "standard", "physical"]) (L[k].uniforms.uHs = { value: u }), (L[k].uniforms.uHsT = { value: tx });
+      C.shadowmap_pars_fragment += GLSL;
+      const at = "vDirectionalShadowCoord[ i ] ) : 1.0;";
+      C.lights_fragment_begin = C.lights_fragment_begin.replace(at, at + "\n\t\tif ( directLight.visible && receiveShadow ) directLight.color *= riderShadow( geometry.position, geometry.normal );");
+    }
+    // three.js が影の地図を描く所に、選手の分をはさむ(影を使う画面だけ。init3D から)
+    function hook() {
+      const THREE = T(), sm = renderer.shadowMap, draw = sm.render;
+      cams = Array.from({ length: N }, () => {
+        const c = new THREE.OrthographicCamera(-HALF, HALF, HALF, -HALF, 0, UP + DEEP);
+        c.matrixAutoUpdate = false;
+        c.updateProjectionMatrix();
+        return c;
+      });
+      (X = new THREE.Vector3()), (Y = new THREE.Vector3()), (Z = new THREE.Vector3()), (C0 = new THREE.Vector3());
+      root = { visible: true, layers: { test: () => false }, children: [] }; // 影を描く物の入れ物(1人ずつ入れかえる)
+      const all = { intersectsObject: () => true }, vps = Array.from({ length: N }, (_, i) => new THREE.Vector4(i & 3, i >> 2, 1, 1)), ext = new THREE.Vector2(4, 2);
+      sh = {
+        map: rt, mapSize: new THREE.Vector2(TS, TS), autoUpdate: true, needsUpdate: true,
+        getFrameExtents: () => ext, getViewportCount: () => act.length, getViewport: (i) => vps[i], getFrustum: () => all,
+        updateMatrices: (l, i) => ((cur = i), (root.children = [act[i]])),
+        get camera() { return cams[cur]; },
+      };
+      const light = { shadow: sh, name: "rider" };
+      // はさむのは、本番の画面を描くときだけ(1コマに1回)
+      sm.render = function (list, sc, cam) {
+        if (!wait || sc !== scene || cam !== camera) return draw.call(this, list, sc, cam);
+        wait = false;
+        for (const g of act) g.visible = false; // まわりの影の地図には、選手を入れない
+        try {
+          draw.call(this, list, sc, cam);
+        } finally {
+          for (const g of act) g.visible = true;
+        }
+        const au = sm.autoUpdate;
+        (sm.autoUpdate = true), draw.call(this, [light], root, cam), (sm.autoUpdate = au);
+      };
+    }
+    // このコマの選手(groups: 見えている選手の入れ物)と、光の向きを決める。描く直前に呼ぶ
+    function frame(groups, cam) {
+      if (!cams) return;
+      act.length = 0;
+      const d = lights.sun.userData.dir;
+      if (!lights.sun.castShadow || !d) return void (u[0].w = 0);
+      for (const g of groups) if (g && g.visible && g.isGroup && g.name !== "kart" && g.position.distanceToSquared(cam.position) < 12100 && act.length < N) act.push(g);
+      Z.set(d[0], d[1], d[2]).normalize(), X.set(Z.z, 0, -Z.x).normalize(), Y.crossVectors(Z, X); // 光から見た 横・縦・手前
+      const el = renderer.domElement;
+      u[0].set(X.x, X.y, X.z, act.length), u[1].set(Y.x, Y.y, Y.z, (2 * Math.tan((cam.fov * Math.PI) / 360)) / Math.max(1, el.height)), u[2].set(-Z.x, -Z.y, -Z.z, (2 * HALF) / TS);
+      for (let i = 0; i < N; i++) {
+        const g = act[i], h = i >> 2, l = i & 3;
+        if (!g) {
+          u[3 + h].setComponent(l, 1e7), u[5 + h].setComponent(l, 1e7);
+          continue;
+        }
+        C0.set(0, 0.9, 0).applyQuaternion(g.quaternion).add(g.position);
+        u[3 + h].setComponent(l, C0.dot(X)), u[5 + h].setComponent(l, C0.dot(Y)), u[7 + h].setComponent(l, -C0.dot(Z));
+        const c = cams[i];
+        c.matrixWorld.makeBasis(X, Y, Z).setPosition(C0.x + Z.x * UP, C0.y + Z.y * UP, C0.z + Z.z * UP);
+        c.matrixWorldInverse.copy(c.matrixWorld).invert();
+      }
+      wait = act.length > 0;
+    }
+    return { init, hook, frame, off: () => ((act.length = 0), (wait = false), u && (u[0].w = 0)), _: { act, HALF, cams: () => cams, u: () => u, rt: () => rt } };
+  })();
   function lampsUpdate(real, cam) {
     lampInit();
     const k = WD ? 0 : timeMode === "night" ? 1 : timeMode === "dusk" ? 0.2 : 0, uL = lampU.uLampW.value; // 夕方は、まだ日が出ているので、街灯の光はほんのり(0.5 では、白い服や壁が白くとんで光って見えた)
@@ -2365,7 +2488,7 @@ const City = (() => {
         #if NUM_DIR_LIGHTS > 0
           sunLit = smoothstep(-0.04, 0.16, dot(normal, directionalLights[0].direction));
         #endif
-        sunLit *= mix(getShadowMask(), 1.0, smoothstep(60.0, 95.0, length(vViewPosition)));
+        sunLit *= mix(getShadowMask() * (receiveShadow ? riderShadow(-vViewPosition, normalize(vNormal)) : 1.0), 1.0, smoothstep(60.0, 95.0, length(vViewPosition)));
         vec3 outgoingLight = diffuseColor.rgb * (1.0 - uPhotoShade * (1.0 - sunLit));
         // 夕方と夜: 街灯に近い所だけ、写真の色を電球色の光で見せる
         #if NUM_POINT_LIGHTS > 0
@@ -2452,6 +2575,106 @@ const City = (() => {
     }
 `;
   const pvUniforms = () => ({ uPvOn: pvU.on, uPp0: pvU.p[0], uPp1: pvU.p[1], uPp2: pvU.p[2], uPd0: pvU.d[0], uPd1: pvU.d[1], uPd2: pvU.d[2], uPs0: pvU.s[0], uPs1: pvU.s[1], uPs2: pvU.s[2], uPk: pvU.k, uPm: pvU.m });
+  // ---------- 壁の汚れ ----------
+  // 本物の壁は、雨と土ぼこりで汚れている: 屋上のふちと窓台のはしから垂れる黒いすじ、足もとのはね返り、大きなむら、日かげの面の苔。
+  // (前は、壁もベランダも室外機も、塗りたてのように一色で、模型のように見えた)
+  // 汚れの絵(自作)は1枚で、4種類が入っている(横はどれもつながる):
+  //   r: 上のふちから垂れる すじ(横 8m・縦 5m。上のはしが 0)  g: 窓台のはしの下の すじ(16種類。1つ 横 0.5m・縦 5m。まん中が窓台のはし)
+  //   b: 大きなむら(雲もよう)  a: こまかい粒
+  let wearT = null;
+  function wearTex() {
+    if (wearT) return wearT;
+    const THREE = T(), N = 1024, run = new Float32Array(N * N), drip = new Float32Array(N * N);
+    let sd = 48271;
+    const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+    // 1すじ: x0・太さ w・長さ L(点)・濃さ a。少し曲がりながら下り、だんだん細く薄くなる。lo〜hi: 描いてよい横の範囲(なし = 横につなげる)
+    const streak = (D, x0, w, L, a, lo, hi) => {
+      let dx = 0, v = 0;
+      const ph = rnd() * 9, k = 0.6 + rnd() * 0.9, f = 0.02 + rnd() * 0.05;
+      for (let y = 0; y < L && y < N; y++) {
+        const t = y / L, e = a * Math.min(1, (y + 2) / 7) * Math.pow(1 - t, k) * (0.8 + 0.2 * Math.sin(y * f + ph)), ww = w * (1 - 0.45 * t);
+        v = v * 0.92 + (rnd() - 0.5) * 0.05;
+        dx = (dx + v) * 0.998;
+        const c = x0 + dx, i1 = Math.floor(c + ww * 2.3);
+        for (let i = Math.ceil(c - ww * 2.3); i <= i1; i++) {
+          if (lo != null && (i < lo || i >= hi)) continue;
+          const q = (i - c) / ww, o = y * N + (((i % N) + N) % N);
+          D[o] += (1 - D[o]) * e * Math.exp(-q * q);
+        }
+      }
+    };
+    // なめらかなむら(横にも縦にもつながる)。per: 升の数
+    const cloud = (D, per, amp) => {
+      const g = new Float32Array(per * per), s = N / per;
+      for (let i = 0; i < g.length; i++) g[i] = rnd() * 2 - 1;
+      for (let y = 0; y < N; y++) {
+        const fy = y / s, y0 = Math.floor(fy), ty = fy - y0, wy = ty * ty * (3 - 2 * ty), r0 = (y0 % per) * per, r1 = ((y0 + 1) % per) * per;
+        for (let x = 0; x < N; x++) {
+          const fx = x / s, x0 = Math.floor(fx), tx = fx - x0, wx = tx * tx * (3 - 2 * tx), a = x0 % per, b = (x0 + 1) % per;
+          D[y * N + x] += amp * ((g[r0 + a] * (1 - wx) + g[r0 + b] * wx) * (1 - wy) + (g[r1 + a] * (1 - wx) + g[r1 + b] * wx) * wy);
+        }
+      }
+    };
+    // 上のふち: ふちのすぐ下の うす黒い帯と、長さのちがう たくさんのすじ。笠木の継ぎ目(約2mごと)の下は、すじが集まる
+    const band = new Float32Array(N);
+    for (const [per, amp] of [[7, 0.5], [19, 0.35], [53, 0.25]]) {
+      const g = Array.from({ length: per }, rnd);
+      for (let x = 0; x < N; x++) {
+        const f = (x / N) * per, i = Math.floor(f), t = f - i, w = t * t * (3 - 2 * t);
+        band[x] += amp * (g[i] * (1 - w) + g[(i + 1) % per] * w);
+      }
+    }
+    for (let y = 0; y < 330; y++) for (let x = 0; x < N; x++) run[y * N + x] = Math.min(0.6, 0.75 * Math.max(0, band[x] - 0.2)) * Math.exp(-y / (24 + 70 * band[x]));
+    for (let i = 0; i < 560; i++) {
+      const r = rnd(), q = rnd();
+      streak(run, rnd() * N, 0.8 + 6.5 * Math.pow(rnd(), 4), 30 + 960 * Math.pow(r, 2.6), 0.07 + 0.36 * q * q);
+    }
+    for (let j = 0; j < 4; j++) {
+      const c = j * 256 + 60 + rnd() * 60;
+      for (let i = 0; i < 9; i++) streak(run, c + (rnd() + rnd() - 1) * 16, 1 + 4.5 * rnd() * rnd(), 140 + 760 * rnd() * rnd(), 0.16 + 0.3 * rnd());
+    }
+    // 窓台のはし: まん中に太めのすじが1〜2本、まわりに細いすじ、全体にうすい黒ずみ
+    for (let j = 0; j < 16; j++) {
+      const lo = j * 64 + 2, hi = lo + 60, c = j * 64 + 32;
+      streak(drip, c, 9, 90 + rnd() * 150, 0.2, lo, hi);
+      for (let i = 0; i < 1 + (rnd() < 0.6 ? 1 : 0); i++) streak(drip, c + (rnd() - 0.5) * 7, 1.8 + 2.8 * rnd(), 130 + rnd() * 310, 0.38 + 0.34 * rnd(), lo, hi);
+      for (let i = 0; i < 6; i++) streak(drip, c + (rnd() + rnd() - 1) * 21, 0.8 + 1.3 * rnd(), 30 + rnd() * 230, 0.12 + 0.3 * rnd(), lo, hi);
+    }
+    const big = new Float32Array(N * N), fine = new Float32Array(N * N), px = new Uint8Array(N * N * 4);
+    for (const [per, amp] of [[4, 1], [8, 0.7], [16, 0.5], [32, 0.34], [64, 0.24], [128, 0.16]]) cloud(big, per, amp);
+    for (const [per, amp] of [[256, 0.6], [128, 0.5]]) cloud(fine, per, amp);
+    const B = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+    for (let i = 0; i < N * N; i++) (px[i * 4] = B(run[i])), (px[i * 4 + 1] = B(drip[i])), (px[i * 4 + 2] = B(0.5 + big[i] * 0.42)), (px[i * 4 + 3] = B(0.5 + 0.5 * fine[i] + (rnd() - 0.5) * 0.5));
+    const t = new THREE.DataTexture(px, N, N, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+    return (wearT = t);
+  }
+  // wearAdd: 汚れの色を掛ける。明るい壁は黒っぽく、黒い壁は白っぽく(ほこりと水あか)汚れる。k: 濃さ、d: 明るい壁に掛ける色
+  // wearRun: 上のふちから q(m)下の すじの濃さ。x: 横の位置(m)、s: 縦の縮め方(1 = そのまま)
+  const WEAR_GLSL = `
+    uniform sampler2D uWear;
+    #define wTex(uv, gx, gy) textureGrad(uWear, uv, gx, gy)
+    // 大きなむらと粒は、斜めから見てもぼけが目立たないので、1回で読む(すじだけ、斜めでもくっきり読む)。wLod: 1m に1枚貼ったときの、読む細かさの段
+    float wLod(vec2 gx, vec2 gy) {
+      float a = max(dot(gx, gx), 1e-12), b = max(dot(gy, gy), 1e-12);
+      return 10.0 + 0.35 * log2(max(a, b)) + 0.15 * log2(min(a, b));
+    }
+    vec3 wearAdd(vec3 c, float k, vec3 d) {
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      return mix(c, mix(c + vec3(0.034, 0.033, 0.031), c * d, smoothstep(0.02, 0.1, l)), clamp(k, 0.0, 1.0));
+    }
+    float wearRun(float x, float q, float s, vec2 gx, vec2 gy) {
+      if (q < 0.0 || q > 5.0 * s) return 0.0;
+      vec2 e = vec2(0.125, -0.2 / s);
+      return wTex(vec2(x * 0.125, clamp(q * 0.2 / s, 0.002, 0.996)), gx * e, gy * e).r;
+    }
+    // 汚れの共通の式 ここまで
+`;
   // 模様の線(antialias つき)。x の整数の所に、太さ th(0〜0.5)の線。細かすぎて見分けられない所は、平均の濃さにならす
   const LINE_GLSL = `
     float fLine(float x, float th) {
@@ -2474,14 +2697,16 @@ const City = (() => {
     const pop = m.onBeforeCompile;
     m.onBeforeCompile = (sh) => {
       pop(sh);
-      Object.assign(sh.uniforms, { uMask: { value: f.mask }, uGround: { value: f.ground }, uGMask: { value: f.gmask }, uGk: { value: f.fw / f.gw }, uFw: { value: f.fw }, uSt: { value: f.st }, uCell: { value: new THREE.Vector2(...f.cell) }, uZen: facU.uZen, uHor: facU.uHor, uRefl: facU.uRefl, uAmb: facU.uAmb }, pvUniforms());
+      Object.assign(sh.uniforms, { uMask: { value: f.mask }, uGround: { value: f.ground }, uGMask: { value: f.gmask }, uGk: { value: f.fw / f.gw }, uFw: { value: f.fw }, uSt: { value: f.st }, uCell: { value: new THREE.Vector2(...f.cell) }, uZen: facU.uZen, uHor: facU.uHor, uRefl: facU.uRefl, uAmb: facU.uAmb, uWear: { value: wearTex() }, uFlr: { value: f.fh / 2 }, uWs: { value: f.wins }, uWg: { value: f.wing } }, pvUniforms());
       sh.vertexShader =
-        "varying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBhV;\nvarying vec4 vTone;\n" +
+        "attribute float wtp;\nvarying float vWt;\nvarying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBhV;\nvarying vec4 vTone;\n" +
         PV_GLSL +
         // 壁と屋根の色は、見た目の色(sRGB)で書いてあるので、描く色(リニア)に直す(前はそのまま使っていて、黒い瓦も茶色のタイルも白っぽく見えた)
         sh.vertexShader.replace("#include <color_vertex>", "#include <color_vertex>\n vColor = pow(max(vColor, vec3(0.0)), vec3(2.2));\n // 足もとの陰(0.74〜1)は色の数字にかけてあるので、2.2乗で濃くなりすぎた分を戻す\n if (abs(normal.y) < 0.55) vColor *= pow(0.74 + 0.26 * clamp((position.y - anc.y) / 4.0, 0.0, 1.0), -1.2);").replace(
           "#include <begin_vertex>",
           `vFh = position.y - anc.y;
+        // 壁の上のふちから下へ(m)。上に軒が出ている壁は 1000 を足す。わからない壁は -1
+        vWt = wtp > 32767.5 ? (wtp - 32768.0) * 0.01 - vFh + 1000.0 : wtp > 0.5 ? wtp * 0.01 - vFh : -1.0;
         vWall = step(abs(normal.y), 0.5);
         vFn = normal;
         vBhV = floor(fract(sin(dot(anc.xz, vec2(12.9898, 78.233))) * 43758.5453) * 256.0) / 256.0; // 建物ごとの番号(0〜1 を 256 段に)
@@ -2493,9 +2718,58 @@ const City = (() => {
       sh.fragmentShader =
         // vBh: 建物ごとの番号。面の中を通って届く値は、画素ごとにごくわずかにずれるので、256 段のいちばん近い段に戻してから使う
         // (前はそのまま乱数の種にしていて、明かりのついた窓と店のガラスが、画素ごとに点いたり消えたりのザラザラになっていた)
-        "varying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBhV;\n#define vBh (floor(vBhV * 256.0 + 0.5) / 256.0)\nvarying vec4 vTone;\nuniform sampler2D uMask;\nuniform sampler2D uGround;\nuniform sampler2D uGMask;\nuniform float uGk;\nuniform float uFw;\nuniform float uSt;\nuniform vec2 uCell;\nuniform float uRefl;\nuniform float uAmb;\nuniform vec3 uZen;\nuniform vec3 uHor;\n" +
+        "varying float vWt;\nuniform float uFlr;\nuniform vec4 uWs[3];\nuniform vec4 uWg[4];\nvarying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBhV;\n#define vBh (floor(vBhV * 256.0 + 0.5) / 256.0)\nvarying vec4 vTone;\nuniform sampler2D uMask;\nuniform sampler2D uGround;\nuniform sampler2D uGMask;\nuniform float uGk;\nuniform float uFw;\nuniform float uSt;\nuniform vec2 uCell;\nuniform float uRefl;\nuniform float uAmb;\nuniform vec3 uZen;\nuniform vec3 uHor;\n" +
         LINE_GLSL +
+        WEAR_GLSL +
         `
+    // 窓台のはしの下の雨だれ。e: 窓台のはしからの横のずれ、d: 窓台から下へ(m)、id: 窓のはしごとの番号
+    float wearSill(float e, float d, float id, vec2 gx, vec2 gy) {
+      float r = fHash(vec2(id, vBh * 511.0));
+      if (abs(e) > 0.235 || d < 0.0 || d > 2.2 || r < 0.28) return 0.0;
+      vec2 k = vec2(fract(r * 57.3) < 0.5 ? -0.125 : 0.125, -0.2);
+      return wTex(vec2((floor(fHash(vec2(id + 0.5, vBh * 97.0)) * 15.99) + 0.5) * 0.0625 + e * k.x, d * 0.2), gx * k, gy * k).g * (0.35 + r);
+    }
+    // 壁の汚れ。c: 壁の色、w: 壁にそった位置と高さ(m)、gx・gy: 画素1つぶんの動き
+    vec3 facWear(vec3 c, vec2 tv, vec2 w, vec2 gx, vec2 gy) {
+      float sd = floor(vBh * 256.0 + 0.5), age = 0.4 + 0.9 * fract(sd * 0.618034), k = 0.0;
+      vec2 o = vec2(fract(sd * 0.7548777), fract(sd * 0.5698403));
+      float ld = wLod(gx, gy), fr = smoothstep(6.2, 7.2, ld), c1 = textureLod(uWear, w / 11.0 + o, ld - 3.46).b, c2 = textureLod(uWear, w.yx / 2.7 + o.yx, ld - 1.43).b;
+      // 上のふちから
+      if (vWt < 500.0) k = wearRun(w.x + sd * 3.7, vWt, 1.0, gx, gy) * (0.3 + 1.1 * c1);
+      // 窓台から(その階の窓と、1つ上の階の窓)
+      if (fr < 1.0 && tv.y > 0.0 && tv.y < 96.0) { // (画面の1点が約10cmより大きい遠くでは、すじは見分けられないので計算しない)
+        float h = fract(tv.y * 2.0) * uFlr, fl = floor(tv.y * 2.0), x = fract(tv.x) * uFw, id = floor(tv.x) * 17.0 + fl * 5.0, t = vWt > 500.0 ? vWt - 1000.0 : vWt, a = 0.0;
+        for (int i = 0; i < 3; i++) {
+          vec4 q = uWs[i];
+          if (q.x < -9.0) break;
+          float d = q.z - h, e = abs(x - q.x + 0.1) < abs(x - q.y - 0.1) ? x - q.x + 0.1 : x - q.y - 0.1, n = id + float(i) * 2.0 + (x > (q.x + q.y) * 0.5 ? 1.0 : 0.0);
+          if (d < 0.0 || fl < 0.5) {
+            d += uFlr;
+            n += 5.0;
+            if (d + q.w - q.z > t) continue; // 上の階が無い
+          }
+          a = max(a, wearSill(e, d, n, gx, gy));
+          if (x > q.x - 0.1 && x < q.y + 0.1) a = max(a, wearRun(w.x + n, d, 0.24, gx, gy) * 0.5);
+        }
+        if (vFh < 1.0 && tv.y < 32.0) {
+          float gX = fract(tv.x * uGk) * uFw / uGk;
+          for (int i = 0; i < 4; i++) {
+            vec4 q = uWg[i];
+            if (gX < q.x - 0.4 || gX > q.y + 0.4) continue;
+            float e = abs(gX - q.x + 0.1) < abs(gX - q.y - 0.1) ? gX - q.x + 0.1 : gX - q.y - 0.1;
+            a = max(a, wearSill(e, q.z - vFh, floor(tv.x * uGk) * 9.0 + float(i) * 2.0 + (gX > (q.x + q.y) * 0.5 ? 1.0 : 0.0), gx, gy));
+          }
+        }
+        k += a * (1.0 - fr);
+      }
+      // 足もと: 雨のはね返り
+      k += 0.5 * (1.0 - smoothstep(0.02, 0.15 + 0.75 * c2, vFh));
+      c *= 1.0 + ((c1 - 0.5) * 0.38 + (c2 - 0.5) * 0.2) * age; // 大きなむら
+      c = wearAdd(c, k * age * 0.8, vec3(0.34, 0.33, 0.31));
+      // 日の当たらない北向きの面の、下の方の苔
+      c = mix(c, c * vec3(0.6, 0.68, 0.47), 0.75 * age * smoothstep(0.25, 0.8, -vFn.z) * smoothstep(0.45, 0.72, c1) * (1.0 - smoothstep(0.3, 2.4, vFh)));
+      return ld > 4.4 ? c : c * (1.0 + 0.16 * (textureLod(uWear, w / 0.8, ld + 0.32).a - 0.5)); // 吹きつけの粒(遠くでは、ならされて見えない)
+    }
     // 傾いた屋根の模様(k: 0=瓦 1=スレート 2=金属のたてはぜ)。p は世界の位置、n は面の向き
     vec3 roofTex(vec3 p, vec3 n, float k) {
       vec2 dn = normalize(n.xz + vec2(1e-4, 0.0));
@@ -2597,6 +2871,7 @@ const City = (() => {
         facV /= facD;
         vec3 facDr = vec3(dot(facV, facT0) * facSg, facV.y, max(-dot(facV, vFn), 0.04));
         float facPx = facW * facD * 0.7 / max(facDr.z, 0.3);
+        vec2 facWp = vec2(dot(vFw, facT0), vFh), facGx = dFdx(facWp), facGy = dFdy(facWp);
         #ifdef USE_MAP
           // uv.y が負の大きな値: 印(-105=傾いた屋根 -101=色だけ -102=ガラス)。壁の uv.x は街の座標から出すので負にもなる(印には使えない)
           if (vUv.y < -104.5) {
@@ -2674,6 +2949,7 @@ const City = (() => {
         }
         // 地面の近くは、はね返りの汚れで少し暗く
         if (vWall > 0.5 && vUv.y > -50.0) diffuseColor.rgb *= 0.8 + 0.2 * smoothstep(0.0, 1.6, vFh);
+        if (vWall > 0.5 && vUv.y > -103.0 && facGlass < 0.98) diffuseColor.rgb = mix(facWear(diffuseColor.rgb, vUv, facWp, facGx, facGy), diffuseColor.rgb, facGlass);
         roughnessFactor = mix(roughnessFactor, 0.05, facGlass);
         metalnessFactor = mix(metalnessFactor, 0.92, facGlass);
         // 夜(uRefl 0.45)は、暗いガラス。まわりの明かりが、うすく映る(前は、昼の空の色の絵が、街灯に照らされて水色に見えていた)
@@ -2681,12 +2957,12 @@ const City = (() => {
           )
           .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "fac11";
+    m.customProgramCacheKey = () => "fac13";
     return m;
   }
   // ---------- 建物の細部の部品(窓枠・庇・室外機・手すり・階段など) ----------
   // ワーカー(plateau-worker.js)が書き出した「部品・場所・向き・大きさ・色」から、区画ごと・部品ごとに1つのインスタンス描画にする。
-  // 部品の uv.x は面の種類(-1=色だけ -2=ガラス -3=夜に光る -6=縦格子(すき間を抜く) -7=しまのテント -8=ブロックの目地 -9=生け垣の葉 -10=店の正面)、uv.y は部品の中の高さ(0〜1)
+  // 部品の uv.x は面の種類(-1=色だけ -2=ガラス -3=夜に光る -6=縦格子(すき間を抜く) -7=しまのテント -8=ブロックの目地 -9=生け垣の葉 -10=店の正面 -11=室外機の正面)、uv.y は部品の中の高さ(0〜1)
   // kofs: 大きさで伸び縮みしない、ずらし(m)。窓の大きさによらず、枠の太さが同じになるように
   // (12, 13 は画面側だけで使う: 戸建ての前のブロック塀・生け垣。下の Yard)
   const KIT = { BOX: 0, GBOX: 1, EBOX: 2, BARS: 3, AWN: 4, WIN1: 5, WIN2: 6, WIN3: 7, DOOR: 8, AC: 9, STAIR: 10, BOX6: 11, BLOCK: 12, HEDGE: 13, CANOPY: 14, BRK: 15, VENT: 16, FRONT: 17, LAMP: 18 };
@@ -2750,10 +3026,9 @@ const City = (() => {
     };
     const ac = () => {
       const G = mk();
-      box(G, [[-0.4, 0], [0.4, 0]], [[0.05, 0], [0.63, 0]], [0.02, 0.3], W1, -1, [1]);
-      // ファンの網と、真ん中のモーター(前の面だけ)
-      box(G, [[-0.34, 0], [0.08, 0]], [[0.11, 0], [0.57, 0]], [0.3, 0.303], [0.42, 0.43, 0.44], -1, [1, 2, 3, 4, 5]);
-      box(G, [[-0.2, 0], [-0.06, 0]], [[0.27, 0], [0.41, 0]], [0.303, 0.306], [0.25, 0.25, 0.26], -1, [1, 2, 3, 4, 5]);
+      box(G, [[-0.4, 0], [0.4, 0]], [[0.05, 0], [0.63, 0]], [0.02, 0.3], W1, -1, [0, 1]);
+      // 正面: 丸いファンの網・羽根・右側のカバーは、材質(kitMat)の中で描く(前は、灰色の四角を2枚重ねただけで、おもちゃに見えた)
+      box(G, [[-0.4, 0], [0.4, 0]], [[0.05, 0], [0.63, 0]], [0.02, 0.3], W1, -11, [1, 2, 3, 4, 5]);
       // 脚(台)
       box(G, [[-0.38, 0], [0.38, 0]], [[0, 0], [0.05, 0]], [0.05, 0.27], [0.5, 0.5, 0.5], -1, [1, 2, 3, 4, 5]);
       return G;
@@ -2967,12 +3242,18 @@ const City = (() => {
     if (!popU.uG3.value) popU.uG3.value = new THREE.Vector4(0, 0, 0, 0);
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uPopT: popU.uPopT, uG3: popU.uG3, uShops: popU.uShops, uWin: kitU.uWin, uRefl: facU.uRefl, uAmb: facU.uAmb, uSign: { value: signSheet() }, uShop: { value: shopSheet() } }, pvUniforms());
+      Object.assign(sh.uniforms, { uPopT: popU.uPopT, uG3: popU.uG3, uShops: popU.uShops, uWin: kitU.uWin, uRefl: facU.uRefl, uAmb: facU.uAmb, uSign: { value: signSheet() }, uShop: { value: shopSheet() }, uWear: { value: wearTex() } }, pvUniforms());
       sh.vertexShader =
-        "attribute vec4 anc;\nattribute vec3 kofs;\nattribute float kfl;\nuniform float uPopT;\nuniform vec4 uG3;\nuniform vec3 uShops[16];\nvarying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\n" +
+        "attribute vec4 anc;\nattribute vec3 kofs;\nattribute float kfl;\nuniform float uPopT;\nuniform vec4 uG3;\nuniform vec3 uShops[16];\nvarying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nvarying vec4 vKd;\nvarying vec3 vKn;\n" +
         PV_GLSL +
         // 部品の色(instanceColor)も、見た目の色(sRGB)で届く。描く色(リニア)に直してから、部品の中の濃さ(color)を掛ける
         sh.vertexShader.replace("#include <color_vertex>", "vColor = color * pow(max(instanceColor.xyz, vec3(0.0)), vec3(2.2));").replace(
+          "#include <beginnormal_vertex>",
+          `#include <beginnormal_vertex>
+        // 細長い縦の箱(雨どいの管など)は、光の当たり方を丸い管にする(となりの面と同じ向きを、角で共有する)
+        vec3 kSz = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+        if (uv.x > -1.5 && kSz.x < 0.13 && kSz.z < 0.13 && kSz.y > 1.5 && abs(normal.y) < 0.5) objectNormal = normalize(vec3(position.x * 2.0, 0.0, position.z)) * kSz;`
+        ).replace(
           "#include <project_vertex>",
           `vec3 kX = normalize(instanceMatrix[0].xyz), kY = normalize(instanceMatrix[1].xyz), kZ = normalize(instanceMatrix[2].xyz);
         vec4 kp = instanceMatrix * vec4(transformed, 1.0);
@@ -2991,10 +3272,14 @@ const City = (() => {
         vKf = uv;
         vKw = (modelMatrix * kp).xyz;
         vKt = kX;
+        // 汚れ用: 部品の上のはしから下へ(m)・部品の高さ(m)・建物の足もとからの高さ(m)・建物ごとの番号(壁と同じ)
+        vKd = vec4((1.0 - uv.y) * kSz.y - kofs.y, kSz.y, kp.y - anc.y, floor(fract(sin(dot(anc.xz, vec2(12.9898, 78.233))) * 43758.5453) * 256.0) / 256.0);
+        vKn = kX * normal.x + kY * normal.y + kZ * normal.z;
         // 文字の看板: 色の2つ目が1より大きい部品。1つ目=絵の番号、3つ目=0 横長の看板(正面に1枚) / 1 そで看板(両わきに、約1mごとの板を積む) / 2 入口の案内板(正面に、横長の札をならべる)
         // vSg: 絵の中の横・縦の位置、番号、種類(1=そで看板、2以上=横長の看板で、横÷縦 + 1、-1=案内板、-20以下=店の正面)。看板でない部品・枠になる面は 0
         vSg = vec4(0.0);
-        if (uv.x < -9.5) {
+        if (uv.x < -10.5) vSg = vec4(position.xy, 0.0, 0.0);
+        else if (uv.x < -9.5) {
           vColor = vec3(1.0);
           vSg = vec4(position.x + 0.5, position.y, instanceColor.x, -20.0 - instanceColor.z);
         } else if (instanceColor.y > 1.5) {
@@ -3010,12 +3295,56 @@ const City = (() => {
         gl_Position = projectionMatrix * mvPosition;`
         );
       sh.fragmentShader =
-        "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nuniform sampler2D uSign;\nuniform sampler2D uShop;\nuniform float uWin;\nuniform float uRefl;\nuniform float uAmb;\n" +
+        "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nvarying vec4 vKd;\nvarying vec3 vKn;\nuniform sampler2D uSign;\nuniform sampler2D uShop;\nuniform float uWin;\nuniform float uRefl;\nuniform float uAmb;\n" +
         // 生け垣の葉に使う、なめらかなむら(3D の値ノイズ)。升の番号は 289 で回して、大きな座標でも乱数がくずれないようにする
         "float kH3(vec3 p) { p = mod(p, 289.0); return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }\n" +
         "float kVN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n" +
         "  return mix(mix(mix(kH3(i), kH3(i + vec3(1.0, 0.0, 0.0)), f.x), mix(kH3(i + vec3(0.0, 1.0, 0.0)), kH3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),\n" +
         "             mix(mix(kH3(i + vec3(0.0, 0.0, 1.0)), kH3(i + vec3(1.0, 0.0, 1.0)), f.x), mix(kH3(i + vec3(0.0, 1.0, 1.0)), kH3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z); }\n" +
+        WEAR_GLSL +
+        `
+    // 部品の汚れ(壁と同じ絵)。上のはしから垂れるすじ・上の面のほこり・下のふちの黒ずみ・足もとのはね返り
+    vec3 kitWear(vec3 c) {
+      float sd = floor(vKd.w * 256.0 + 0.5), age = 0.4 + 0.9 * fract(sd * 0.618034);
+      vec2 t = normalize(vKt.xz), h = vec2(dot(vKw.xz, t), dot(vKw.xz, vec2(-t.y, t.x)));
+      vec2 w = abs(vKn.y) > 0.5 ? h : vec2(h.x + h.y, vKw.y), gx = dFdx(w), gy = dFdy(w);
+      float ld = wLod(gx, gy), c1 = textureLod(uWear, w / 5.3 + 0.37, ld - 2.41).b, c2 = textureLod(uWear, w.yx / 1.3, ld - 0.38).b, k = 0.0;
+      if (vKn.y > 0.5) k = 0.15 + 0.6 * c2;
+      else if (vKn.y < -0.5) k = 0.5 * c1;
+      else {
+        k = wearRun(w.x + sd * 1.3, vKd.x, clamp(vKd.y / 2.2, 0.09, 1.0), gx, gy) * (0.45 + 1.1 * c1);
+        k += 0.3 * c2 * (1.0 - smoothstep(0.0, 0.035, vKd.y - vKd.x));
+      }
+      k += 0.45 * (1.0 - smoothstep(0.02, 0.12 + 0.5 * c2, vKd.z));
+      c *= 1.0 + ((c1 - 0.5) * 0.3 + (c2 - 0.5) * 0.22) * age;
+      return wearAdd(c, k * age * 0.8, vec3(0.36, 0.35, 0.33));
+    }
+    // 室外機の正面。p: 正面の中の位置(m)。左に丸いファンの網(奥に3枚の羽根)、右に つなぎ目のあるカバー
+    vec3 acFront(vec3 c, vec2 p) {
+      vec2 q = p - vec2(-0.115, 0.335);
+      float r = length(q), px = max(fwidth(p.x) + fwidth(p.y), 1e-5) * 0.7, a = atan(q.y, q.x), fine = 1.0 - smoothstep(0.004, 0.011, px);
+      vec3 o = c;
+      float s = min(abs(p.x - 0.165), abs(p.y - 0.6)); // つなぎ目
+      o *= 1.0 - 0.5 * (1.0 - smoothstep(0.0015, 0.0015 + px, s)) * min(1.0, 0.003 / px + 0.25);
+      vec2 b = abs(p - vec2(0.275, 0.5)) - vec2(0.05, 0.016); // 右上のくぼみ(取っ手)
+      o *= 1.0 - 0.4 * (1.0 - smoothstep(0.0, px, max(b.x, b.y)));
+      vec2 l = abs(p - vec2(-0.32, 0.575)) - vec2(0.03, 0.006); // 型番の札
+      o *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, px, max(l.x, l.y)));
+      // 網の奥: 暗い所に、羽根と軸
+      float bl = fract(a / 2.0944 + 0.12 + r * 1.6);
+      vec3 in0 = vec3(0.012) + vec3(0.075, 0.078, 0.08) * smoothstep(0.02, 0.1, bl) * (1.0 - smoothstep(0.55, 0.62, bl)) * (0.5 + 0.7 * bl);
+      in0 = mix(in0, vec3(0.16), 1.0 - smoothstep(0.05, 0.05 + px, r));
+      // 網: 輪(12mmごと)と、放射の骨(16本)
+      float ring = 1.0 - smoothstep(0.0022, 0.0022 + px, abs(fract(r / 0.0125) - 0.5) * 0.0125), rib = 1.0 - smoothstep(0.0024, 0.0024 + px, abs(fract(a * 2.5465) - 0.5) * r / 2.5465);
+      float net = mix(0.42, max(ring, rib), fine);
+      vec3 f = mix(in0, c * 0.86, net);
+      f = mix(f, c * 0.95, 1.0 - smoothstep(0.028, 0.028 + px, r));
+      o = mix(o, f, 1.0 - smoothstep(0.218, 0.218 + px, r));
+      o *= 1.0 - 0.3 * smoothstep(0.012 + px, 0.0, abs(r - 0.224)) * (0.6 - 0.4 * q.y / max(r, 0.01)); // 網のふちの段
+      return o;
+    }
+    // kitWear ここまで
+` +
         sh.fragmentShader
           .replace(
             "#include <color_fragment>",
@@ -3026,7 +3355,8 @@ const City = (() => {
         kV /= kDist;
         float kAng = length(fwidth(kV)) * 0.7; // 画面の1点の幅(角度)
         vec2 kDx = dFdx(vSg.xy), kDy = dFdy(vSg.xy);
-        if (vKf.x < -9.5) {
+        if (vKf.x < -10.5) diffuseColor.rgb = kitWear(acFront(diffuseColor.rgb, vSg.xy));
+        else if (vKf.x < -9.5) {
           // 店の正面(絵は shopSheet): 枠・扉・貼り紙は正面の絵。ガラスの所は、奥行き4.5mの店の中を、目からの線がどこに当たるかで描く
           float ty = floor(vSg.z + 0.5), sd = -20.0 - vSg.w;
           vec2 cs = vec2(0.25, 1.0 / 6.0), q = clamp(vSg.xy, 0.002, 0.998);
@@ -3099,6 +3429,7 @@ const City = (() => {
           float jr = abs(fract(r + 0.5) - 0.5), jc = abs(fract(c + 0.5) - 0.5), fw = fwidth(r);
           float j = max(step(jr, 0.06), step(jc, 0.03)) * (1.0 - smoothstep(0.12, 0.4, fw));
           diffuseColor.rgb *= (1.0 - 0.2 * j) * (0.97 + 0.05 * fract(sin(dot(floor(vec2(r, c)), vec2(12.9898, 78.233))) * 43758.5453));
+          diffuseColor.rgb = kitWear(diffuseColor.rgb);
         } else if (vKf.x < -6.5) {
           // しまのテント(0.5mごとに白)
           float s = dot(vKw.xz, normalize(vKt.xz)) / 0.5;
@@ -3111,6 +3442,7 @@ const City = (() => {
             if (fw < 0.4 ? fract(s) > 0.32 : ign > 0.45) discard;
           }
         } else if (vKf.x < -1.5 && vKf.x > -2.5) kGlass = 0.7;
+        else if (vKf.x > -1.5) diffuseColor.rgb = kitWear(diffuseColor.rgb);
         vec2 kLeafD = vec2(dFdx(kLeaf), dFdy(kLeaf)) * 0.045;`
           )
           .replace(
@@ -3140,7 +3472,7 @@ const City = (() => {
           )
           .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "kit6";
+    m.customProgramCacheKey = () => "kit8";
     return (kitMatL = m);
   }
   // ワーカーの書き出し(1つぶん15個の数)を描く。
@@ -3621,6 +3953,7 @@ const City = (() => {
       geo.setAttribute("uv", new THREE.BufferAttribute(cat("uv"), 2));
       geo.setAttribute("color", new THREE.BufferAttribute(cat("col"), 3, true));
       geo.setAttribute("anc", new THREE.BufferAttribute(cat("anc"), 4));
+      if (gs.every((g) => g.top)) geo.setAttribute("wtp", new THREE.BufferAttribute(cat("top"), 1));
       geo.computeBoundingSphere();
       const m = CamHit.mark(new THREE.Mesh(geo, mats.fac[gs[0].style] || mats.bld));
       m.castShadow = m.receiveShadow = true;
@@ -4801,6 +5134,7 @@ const City = (() => {
               geo.setAttribute("uv", new THREE.BufferAttribute(g.uv, 2));
               geo.setAttribute("color", new THREE.BufferAttribute(g.col, 3, true));
               if (g.anc) popAttr(geo, g.anc);
+              if (g.top) geo.setAttribute("wtp", new THREE.BufferAttribute(g.top, 1));
               geo.computeBoundingSphere();
               const fm = CamHit.mark(new THREE.Mesh(geo, mats.fac[g.style] || mats.bld));
               fm.castShadow = fm.receiveShadow = true;
@@ -6425,7 +6759,6 @@ const City = (() => {
         dark: new THREE.MeshLambertMaterial({ color: 0x4a4c50 }),
         wire: new THREE.LineBasicMaterial({ color: 0x1c1c1e }),
         trunk: new THREE.MeshLambertMaterial({ color: 0x5a4632 }),
-        leaf: new THREE.MeshLambertMaterial({ color: 0xffffff }),
         // 葉のかたまりの絵(すき間のある葉むら)。板に貼って、いろいろな向きに重ねる
         // 葉むらの絵(小枝と、先のとがった葉。葉には葉脈と明るいふち、奥の葉は暗く)。板に貼って、いろいろな向きに重ねる
         leafCard: (() => {
@@ -6444,9 +6777,10 @@ const City = (() => {
             c.stroke();
           }
           // 葉: 奥(暗い)→ 手前(明るい)の順に重ねる
-          for (let i = 0; i < 900; i++) {
-            const layer = i / 900, a = hash(i * 3) * 6.28, r = Math.sqrt(hash(i * 5 + 1)) * 226, x = 256 + Math.cos(a) * r, y = 256 + Math.sin(a) * r * 0.94;
-            const l = (70 + layer * 110 + hash(i * 7) * 50) * (0.7 + (1 - y / 512) * 0.45), L2 = 11 + hash(i * 13) * 10, W2 = 4.5 + hash(i * 17) * 4;
+          // (1枚は 5〜11cm。前は 9〜16cm で、近くで見ると大きすぎた)。ふちは葉のない所を残して、丸い板に見えないようにする
+          for (let i = 0; i < 1700; i++) {
+            const layer = i / 1700, a = hash(i * 3) * 6.28, r = Math.sqrt(hash(i * 5 + 1)) * (232 - 62 * (0.5 + 0.5 * Math.sin(a * 5 + 1.3) * Math.sin(a * 3 + 0.4))), x = 256 + Math.cos(a) * r, y = 256 + Math.sin(a) * r * 0.94;
+            const l = (62 + layer * 104 + hash(i * 7) * 56) * (0.74 + (1 - y / 512) * 0.36), L2 = 7 + hash(i * 13) * 8, W2 = 3 + hash(i * 17) * 2.8;
             c.save();
             c.translate(x, y);
             c.rotate(hash(i * 11) * 6.28);
@@ -6456,8 +6790,8 @@ const City = (() => {
             c.quadraticCurveTo(0, -W2 * 1.5, L2, 0);
             c.quadraticCurveTo(0, W2 * 1.5, -L2, 0);
             c.fill();
-            c.strokeStyle = `rgba(${Math.floor(l * 0.98)},${Math.min(255, Math.floor(l * 1.22))},${Math.floor(l * 0.74)},0.8)`;
-            c.lineWidth = 0.8;
+            c.strokeStyle = `rgba(${Math.floor(l * 0.98)},${Math.min(255, Math.floor(l * 1.16))},${Math.floor(l * 0.76)},0.6)`;
+            c.lineWidth = 0.7;
             c.beginPath();
             c.moveTo(-L2, 0);
             c.lineTo(L2, 0);
@@ -6468,19 +6802,39 @@ const City = (() => {
           t.encoding = THREE.sRGBEncoding;
           t.anisotropy = 8;
           const lm = new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide, color: 0xffffff });
+          lm.alphaToCoverage = true; // 葉のふちを、1画素を4つに分けた「おおい具合」でなめらかに
           // 風でゆれる(葉むらごとに、少しずつずれて)。Googleの3Dと組み合わせるときは、遠くを描かない
+          // aCr: 木の葉のまとまりの中心(w = 2)。光の当たり方を、板の向きではなく、まとまりの丸みで決める
+          // (前は板ごとに明るさが決まり、暗い板と明るい板が切り紙のようにならんでいた)。中心のない板(植え込みなど)は w = 1 が届く
           lm.onBeforeCompile = (sh) => {
             sh.uniforms.uT = popU.uPopT;
             sh.uniforms.uClip = clipU.uClip;
-            sh.vertexShader = "uniform float uT;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+            sh.uniforms.uLit = leafU;
+            sh.vertexShader = "uniform float uT;\nattribute vec4 aCr;\nvarying float vCr;\n" + sh.vertexShader.replace("#include <normal_vertex>", `#include <normal_vertex>
+              vCr = 0.0;
+              #ifdef USE_INSTANCING
+                if (aCr.w > 1.5) {
+                  vCr = 1.0;
+                  vec3 cn = (instanceMatrix * vec4(position * 0.8, 1.0)).xyz - aCr.xyz;
+                  vNormal = normalize((viewMatrix * vec4(normalize(cn) + vec3(0.0, 0.4, 0.0), 0.0)).xyz);
+                }
+              #endif`).replace("#include <begin_vertex>", `#include <begin_vertex>
               #ifdef USE_INSTANCING
                 float wph = instanceMatrix[3][0] * 0.7 + instanceMatrix[3][2] * 0.9 + instanceMatrix[3][1] * 1.3;
                 transformed.x += sin(uT * 1.7 + wph) * 0.05 + sin(uT * 3.9 + wph * 2.0 + position.y * 2.0) * 0.02;
                 transformed.y += sin(uT * 2.3 + wph * 1.3 + position.x * 2.0) * 0.03;
               #endif`);
-            sh.fragmentShader = "uniform float uClip;\n" + sh.fragmentShader.replace("#include <clipping_planes_fragment>", "if (length(vViewPosition) > uClip) discard;\n#include <clipping_planes_fragment>");
+            sh.fragmentShader = "uniform float uClip;\nuniform float uLit;\nvarying float vCr;\n" + sh.fragmentShader.replace("#include <clipping_planes_fragment>", "if (length(vViewPosition) > uClip) discard;\n#include <clipping_planes_fragment>")
+              // 葉のふち: 画素の幅でなめらかにする。遠くでは絵がぼけて葉がやせるので、その分だけ太らせる
+              .replace("#include <alphatest_fragment>", `vec2 lfD = max(abs(dFdx(vUv)), abs(dFdy(vUv))) * 512.0;
+              float lfA = diffuseColor.a * (1.0 + 0.22 * max(0.0, log2(max(lfD.x, lfD.y))));
+              lfA = clamp((lfA - 0.5) / max(fwidth(lfA), 0.001) + 0.5, 0.0, 1.0);
+              if (lfA < 0.03) discard;`)
+              .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n if (vCr > 0.5) normal = normalize(vNormal);")
+              .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * vec3(0.75, 1.0, 0.45) * uLit * vCr;") // 日の当たる葉を通りぬけた光が、下と裏側の葉にも届く(前は木の下側が真っ黒だった)
+              .replace("#include <dithering_fragment>", "#include <dithering_fragment>\n gl_FragColor.a = lfA;");
           };
-          lm.customProgramCacheKey = () => "leafwind";
+          lm.customProgramCacheKey = () => "leaf2";
           return lm;
         })(),
         // 幹: 樹皮のたてのすじ
@@ -6489,11 +6843,11 @@ const City = (() => {
           cv.width = 64;
           cv.height = 128;
           const c = cv.getContext("2d");
-          c.fillStyle = "#6a5642";
+          c.fillStyle = "#645a4d";
           c.fillRect(0, 0, 64, 128);
           for (let i = 0; i < 90; i++) {
             const v = 50 + Math.floor(hash(i * 3) * 70);
-            c.fillStyle = `rgba(${v + 20},${v + 5},${v - 10},0.55)`;
+            c.fillStyle = `rgba(${v + 14},${v + 6},${v - 3},0.55)`;
             c.fillRect(hash(i * 5) * 64, hash(i * 7) * 128, 1 + hash(i * 11) * 2.5, 8 + hash(i * 13) * 34);
           }
           const t = new THREE.CanvasTexture(cv);
@@ -7207,10 +7561,10 @@ const City = (() => {
     // 木を植える(3種類)。trees: [x, z, 根もとの高さ(省くと地面), 大きさの倍率]。pit: 根もとの植えます(歩道の木)
     function plantTrees(g, trees, pit) {
       const THREE = T(), m = mats();
-      // 幹は枝分かれした1つの形(幹 + 太い枝3本)。葉は、葉むらの絵を貼った板を 18枚、いろいろな向きに重ねる。
-      // 中に暗い緑のかたまりを1つ入れて、すき間から向こうが見えすぎないようにする
-      // 木の種類を3つ(丸く広がる木 / 背の高い細い木 / 低く横に広い木)。葉むらの板は1本に30枚
-      const K = 30;
+      // 幹は枝分かれした1つの形(幹 + 太い枝5本)。葉は、葉むらの絵を貼った板を、いろいろな向きに重ねる。
+      // 木の種類を3つ(丸く広がる木 / 背の高い細い木 / 低く横に広い木)。葉むらの板は1本に、外側40枚(8つのかたまりに5枚ずつ。もこもこした形になる)と、内側12枚(暗い葉。すき間から向こうが見えすぎないように)
+      // (前は中に、なめらかな緑の玉を1つ入れていて、葉の少ない所で玉がそのまま見えていた)
+      const KC = 8, KO = KC * 5, K = KO + 12;
       const tg = [];
       const cyl = (r0, r1, len, px, py, pz, rx, rz) => {
         const q = new THREE.CylinderGeometry(r0, r1, len, 7);
@@ -7233,7 +7587,7 @@ const City = (() => {
       trunkG.setAttribute("uv", new THREE.Float32BufferAttribute(tuv, 2));
       const trunk = new THREE.InstancedMesh(trunkG, m.bark, trees.length);
       const card = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.0, 2.0), m.leafCard, trees.length * K);
-      const core = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), m.leaf, trees.length);
+      const aCr = new Float32Array(trees.length * K * 4);
       // 根もと: 土の植えます(四角)と、低い下草(葉むらの板を3枚)
       const pitM = new THREE.InstancedMesh(new THREE.BoxGeometry(1.3, 0.06, 1.3), m.soil, trees.length);
       const rimM = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.04, 1.5), m.grate, trees.length);
@@ -7246,15 +7600,17 @@ const City = (() => {
         const hue = [0.25, 0.2, 0.3][kind] + hs(1) * 0.06, sx = [1.25, 0.75, 1.5][kind], sy = [1.05, 1.7, 0.8][kind], cy = [3.8, 4.3, 3.4][kind];
         trunk.setMatrixAt(i, mt.makeTranslation(x, h, z).multiply(ro.makeRotationY(yaw)).multiply(sc.makeScale(s, s * (kind === 1 ? 1.15 : 1), s)));
         for (let k = 0; k < K; k++) {
-          // 葉むらは、木の上のほうの範囲(種類ごとの形)の、外側に多く散らす
-          const a = hs(10 + k) * 6.28, el = (hs(20 + k) - 0.3) * 1.7, rr = (0.45 + Math.sqrt(hs(30 + k)) * 0.75) * s;
-          const px = Math.cos(a) * Math.cos(el) * rr * sx, py = cy * s + Math.sin(el) * rr * sy, pz = Math.sin(a) * Math.cos(el) * rr * sx, rs = (0.7 + hs(40 + k) * 0.5) * s;
+          const inn = k >= KO, q = k % KC, r3 = [hs(200 + k) - 0.5, hs(260 + k) - 0.5, hs(320 + k) - 0.5];
+          // かたまりの中心: 上から下へ、ぐるりと回りながら(黄金角)。種類ごとの形に引きのばす
+          const a = yaw + q * 2.4 + hs(10 + q) * 0.7, sl = 0.9 - (1.3 * (q + 0.5)) / KC + (hs(20 + q) - 0.5) * 0.25, cl = Math.sqrt(Math.max(0, 1 - sl * sl)), rr = (0.62 + hs(30 + q) * 0.32) * s;
+          const gx = Math.cos(a) * cl * rr * sx, gy = sl * rr * sy, gz = Math.sin(a) * cl * rr * sx, jt = (inn ? 1.0 : 0.9) * s;
+          const px = (inn ? 0 : gx) + r3[0] * jt * sx, py = cy * s + (inn ? -0.1 * s : gy) + r3[1] * jt * sy, pz = (inn ? 0 : gz) + r3[2] * jt * sx, rs = (inn ? 0.6 + hs(40 + k) * 0.35 : 0.5 + hs(40 + k) * 0.4) * s;
           card.setMatrixAt(i * K + k, mt.makeTranslation(x + px, h + py, z + pz).multiply(ro.makeRotationFromEuler(eu.set((hs(50 + k) - 0.5) * 1.6, hs(60 + k) * 6.28, (hs(70 + k) - 0.5) * 1.2))).multiply(sc.makeScale(rs, rs, rs)));
-          // 上と外側の葉は明るく、下と内側は暗く
-          card.setColorAt(i * K + k, c.setHSL(hue + (hs(80 + k) - 0.5) * 0.04, 0.2 + hs(90 + k) * 0.1, 0.13 + Math.max(0, Math.sin(el)) * 0.11 + (rr / s - 0.45) * 0.05 + hs(95 + k) * 0.04));
+          // 上のかたまりは明るく、下と内側は暗く
+          card.setColorAt(i * K + k, c.setHSL(hue + (hs(80 + q) - 0.5) * 0.05, 0.05 + hs(90 + q) * 0.08, inn ? 0.07 + hs(95 + k) * 0.03 : 0.16 + Math.max(0, sl) * 0.05 + (hs(95 + q) - 0.5) * 0.05 + r3[1] * 0.05));
+          // 光の当たり方の中心: 木の中心と、かたまりの中心の間(大きな丸みと、かたまりごとの丸みの両方が出る)
+          aCr.set([x + gx * 0.5, h + (cy - 0.2) * s + gy * 0.5, z + gz * 0.5, 2], (i * K + k) * 4);
         }
-        core.setMatrixAt(i, mt.makeTranslation(x, h + cy * s, z).multiply(sc.makeScale(0.8 * s * sx, 0.8 * s * sy, 0.8 * s * sx)));
-        core.setColorAt(i, c.setHSL(hue, 0.4, 0.1));
         pitM.setMatrixAt(i, mt.makeTranslation(x, h + 0.03, z).multiply(ro.makeRotationY(yaw)));
         rimM.setMatrixAt(i, mt.makeTranslation(x, h + 0.015, z).multiply(ro.makeRotationY(yaw)));
         for (let k = 0; k < 3; k++) {
@@ -7262,9 +7618,11 @@ const City = (() => {
           bush.setColorAt(i * 3 + k, c.setHSL(hue + 0.03, 0.26, 0.13 + hs(100 + k) * 0.05));
         }
       });
+      card.geometry.setAttribute("aCr", new THREE.InstancedBufferAttribute(aCr, 4));
       if (pit) g.add(pitM, rimM);
-      trunk.castShadow = card.castShadow = core.castShadow = true;
-      g.add(trunk, card, core, bush);
+      trunk.castShadow = card.castShadow = true;
+      trunk.receiveShadow = card.receiveShadow = true;
+      g.add(trunk, card, bush);
     }
     // furnOnly: 道ばたの物(電柱・街灯・標識・自販機・木・柵など)だけを作り直す(路面は作らない)。
     // 道ばたの物は g.userData.furn の組に入れる(あとから届いたとなりの区画の道の形で、置き場所を調べ直すため)
@@ -14734,7 +15092,7 @@ const City = (() => {
         .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>")
         .replace("vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;", `
         float gSun = 1.0, gVd = length(vViewPosition);
-        if (gVd < 78.0) gSun = mix(getShadowMask(), 1.0, smoothstep(62.0, 78.0, gVd));
+        if (gVd < 78.0) gSun = mix(getShadowMask() * (receiveShadow ? riderShadow(-vViewPosition, viewMatrix[1].xyz) : 1.0), 1.0, smoothstep(62.0, 78.0, gVd));
         #if NUM_DIR_LIGHTS > 0
           vec3 gUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
           gSun *= clamp(dot(normalize((viewMatrix * vec4(gN, 0.0)).xyz), directionalLights[0].direction) / max(dot(gUp, directionalLights[0].direction), 0.2), 0.3, 1.6);
@@ -15834,8 +16192,8 @@ const City = (() => {
           });
           o.material = Array.isArray(o.material) ? out : out[0];
         });
-      // カメラと自分の間に入ったときに、細かい網目で透かせる材質へ(nfApply)
-      nfApply(obj);
+      // カメラと自分の間に入ったときに、ガラスのように透かせる材質へ(nfApply)
+      const NR = nfApply(obj);
       // 体格: 全体の大きさ(身長。バイクも体に合わせた大きさ)と、体の横幅(がっしり・細め)
       const sc = (d.h || H0) / H0;
       obj.scale.setScalar(sc);
@@ -15914,74 +16272,98 @@ const City = (() => {
         },
         // 形と材質は、ほかの選手・次のレースと共用しているので捨てない(見た目の種類は10ほどなので、ためておく)。
         // 骨の行列の絵は1人ずつの物なので、捨てる(前は「もう一度」のたびに6枚ずつ残った)
-        dispose: () => obj.traverse((o) => o.isSkinnedMesh && o.skeleton && o.skeleton.dispose()),
+        dispose: () => (nfList.delete(NR), obj.traverse((o) => o.isSkinnedMesh && o.skeleton && o.skeleton.dispose())),
       };
     }
-    // カメラと自分の間に入った選手(自分のすぐ後ろを走る選手など)を、細かい網目(ディザ)で透かす。
+    // カメラと自分の間に入った選手(自分のすぐ後ろを走る選手など)を、うすいガラスのように透かす。
     // レースのカメラは自分の約3〜5m後ろにあり、すぐ後ろの選手がカメラと自分の間に入ると、大きく映って自分の自転車がかくれていた。
-    // 透かすのは、画面で自分に重なっている所だけ(自分のまわりの円の中)。自分より約0.9m手前から薄くし、カメラに近いほど薄く
-    // (いちばん薄くて2割は見せる)。カメラから1.6mより近い所は、画面のどこでも薄くする(すぐ横を抜く選手が、画面をふさがない)。
+    // 透かすのは、画面で自分に重なった選手と、カメラのすぐ前に来た選手。1人まるごと、同じ濃さにする
+    // (前は、自分のまわりの円の中だけを、細かい網目で抜いていて、体の一部だけが大きな網を着ているように見えた)。
     // 影はそのまま落とす。材質は選手用に複製してから変える(自分のモデルと共用の材質があるので、もとの材質は変えない。
     // 同じ材質の複製は使い回す)。透かすのは、レースの後ろからの視点で街をふつうに描くときだけ(nearFade。一人称・ハンドルの視点、
-    // 見せ場、映り込み、スタートの画面の見本では、値が 0 のまま)
-    const nfU = { uNearFade: { value: null }, uNfMe: { value: null } };
+    // 見せ場、映り込み、スタートの画面の見本では、透かさない)
+    const nfU = { uNearFade: { value: 0 } };
     const nfMats = new WeakMap();
-    let nfV = null;
-    const NF_GLSL = `uniform vec2 uNearFade;
-      uniform vec4 uNfMe;
-      varying float vNfZ;
-      varying vec3 vNfC;
+    const nfList = new Set(); // 透かせる選手(obj)
+    let nfV = null, nfK = 0, nfOn = false, nfT = 0;
+    // 濃さは、1つの画素を4つに分けた「おおい具合」(alphaToCoverage)で出す: 4分の1・半分・4分の3・全部。止まっている濃さは、この4つだけ。
+    // 体の中の部品どうしは透けず、網目も粒もない。濃さが変わる途中(約0.1秒)だけ、細かい粒でつなぐ。粒の並びは、コマごとにずらす。
+    // 1画素を4つに分けられない画面(uNearFade = 0)では、4×4 の網目で点を抜く。
+    // 選手ごとの濃さは、カメラから見た置き場所の行列(modelViewMatrix。描くたびに作り直される)の、使っていない欄(1列目の4番目)に
+    // 「1 − 濃さ」を入れて渡す(材質は共用なので。matrixWorld のほうに入れると、面の表と裏の判定が狂う)
+    const NF_GLSL = `uniform float uNearFade;
+      varying float vNfA;
       float nfB2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }`;
-    // uNearFade: x = いちばん薄くなる奥行き、y = 薄くし始める奥行き(0 = 使わない)。uNfMe: 自分の画面の位置(xy)・円の半径(z)・画面の横長の比(w)
     const NF_MAIN = `void main() {
-      if (uNearFade.y > 0.0) {
-        vec2 q = vNfC.xy / vNfC.z - uNfMe.xy;
-        q.x *= uNfMe.w;
-        float cover = 1.0 - smoothstep(uNfMe.z * 0.75, uNfMe.z * 1.25, length(q));
-        float v = mix(1.0, max(0.2, smoothstep(uNearFade.x, uNearFade.y, vNfZ)), cover) * smoothstep(0.8, 1.6, vNfZ);
-        if (v <= nfB2(gl_FragCoord.xy * 0.5) * 0.25 + nfB2(gl_FragCoord.xy)) discard; // 4×4 の網目の順(0〜1)より、見せる割合が小さい点を描かない
+      float nfA = 1.0;
+      if (vNfA < 0.996) {
+        if (uNearFade > 0.5) {
+          float q4 = vNfA * 4.0 + 0.004, i4 = floor(q4);
+          if (q4 - i4 > 0.02 + 0.98 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uNearFade)) i4 += 1.0;
+          if (i4 < 0.5) discard;
+          nfA = min(1.0, i4 * 0.25 + 0.02);
+        } else if (vNfA <= nfB2(gl_FragCoord.xy * 0.5) * 0.25 + nfB2(gl_FragCoord.xy)) discard;
       }`;
-    function nfInit() {
-      if (nfV) return;
-      const THREE = T();
-      (nfU.uNearFade.value = new THREE.Vector2(0, 0)), (nfU.uNfMe.value = new THREE.Vector4(0, 0, 0, 1)), (nfV = new THREE.Vector3());
+    function nfBefore(r, sc, cam, g, o) {
+      if (nfOn && o.nfR && o.nfR.a < 0.996) o.modelViewMatrix.elements[3] = 1 - o.nfR.a;
     }
     function nfMat(m) {
       if (!m || m.isShaderMaterial) return m;
       let n = nfMats.get(m);
       if (n) return n;
       n = m.clone();
-      const ob = m.onBeforeCompile, k0 = m.customProgramCacheKey();
+      const ob = m.onBeforeCompile, k0 = m.customProgramCacheKey(), tr = m.transparent;
       n.onBeforeCompile = (sh, r) => {
         ob.call(n, sh, r);
-        nfInit();
         Object.assign(sh.uniforms, nfU);
-        sh.vertexShader = "varying float vNfZ;\nvarying vec3 vNfC;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n vNfZ = -mvPosition.z;\n vNfC = gl_Position.xyw;");
-        sh.fragmentShader = NF_GLSL + "\n" + sh.fragmentShader.replace("void main() {", NF_MAIN);
+        sh.vertexShader = "varying float vNfA;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n vNfA = 1.0 - modelViewMatrix[0].w;\n mvPosition.w = 1.0;\n gl_Position = projectionMatrix * mvPosition;");
+        // もともと半透明の部品(回る車輪のぼけなど)は、ふつうの混ぜ方のまま、さらに薄くする
+        sh.fragmentShader = NF_GLSL + "\n" + (tr ? sh.fragmentShader : sh.fragmentShader.replace("void main() {", NF_MAIN)).replace("#include <dithering_fragment>", "#include <dithering_fragment>\n gl_FragColor.a *= " + (tr ? "vNfA" : "nfA") + ";");
       };
-      n.customProgramCacheKey = () => "nf2|" + k0;
+      n.alphaToCoverage = !tr;
+      n.onBeforeRender = nfBefore;
+      n.customProgramCacheKey = () => (tr ? "nf5t|" : "nf5|") + k0;
       nfMats.set(m, n);
       return n;
     }
     function nfApply(obj) {
+      const R = { obj, a: 1, t: 1 };
+      nfList.add(R);
       obj.traverse((o) => {
         if (!o.isMesh || !o.material) return;
         o.material = Array.isArray(o.material) ? o.material.map(nfMat) : nfMat(o.material);
+        o.nfR = R;
       });
+      return R;
     }
-    // cam と自分の位置(足もと)を渡すと透かす。なし(null)で止める
-    function nearFade(cam, at) {
-      nfInit();
-      const F = nfU.uNearFade.value;
-      if (!cam || !at) return void F.set(0, 0);
+    // cam と自分の位置(足もと)を渡すと透かす。なし(null)で止める。ms: 描く先が、1画素を4つに分けているか
+    function nearFade(cam, at, ms) {
+      if (!(nfOn = !!(cam && at))) return;
+      nfV ||= new (T().Vector3)();
+      nfK = (nfK + 1) & 3; // 粒の並び: 90Hz以上の画面は4コマで一回り、それより遅い画面は2コマ(ちらつきが見えないように)
+      nfU.uNearFade.value = ms ? 1 + (Rate.hz() >= 90 ? [0, 0.5, 0.25, 0.75][nfK] : (nfK & 1) * 0.5) : 0;
+      const now = performance.now(), dt = Math.min(0.1, (now - nfT) / 1000);
+      nfT = now;
       cam.updateMatrixWorld();
-      const v = nfV.set(at.x, at.y + 0.85, at.z).applyMatrix4(cam.matrixWorldInverse), z = -v.z; // 自分の(体のまん中の)奥行き
-      if (!(z > 1.2)) return void F.set(0, 0);
-      v.applyMatrix4(cam.projectionMatrix);
-      // 円の半径: 自分の背の高さ(約1.75m)が画面に映る高さの 0.62 倍(画面の縦を 2 とした大きさ)
-      nfU.uNfMe.value.set(v.x, v.y, (1.75 / (z * Math.tan((cam.fov * Math.PI) / 360))) * 0.62, cam.aspect);
-      const far = Math.max(1.6, z - 0.9);
-      F.set(Math.max(1.0, Math.min(far - 0.6, z * 0.42)), far);
+      // 画面での位置と大きさ(画面の縦を 2 とした大きさ)。z: カメラからの奥行き(m)
+      const k = 1 / Math.tan((cam.fov * Math.PI) / 360), see = (p) => {
+        const v = nfV.set(p.x, p.y + 0.85, p.z).applyMatrix4(cam.matrixWorldInverse), z = Math.max(0.4, -v.z), f = k / z;
+        return { d: v.length(), z: -v.z, x: v.x * f, y: v.y * f, w: 0.3 * f, h: 0.95 * f };
+      };
+      const M = see(at);
+      for (const R of nfList) {
+        const g = R.obj.parent;
+        let t = 1;
+        if (g && g.visible && M.z > 1.2) {
+          const q = see(g.position), on = R.t < 1; // いま透けている選手は、少し離れても透けたままにする(ちらつかないように)
+          const ox = q.w + M.w - Math.abs(q.x - M.x), oy = q.h + M.h - Math.abs(q.y - M.y);
+          if (q.z > 0 && q.z < M.z - (on ? 0.5 : 0.7) && oy > 0 && ox > M.w * (on ? 0.1 : 0.4)) t = q.z < M.z * 0.55 ? 0.25 : 0.5;
+          // カメラのすぐ前は、画面をふさがないように薄く。もっと近いと、体の手前側が切れて中が見えるので、消しておく
+          if (q.d < (on ? 2.2 : 2)) t = q.d < (R.t === 0 ? 1.5 : 1.35) ? 0 : Math.min(t, 0.25);
+        }
+        R.t = t;
+        R.a += Math.max(-7 * dt, Math.min(5 * dt, t - R.a));
+      }
     }
     return { make, TYPES, masters, looks, mask: () => mask, nearFade };
   })();
@@ -17681,6 +18063,7 @@ void main() {
     lights.hemi.intensity = c.hemi[2];
     lights.sun.color.setHex(c.sun[0]);
     lights.sun.intensity = c.sun[1];
+    leafU.value = c.sun[1] * 0.11;
     lights.sun.position.set(...c.sun[2]);
     const sd = new THREE.Vector3(...c.sun[2]).normalize();
     lights.sun.userData.dir = [sd.x, sd.y, sd.z];
@@ -17744,6 +18127,7 @@ void main() {
     lampInit();
     const el = $("ct-view");
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" }); // alpha: ストリートビューの上に、乗り手だけを重ねて描くため
+    multiS = renderer.getContext().getParameter(renderer.getContext().SAMPLES) > 1;
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.outputEncoding = THREE.sRGBEncoding;
     // 明るい所が白く飛ばず、影がしまる(映画のフィルムに近い色の出し方)
@@ -17773,8 +18157,12 @@ void main() {
       // 4096点で160m四方(1点 約4cm)。前方を広く取るよう、中心は乗り手の少し先に置く(下の光の追従で)
       sh.mapSize.set(4096, 4096);
       Object.assign(sh.camera, { left: -80, right: 80, top: 80, bottom: -80, near: 1, far: 500 });
-      sh.bias = -0.0008;
+      // 影の計算のゆとり: 約2cm(-0.00004 × 奥行き499m)。前は 0.0008 = 約40cm もあり、物から40cmまでの影が抜けて、
+      // ひさしやベランダのすぐ下に日が漏れ、タイヤ・コーン・足の影が地面から離れて浮いて見えていた。
+      // 影の地図には物の裏側の面だけを描く(three の決まり)ので、日の当たる面が自分の影でまだらになることはない
+      sh.bias = -0.00004;
       sh.normalBias = 0.04;
+      RiderSh.hook();
     }
     camera = new THREE.PerspectiveCamera(60, 1, 0.3, 1400);
     // 目のあらい網(1目25m)なので、上の写真の地面より数cm高くなる所があり、そこだけ黒いしみに見えていた。描く順番の奥へ下げて、写真を必ず上に見せる
@@ -19248,6 +19636,7 @@ void main() {
     if (!WD) SV.update(real, p, s);
     // ストリートビューのときは、3Dの街は描かない(下に隠れて見えないので、その分軽くする)
     if (!WD && SV.showing()) {
+      RiderSh.off();
       svRender(p);
       showHud(real);
       if ((s.perfT = (s.perfT || 0) + real) > 1) (s.perfT = 0), perfHud();
@@ -19282,7 +19671,8 @@ void main() {
       if (!cineOn) {
         // うしろからの視点: カメラと自分の間に入った選手を透かす(CpuBike.nearFade。写真を重ねて描くとき PV も同じ)。描き終えたら戻す
         nf = nf && me && me.g;
-        CpuBike.nearFade(nf ? camera : null, nf ? me.g.position : null);
+        RiderSh.frame(kart ? Race.objs() : [me && me.g, rival && rival.g], camera);
+        CpuBike.nearFade(nf ? camera : null, nf ? me.g.position : null, post || multiS);
         try {
           if (!(!WD && PV.render(p, s, real))) renderer.render(scene, camera);
         } finally {
