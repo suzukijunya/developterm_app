@@ -837,6 +837,33 @@ async function build(parts, center, bt, raw, pixels) {
   }
   const INST = [];
   const roofDone = new Uint8Array(NB);
+  // 屋上に物を置ける建物の、平らな屋根の三角形 [x, z, x, z, x, z, 足もとからの高さ, ...]。
+  // 屋上の機械室・室外機・タンクは、この上にのる所にだけ置く(前は建物の中心からの距離だけで置いていて、細い建物や L 字の建物では、屋根の外の空中に室外機が浮いていた)
+  const FLAT = new Array(NB);
+  {
+    let b0 = 0;
+    for (const pt of parts) {
+      const ix = pt.idx;
+      for (let t = 0; t < ix.length; t += 3) {
+        const i = (b0 + ix[t]) * 3, j = (b0 + ix[t + 1]) * 3, k = (b0 + ix[t + 2]) * 3, b = B[b0 + ix[t]];
+        if (skip[b] || style[b] < 1 || style[b] > 4 || maxY[b] - minY[b] < 9) continue;
+        const lo = Math.min(P[i + 1], P[j + 1], P[k + 1]);
+        if (Math.max(P[i + 1], P[j + 1], P[k + 1]) - lo > 0.06 || lo < minY[b] + 5) continue;
+        (FLAT[b] || (FLAT[b] = [])).push(P[i], P[i + 2], P[j], P[j + 2], P[k], P[k + 2], lo - minY[b]);
+      }
+      b0 += pt.pos.length / 3;
+    }
+  }
+  const onRoof = (b, h, x, z) => {
+    const q = FLAT[b];
+    if (q)
+      for (let i = 0; i < q.length; i += 7) {
+        if (Math.abs(q[i + 6] - h) > 0.4) continue;
+        const a = (q[i + 2] - q[i]) * (z - q[i + 1]) - (q[i + 3] - q[i + 1]) * (x - q[i]), c = (q[i + 4] - q[i + 2]) * (z - q[i + 3]) - (q[i + 5] - q[i + 3]) * (x - q[i + 2]), d = (q[i] - q[i + 4]) * (z - q[i + 5]) - (q[i + 1] - q[i + 5]) * (x - q[i + 4]);
+        if ((a >= 0 && c >= 0 && d >= 0) || (a <= 0 && c <= 0 && d <= 0)) return true;
+      }
+    return false;
+  };
   let exA = [0, 0, 0];
   // 置く: 部品・場所(x, y, z。y は本当の高さ)・外向き(nx, nz)・大きさ・色(0〜255)・fl(1=写真の街でも消さない)
   const put = (kit, x, y, z, nx, nz, sx, sy, sz, c, fl = 0) => (hidPt && hidBox(kit, x, y, z, nx, nz, sx, sy, sz)) || INST.push(kit, x, y, z, Math.atan2(nx, nz), sx, sy, sz, c[0] / 255, c[1] / 255, c[2] / 255, exA[0], exA[1], exA[2], fl);
@@ -864,7 +891,7 @@ async function build(parts, center, bt, raw, pixels) {
   const WINS = { 0: [[34, 108, 38, 92, KIT_WIN2], [150, 206, 38, 92, KIT_WIN2]], 5: [[30, 56, 30, 100, KIT_WIN1], [110, 206, 44, 78, KIT_WIN3]], 1: [[14, 114, 20, 90, KIT_WIN2], [142, 242, 20, 90, KIT_WIN2]], 4: [[14, 72, 34, 84, KIT_WIN2], [99, 157, 34, 84, KIT_WIN2], [184, 242, 34, 84, KIT_WIN2]] };
   const FRAME = [[238, 238, 234], [178, 182, 186], [82, 68, 58], [46, 46, 48]];
   // 文字の入った看板(絵は city.js の signSheet)。色のかわりに、絵の番号を渡す(2つ目の数 510 が印。ふつうの色は 255 まで)
-  const BAND = (k) => [k * 255, 510, 0], PLATE = (k) => [k * 255, 510, 255], pick = (L, r) => L[Math.floor(r * L.length)];
+  const BAND = (k) => [k * 255, 510, 0], PLATE = (k) => [k * 255, 510, 255], NAMEP = (h) => [h * 255, 510, 765], pick = (L, r) => L[Math.floor(r * L.length)];
   const UPPER = [8, 9, 10, 11, 12, 13, 15, 16, 17, 24, 26, 27, 28, 29, 30, 31, 34, 35, 0, 18, 6]; // 上の階に入る店・事務所
   // 1階の店: [看板の番号, 正面と中の種類(city.js の shopSheet)]
   const STREET = [[0, 0], [1, 0], [2, 4], [3, 4], [4, 1], [5, 1], [6, 5], [7, 2], [7, 2], [8, 11], [9, 6], [11, 3], [14, 6], [14, 6], [15, 11], [16, 11], [18, 0], [19, 4], [20, 4], [21, 4], [22, 8], [23, 7], [25, 8], [26, 3], [32, 8], [33, 8]];
@@ -1007,7 +1034,7 @@ async function build(parts, center, bt, raw, pixels) {
             CAN(t, 3.5, 1.5, 2.72, 2.9, [92, 94, 98], 0); // 入口の庇
             for (const o of [-0.9, 0.9]) B(KIT_EBOX, t + o, 0.32, 0.6, 0.92, 2.69, 2.72, [255, 236, 204]);
             B(KIT_BOX, t, 0.06, 0, 0.05, 0, 2.4, [58, 61, 64]);
-            B(KIT_EBOX, t + 2.0, 1.3, 0, 0.06, 2.08, 2.18, [214, 196, 150]); // 館名板(文字なし)
+            B(KIT_EBOX, t + 2.15, 0.9, 0, 0.03, 1.46, 1.685, NAMEP(hash(b * 11 + 7))); // 館名板(絵は shopSheet の中)
           });
         else
           for (const dx of [0.8, 4.4]) {
@@ -1181,14 +1208,26 @@ async function build(parts, center, bt, raw, pixels) {
     if (!roofDone[b] && st >= 1 && st <= 4 && hR >= 9 && !slopeB[b] && hE >= hR - 0.3) {
       roofDone[b] = 1;
       const cx = exA[0], cz = exA[2], top = y0 + hB, w = Math.min(bx1[b] - bx0[b], bz1[b] - bz0[b]);
-      const R = (kit, a, d, y, sx, sy, sz, c) => put(kit, cx + ex * a + nx * d, top + y, cz + ez * a + nz * d, nx, nz, sx, sy, sz, c, 1);
-      if (w > 7) {
+      // fit: 中心から横 a・外へ d の所を中心に、横 ±ha・奥行き ±hd の四角が、まるごと屋根の上にのるか。
+      // まん中に機械室がのらない建物(L 字など)は、のる所をまん中に近い方からさがす。どこにものらなければ、何も置かない
+      let ca = 0, cd = 0, room = false;
+      const fit = (a, d, ha, hd) => {
+        for (const [i, j] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) if (!onRoof(b, hB, cx + ex * (ca + a + i * ha) + nx * (cd + d + j * hd), cz + ez * (ca + a + i * ha) + nz * (cd + d + j * hd))) return false;
+        return true;
+      };
+      for (let r = 0; r <= 12 && !room; r += 1.5)
+        for (let k = 0; k < (r ? 8 : 1) && !room; k++) {
+          (ca = Math.cos((k * Math.PI) / 4) * r), (cd = Math.sin((k * Math.PI) / 4) * r);
+          room = fit(0, 0, 1.95, 1.85);
+        }
+      const R = (kit, a, d, y, sx, sy, sz, c) => put(kit, cx + ex * (ca + a) + nx * (cd + d), top + y, cz + ez * (ca + a) + nz * (cd + d), nx, nz, sx, sy, sz, c, 1);
+      if (w > 7 && room) {
         R(KIT_BOX6, 0, -1.6, 0, 3.4, 2.7, 3.2, [206, 204, 198]);
         R(KIT_BOX6, 0, -1.7, 2.7, 3.6, 0.1, 3.4, [180, 178, 172]);
         R(KIT_DOOR, 0.6, 1.6, 0, 0.8, 1.9, 1, [150, 152, 156]);
         R(KIT_BOX, 0.6, 1.6, 0, 0.8, 1.9, 0.03, [128, 132, 138]);
-        for (let k = 0; k < Math.min(5, Math.floor(w / 3)); k++) put(KIT_AC, cx + ex * (-3.4 - k * 1.1) - nx * 0.15, top, cz + ez * (-3.4 - k * 1.1) - nz * 0.15, nx, nz, 1, 1, 1, [214, 216, 218], 1);
-        if (st !== 3 && hash(b * 19) < 0.5) {
+        for (let k = 0; k < Math.min(5, Math.floor(w / 3)); k++) if (fit(-3.4 - k * 1.1, 0, 0.5, 0.35)) R(KIT_AC, -3.4 - k * 1.1, -0.15, 0, 1, 1, 1, [214, 216, 218]);
+        if (st !== 3 && hash(b * 19) < 0.5 && fit(3.2, 0, 1.0, 1.0)) {
           for (const [a, d] of [[2.5, -0.7], [3.9, -0.7], [2.5, 0.7], [3.9, 0.7]]) R(KIT_BOX6, a, d - 0.05, 0, 0.1, 0.8, 0.1, [120, 120, 118]);
           R(KIT_BOX6, 3.2, -0.9, 0.8, 1.8, 1.8, 1.8, [226, 226, 222]); // 給水タンク
           R(KIT_BOX6, 3.2, -0.95, 2.6, 1.9, 0.08, 1.9, [206, 206, 202]);

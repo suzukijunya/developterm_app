@@ -1089,21 +1089,8 @@ const City = (() => {
     signTex.anisotropy = 8;
     return signTex;
   }
-  // ---------- 店の正面と、ガラスの奥に見える店の中 ----------
-  // 商業ビル・オフィスの1階の店。前は、しまの庇や提灯まで平らな色の四角で描いた絵を、壁に貼っていた。
-  // 今は、店ごとに正面の板(部品 KIT.FRONT)を付け、ガラスの所には、奥の店の中を 見る向きに合わせて描く(部品の材質 kitMat)。
-  // 12種類(番号は plateau-worker.js の SHOP と同じ): 0 居酒屋 1 喫茶・パン 2 薬・日用品 3 美容室 4 食事処 5 ジム 6 不動産・塾 7 花屋 8 受付のある店 9 シャッター(休み) 10 オフィスの玄関 11 医院
-  // 絵は 4096×3072 の1枚。右半分が正面(2列×6段、1つ 1024×512 = 5.6×2.5m。ガラスは透明)、
-  // 左半分が店の中(12段、1段 256px): 奥の壁(640px = 5.6×2.6m)・横の壁(384px = 奥行き4.5m)・手前の家具と人(1024px = 5.6×1.75m。まわりは透明)
-  let shopTex = null;
-  function shopSheet() {
-    if (shopTex) return shopTex;
-    const THREE = T(), K = typeof innerWidth === "number" && innerWidth < 900 ? 0.5 : 1;
-    const cv = document.createElement("canvas");
-    cv.width = 4096 * K;
-    cv.height = 3072 * K;
-    const c = cv.getContext("2d");
-    c.scale(K, K);
+  // 店の絵を描く道具(店の正面と中の絵 shopSheet と、コンビニ・銀行などの中の絵 storeSheet で使う)。c: 描く先
+  function shopPen(c) {
     c.textAlign = "center";
     c.textBaseline = "middle";
     const GO = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Noto Sans CJK JP','Yu Gothic',sans-serif", MI = "'Hiragino Mincho ProN','Yu Mincho','Noto Serif JP','Noto Serif CJK JP',serif";
@@ -1126,6 +1113,8 @@ const City = (() => {
       g.addColorStop(1, bot);
       R(x, y, w, h, g);
     };
+    const O = (x, y, w, h) => c.strokeRect(X0 + x * SX, Y1 - (y + h) * SY, w * SX, h * SY); // 線だけの四角
+    const cut = (x, y, w, h) => c.clearRect(X0 + x * SX, Y1 - (y + h) * SY, w * SX, h * SY); // 透明にする
     const E = (x, y, rx, ry, col) => ((c.fillStyle = col), c.beginPath(), c.ellipse(X0 + x * SX, Y1 - y * SY, rx * SX, ry * SY, 0, 0, 7), c.fill());
     // 文字: 高さ h m、幅は w m まで
     const X = (t, x, y, h, col, w = 9, f = GO, wt = 800) => {
@@ -1217,6 +1206,13 @@ const City = (() => {
       c.lineTo(...P(1.08, -0.7));
       c.quadraticCurveTo(...P(1.0, 0), ...P(0.3, 0.05));
       c.fill();
+      // 体の丸み: 両わきと、わきの下から腰を暗く
+      const sg = c.createLinearGradient(P(-1.15, 0)[0], 0, P(1.15, 0)[0], 0);
+      for (const [q, a] of [[0, 0.34], [0.2, 0.1], [0.42, 0], [0.62, 0.04], [0.82, 0.18], [1, 0.42]]) sg.addColorStop(q, `rgba(0,0,0,${a})`);
+      c.fillStyle = sg;
+      c.fill();
+      if (!o.sit) for (const q of [-0.62, 0.1]) R(x + u * (q + 0.34), y + u * 0.28, u * 0.18, u * 3.7, "rgba(0,0,0,0.28)");
+      R(x - u * 0.24, sy + u * 0.18, u * 0.48, u * 0.2, "rgba(70,30,10,0.35)"); // あごの下
       E(x - u * 1.0, sy - u * 2.95, u * 0.2, u * 0.24, skin);
       E(x + u * 1.0, sy - u * 2.95, u * 0.2, u * 0.24, skin);
       if (o.apron) R(x - u * 0.6, sy - u * 3.6, u * 1.2, u * 3.0, o.apron);
@@ -1234,7 +1230,24 @@ const City = (() => {
     };
     const stool = (x, h = 0.66, col = "#b3261e") => (R(x - 0.02, 0, 0.04, h, "#5d6064"), R(x - 0.15, 0, 0.3, 0.03, "#5d6064"), R(x - 0.17, h, 0.34, 0.07, col));
     const table = (x, w, h, col) => (R(x + 0.06, 0, 0.05, h, "#2c2a28"), R(x + w - 0.11, 0, 0.05, h, "#2c2a28"), R(x, h, w, 0.05, col));
-
+    return { GO, MI, rnd, any, area, R, V, O, E, X, cut, lines, wood, pane, handle, paper, text, PACK, goods, bottles, person, plant, stool, table, seed: (n) => (sd = n) };
+  }
+  // ---------- 店の正面と、ガラスの奥に見える店の中 ----------
+  // 商業ビル・オフィスの1階の店。前は、しまの庇や提灯まで平らな色の四角で描いた絵を、壁に貼っていた。
+  // 今は、店ごとに正面の板(部品 KIT.FRONT)を付け、ガラスの所には、奥の店の中を 見る向きに合わせて描く(部品の材質 kitMat)。
+  // 12種類(番号は plateau-worker.js の SHOP と同じ): 0 居酒屋 1 喫茶・パン 2 薬・日用品 3 美容室 4 食事処 5 ジム 6 不動産・塾 7 花屋 8 受付のある店 9 シャッター(休み) 10 オフィスの玄関 11 医院
+  // 絵は 4096×3072 の1枚。右半分が正面(2列×6段、1つ 1024×512 = 5.6×2.5m。ガラスは透明)、
+  // 左半分が店の中(12段、1段 256px): 奥の壁(640px = 5.6×2.6m)・横の壁(384px = 奥行き4.5m)・手前の家具と人(1024px = 5.6×1.75m。まわりは透明)
+  let shopTex = null;
+  function shopSheet() {
+    if (shopTex) return shopTex;
+    const THREE = T(), K = typeof innerWidth === "number" && innerWidth < 900 ? 0.5 : 1;
+    const cv = document.createElement("canvas");
+    cv.width = 4096 * K;
+    cv.height = 3072 * K;
+    const c = cv.getContext("2d");
+    c.scale(K, K);
+    const { GO, MI, rnd, any, area, R, V, O, E, X, cut, lines, wood, pane, handle, paper, text, goods, bottles, person, plant, stool, table, seed } = shopPen(c);
     // ---- 店の正面(5.6m × 2.5m)。縦の枠は、plateau-worker.js の BARS と同じ場所(立体の棒が重なる) ----
     const FR = [
       () => {
@@ -1402,8 +1415,8 @@ const City = (() => {
               R(x, y + 0.27, 0.235, 0.06, col);
               c.strokeStyle = "#4a4f55";
               c.lineWidth = 2;
-              c.strokeRect(X0 + (x + 0.03) * SX, Y1 - (y + 0.24) * SY, 0.12 * SX, 0.15 * SY);
-              c.strokeRect(X0 + (x + 0.03) * SX, Y1 - (y + 0.17) * SY, 0.07 * SX, 0.08 * SY);
+              O(x + 0.03, y + 0.09, 0.12, 0.15);
+              O(x + 0.03, y + 0.09, 0.07, 0.08);
               R(x + 0.165, y + 0.12, 0.055, 0.1, "rgba(60,64,70,0.45)");
               R(x + 0.03, y + 0.03, 0.12, 0.035, "#d3301f");
             }
@@ -1411,7 +1424,7 @@ const City = (() => {
       () => {
         // 花屋: 間口いっぱいに開いた店先。バケツの花が、段にならぶ
         R(0, 0, 5.6, 2.5, "#46594a");
-        c.clearRect(X0 + 0.14 * SX, Y1 - 2.36 * SY, 5.32 * SX, 2.36 * SY);
+        cut(0.14, 0, 5.32, 2.36);
         V(0.14, 1.9, 5.32, 0.46, "rgba(0,0,0,0.6)", "rgba(0,0,0,0)");
         for (const [x0, w] of [[0.18, 2.1], [3.5, 1.92]]) {
           R(x0, 0, w, 0.5, "#5f4932");
@@ -1497,7 +1510,7 @@ const City = (() => {
       for (let i = 0; i < 420; i++) R(rnd() * W, rnd() * H, 0.01 + rnd() * 0.12, 0.008 + rnd() * 0.05, rnd() < 0.5 ? "rgba(255,255,255,0.028)" : "rgba(0,0,0,0.035)");
       c.globalCompositeOperation = "source-over";
     };
-    FR.forEach((f, i) => ((sd = i * 1000 + 1), area(2048 + (i % 2) * 1024, Math.floor(i / 2) * 512, 1024, 512, 5.6, 2.5, (W, H) => (f(), aged(W, H)))));
+    FR.forEach((f, i) => (seed(i * 1000 + 1), area(2048 + (i % 2) * 1024, Math.floor(i / 2) * 512, 1024, 512, 5.6, 2.5, (W, H) => (f(), aged(W, H)))));
 
     // ---- 店の中 ----
     // [奥の壁, 横の壁, 手前の家具と人]
@@ -1617,16 +1630,470 @@ const City = (() => {
       ],
     ];
     IN.forEach(([bk, side, pr], i) => {
-      sd = i * 1000 + 501;
+      seed(i * 1000 + 501);
       area(0, i * 256, 640, 256, 5.6, 2.6, bk);
       area(640, i * 256, 384, 256, 4.5, 2.6, side);
       area(1024, i * 256, 1024, 256, 5.6, 1.75, pr);
+    });
+    // マンションの館名板(架空の名前)16枚。店の中が見えないシャッターの店の「手前の家具」の場所(どこからも使わない)に描く
+    [["メゾン若葉", "MAISON WAKABA"], ["コーポひだまり", "CORPO HIDAMARI"], ["グリーンハイツ", "GREEN HEIGHTS"], ["第二すみれ荘", ""], ["ハイツ白樺", "HEIGHTS SHIRAKABA"], ["ヴィラ・ソレイユ", "VILLA SOLEIL"], ["さくらマンション", ""], ["ラ・フルール", "LA FLEUR"], ["サンライズ壱番館", "SUNRISE Ⅰ"], ["コーポ青空", "CORPO AOZORA"], ["カーサ・ヴェルデ", "CASA VERDE"], ["レジデンス楓", "RESIDENCE KAEDE"], ["エスポワール", "ESPOIR"], ["フラワーハイツ", "FLOWER HEIGHTS"], ["ドミール風見", "DOMIR KAZAMI"], ["パークサイド泉", "PARKSIDE IZUMI"]].forEach(([t, e], i) => {
+      seed(i * 91 + 7);
+      // 0 ステンレス 1 黒い御影石 2 ブロンズ 3 白い板
+      const k = i % 4, [a, b, f] = [["#cdd1d4", "#9fa5a9", "#17191c"], ["#313236", "#232428", "#ece6d4"], ["#66503f", "#48382c", "#ead9b0"], ["#f4f3ee", "#dedcd4", "#2d5546"]][k];
+      area(1024 + (i % 4) * 256, 2304 + Math.floor(i / 4) * 64, 256, 64, 0.9, 0.225, (W, H) => {
+        V(0, 0, W, H, a, b);
+        if (k === 0) for (let q = 0; q < 34; q++) R(0, rnd() * H, W, 0.0022, rnd() < 0.5 ? "rgba(255,255,255,0.13)" : "rgba(40,46,52,0.10)");
+        if (k === 1) for (let q = 0; q < 240; q++) E(rnd() * W, rnd() * H, 0.0024, 0.0024, any(["rgba(150,152,160,0.5)", "rgba(8,8,10,0.6)", "rgba(110,96,92,0.4)"]));
+        X(t, W / 2, H * (e ? 0.58 : 0.49), 0.098, f, W * 0.86, k === 3 ? GO : MI, 700);
+        if (e) X(e, W / 2, H * 0.2, 0.028, f, W * 0.8, MI, 600);
+        for (const x of [0.02, W - 0.02]) for (const y of [0.02, H - 0.02]) E(x, y, 0.0065, 0.0065, k === 1 || k === 2 ? "#a89a7c" : "#767c81");
+        R(0, H - 0.006, W, 0.006, "rgba(255,255,255,0.35)"), R(0, 0, W, 0.006, "rgba(0,0,0,0.35)");
+      });
     });
     shopTex = new THREE.CanvasTexture(cv);
     shopTex.encoding = THREE.sRGBEncoding;
     shopTex.premultiplyAlpha = true; // 透明な所との境に、黒いふちが出ないように
     shopTex.anisotropy = 8;
     return shopTex;
+  }
+  // ---------- コンビニ・スーパー・銀行・郵便局・ガソリンスタンド・交番の、ガラスの奥 ----------
+  // 前は、白い板に色の点をならべた絵を貼っていた。今は、奥行きのある部屋(奥の壁・横の壁・天井・床)と、その手前に立つ棚や人を、見る向きに合わせて描く(材質は storeMat)。
+  // 絵は 4096×3072 の1枚。上の段: コンビニ・スーパー(11.7m ごとにくり返す) / 下の段: 銀行・郵便局・ガソリンスタンド・交番。
+  // 店ごとに、上から [ガラスに貼った紙 352px, 手前の家具と人 256px, 中ほどの棚 256px(上の段だけ), 奥の壁 384px, 横の壁 384px(左半分=左の壁・右半分=右の壁)]
+  // px: 絵の中の [左, 上, 幅]、W: 絵の幅(m)、R: 店の幅(m)、G: ガラスの上のはし、C: 天井、D: 奥行き、f/m: 手前・中ほどの物の [絵の高さ, ガラスからの距離…]、
+  // l: 天井の灯りの [奥への間, 横の間, 長さの割合]、b: 店の中の明るさ [昼, 夜]、atm: 閉まったあとも明るい所(左からの m)
+  const STORE = {
+    conv: { px: [0, 0, 2048], W: 13.4, R: 13.4, G: 2.85, C: 2.95, D: 9, f: [1.8, 0.7], m: [1.6, 2.7, 5.2, 8.7], l: [1.8, 1.5, 0.44], b: [0.42, 0.46], atm: 0 },
+    super: { px: [2048, 0, 2048], W: 11.7, R: 23.4, G: 3.55, C: 3.8, D: 14, f: [1.8, 2.0], m: [3.0, 5.0, 8.5, 11.7], l: [2.4, 2.34, 0.4], b: [0.4, 0.42], atm: 0 },
+    bank: { px: [0, 1632, 1520], W: 10.4, R: 10.4, G: 2.75, C: 2.9, D: 6.5, f: [2.75, 1.7], m: null, l: [2.2, 2.6, 0.3], b: [0.32, 0.02], atm: 2.9 },
+    post: { px: [1520, 1632, 1230], W: 8.4, R: 8.4, G: 2.75, C: 2.8, D: 5.5, f: [1.8, 1.2], m: null, l: [1.8, 2.1, 0.32], b: [0.34, 0.02], atm: 0 },
+    gas: { px: [2750, 1632, 880], W: 7.4, R: 7.4, G: 2.55, C: 2.6, D: 4.4, f: [1.8, 1.0], m: null, l: [1.5, 1.85, 0.34], b: [0.38, 0.4], atm: 0 },
+    koban: { px: [3630, 1632, 466], W: 4, R: 4, G: 2.55, C: 2.6, D: 3.2, f: [1.8, 0.9], m: null, l: [1.6, 2, 0.32], b: [0.34, 0.4], atm: 0 },
+  };
+  let storeTex = null;
+  function storeSheet() {
+    if (storeTex) return storeTex;
+    const THREE = T(), K = typeof innerWidth === "number" && innerWidth < 900 ? 0.5 : 1;
+    const cv = document.createElement("canvas");
+    cv.width = 4096 * K;
+    cv.height = 3072 * K;
+    const c = cv.getContext("2d");
+    c.scale(K, K);
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    const { GO, rnd, any, area, R, V, E, X, lines, wood, paper, text, goods, person, plant, seed } = shopPen(c);
+    const rep = (n, f) => { for (let i = 0; i < n; i++) f(i); };
+    const CLOTH = ["#3c4a5e", "#d9d4c8", "#7a2f2a", "#2f5a4a", "#26282e", "#e8e4da", "#8a9ac0", "#c9a26a", "#55606e", "#b9c4cc"], PANTS = ["#2b2f38", "#3a3f4a", "#4a4238", "#1f2229", "#5a6270"];
+    // ガラスの内側に貼ったポスター: 地の色・大きな字・小さな字と、絵のかわりの丸い形(料理など)
+    const poster = (x, y, w, h, bg, fg, big, sub, dish) => {
+      paper(x, y, w, h, "#f4f2ec");
+      R(x + 0.012, y + 0.012, w - 0.024, h - 0.024, bg);
+      if (dish) {
+        E(x + w * 0.5, y + h * 0.32, w * 0.3, h * 0.17, "#fbf7ec");
+        rep(9, () => E(x + w * (0.32 + rnd() * 0.36), y + h * (0.27 + rnd() * 0.14), w * 0.07, h * 0.05, any(dish)));
+      }
+      X(big, x + w / 2, y + h * (dish ? 0.72 : 0.66), Math.min(h * 0.3, w * 0.24), fg, w * 0.88, GO, 900);
+      if (sub) X(sub, x + w / 2, y + h * (dish ? 0.55 : 0.4), Math.min(h * 0.11, w * 0.1), fg, w * 0.86);
+      text(x + w * 0.12, y + h * 0.05, w * 0.76, h * 0.12, 2, fg);
+    };
+    const FOOD = ["#c9762a", "#8a4a22", "#e8b44a", "#d9cba0", "#b3402a", "#5a8a3a"];
+    // 自動ドアのガラスの印: 目の高さの点の帯と、丸いシール
+    const door = (x, w, hours) => {
+      rep(Math.floor(w / 0.09), (i) => R(x + 0.04 + i * 0.09, 1.06, 0.045, 0.045, "rgba(255,255,255,0.9)"));
+      for (const s of [-0.5, 0.5]) E(x + w / 2 + s * w * 0.42, 1.46, 0.085, 0.085, "#1d4f9a"), X("自動", x + w / 2 + s * w * 0.42, 1.47, 0.055, "#fff", 0.14);
+      if (hours) paper(x + w * 0.5 - 0.42, 1.36, 0.26, 0.2), text(x + w * 0.5 - 0.4, 1.38, 0.22, 0.15, 4);
+    };
+    // 冷蔵ケースのガラス戸(飲みもの)
+    const fridge = (x, w, h) => {
+      R(x, 0, w, h, "#30353a");
+      V(x + 0.05, 0.12, w - 0.1, h - 0.2, "#f2f8fc", "#b9cdd9");
+      rep(6, (i) => {
+        const y = 0.14 + i * ((h - 0.24) / 6);
+        for (let q = x + 0.07; q < x + w - 0.1; ) {
+          const col = any(["#2f6fc4", "#c9302a", "#2f8a4c", "#e9b52c", "#f1f1ee", "#6a3a1e", "#7a4aa6", "#1f2a3a", "#d98a2c", "#8fc4dc"]), k = 1 + Math.floor(rnd() * 3), bh = 0.2 + rnd() * 0.04;
+          for (let j = 0; j < k && q < x + w - 0.1; j++, q += 0.072) R(q, y, 0.06, bh * 0.78, col), R(q + 0.018, y + bh * 0.78, 0.024, bh * 0.2, col), R(q, y + bh * 0.3, 0.06, bh * 0.2, "rgba(255,255,255,0.6)");
+        }
+        R(x + 0.05, y - 0.02, w - 0.1, 0.022, "#dfe6ea");
+      });
+      V(x + 0.05, 0.12, w * 0.3, h - 0.2, "rgba(255,255,255,0.22)", "rgba(255,255,255,0.02)");
+      R(x + w - 0.1, 0.8, 0.025, 0.5, "#c9cdd0");
+    };
+    // 弁当・おにぎり・惣菜の、上から照らした棚
+    const fresh = (x, y, w, h, n, cols, wd = 0.2) => {
+      R(x, y, w, h, "#e6eaea");
+      rep(n, (i) => {
+        const y0 = y + (h * i) / n, sh = h / n;
+        V(x, y0, w, sh, "#b4babb", "#f7f8f6");
+        for (let q = x + 0.02; q < x + w - wd * 0.7; q += wd) {
+          const a = any(cols);
+          R(q, y0 + 0.02, wd * 0.88, sh * 0.4, "#22242a");
+          R(q + wd * 0.06, y0 + 0.02 + sh * 0.05, wd * 0.42, sh * 0.3, a), R(q + wd * 0.5, y0 + 0.02 + sh * 0.05, wd * 0.3, sh * 0.3, any(cols));
+          R(q + wd * 0.06, y0 + 0.02 + sh * 0.2, wd * 0.74, sh * 0.06, "rgba(255,255,255,0.55)");
+        }
+        R(x, y0 - 0.012, w, 0.04, "#fbfbf8");
+        for (let q = x + 0.05; q < x + w - 0.1; q += wd) R(q, y0 - 0.008, wd * 0.5, 0.03, rnd() < 0.3 ? "#e23a2a" : "#f6e45a");
+      });
+      V(x, y + h - 0.06, w, 0.06, "#ffffff", "#ffffff");
+    };
+    // ならんだ棚(ゴンドラ)と、上に立てた札
+    const shelf = (x, w, h, tag, col) => {
+      R(x - 0.03, 0, w + 0.06, h, "#e9e9e4");
+      goods(x, 0.1, w, h - 0.12, 5, 0.1);
+      R(x - 0.03, h - 0.02, w + 0.06, 0.05, "#f6f6f2");
+      if (tag) R(x + w * 0.3, h + 0.02, w * 0.4, 0.16, col || "#e23a2a"), X(tag, x + w * 0.5, h + 0.1, 0.11, "#fff", w * 0.36);
+    };
+    const sign = (x, y, w, h, bg, t, fg = "#fff") => (R(x, y, w, h, bg), V(x, y, w, h, "rgba(255,255,255,0.22)", "rgba(255,255,255,0)"), X(t, x + w / 2, y + h * 0.5, h * 0.62, fg, w * 0.9, GO, 900));
+    // 買い物かごのカート
+    const cart = (x) => (R(x, 0.52, 0.52, 0.34, "rgba(150,156,160,0.75)"), lines(x, 0.52, 0.52, 0.34, 5, "#5d6468"), lines(x, 0.52, 0.52, 0.34, 8, "#5d6468", true), R(x + 0.02, 0.86, 0.5, 0.08, "#d23a30"), R(x + 0.04, 0.12, 0.03, 0.42, "#8d9599"), R(x + 0.45, 0.12, 0.03, 0.42, "#8d9599"), R(x, 0.1, 0.52, 0.04, "#8d9599"), E(x + 0.08, 0.05, 0.05, 0.05, "#26292e"), E(x + 0.46, 0.05, 0.05, 0.05, "#26292e"));
+    const clock = (x, y) => (E(x, y, 0.17, 0.17, "#26292e"), E(x, y, 0.145, 0.145, "#fbfbf9"), R(x - 0.006, y, 0.012, 0.11, "#26292e"), R(x, y - 0.006, 0.08, 0.012, "#26292e"));
+    const screen = (x, y, w, h, a = "#7fc0ea", b = "#2a6ab0") => (R(x - 0.025, y - 0.025, w + 0.05, h + 0.05, "#1d2024"), V(x, y, w, h, a, b), text(x + w * 0.12, y + h * 0.2, w * 0.7, h * 0.55, 4, "rgba(255,255,255,0.8)"));
+
+    const ART = {
+      conv: {
+        glass: () => {
+          for (const [x, t, s, bg, fg, d] of [[0.3, "おでん", "だし香る", "#7a2418", "#ffe9b0", ["#d9b06a", "#8a5a30", "#f0e2b8", "#b98a50"]], [1.2, "肉まん", "あったか", "#e9b52c", "#7a1f16", ["#fbf6ea", "#f3e8d0"]], [2.35, "揚げたて", "店内調理", "#d8362a", "#fff6d8", FOOD], [3.25, "淹れたて", "コーヒー", "#3a241a", "#f2ddb8", ["#4a2a18", "#6a3d22"]], [4.6, "新発売", "期間限定", "#f4c818", "#c02418", ["#e88ab0", "#fbf6ea", "#c9762a"]], [5.5, "おにぎり", "全品", "#1d6a48", "#ffffff", ["#fbfbf6", "#1c2420"]]]) poster(x, 1.78, 0.74, 0.54, bg, fg, t, s, d);
+          poster(10.75, 1.3, 0.62, 0.88, "#1f5fae", "#ffffff", "ATM", "24時間");
+          poster(11.5, 1.42, 0.52, 0.74, "#fbfaf4", "#c02a20", "募集", "アルバイト");
+          poster(12.15, 1.3, 0.62, 0.88, "#2f8a4c", "#ffffff", "酒", "たばこ");
+          R(0, 1.16, 8.1, 0.05, "rgba(255,255,255,0.55)");
+          door(8.2, 2.0, true);
+        },
+        front: () => {
+          // 窓ぎわの雑誌の棚(外からは棚のうしろが見える)と、その向こうで立ち読みする人
+          for (const [x, h, l] of [[1.1, 1.74, 0], [2.7, 1.62, 1], [3.5, 1.7, 0], [5.9, 1.66, 0]]) {
+            person(x, 0, h, any(CLOTH), any(PANTS), { long: l });
+            R(x - 0.19, 1.1, 0.38, 0.24, "#f1eee6"), R(x - 0.005, 1.1, 0.01, 0.24, "#a9a59b"), R(x - 0.17, 1.12, 0.15, 0.2, any(["#c9d6e0", "#e6c9b8", "#d9d2c0"]));
+          }
+          for (let q = 0.28; q < 7.5; q += 0.17) R(q, 1.0, 0.155, 0.22 + rnd() * 0.07, any(["#d8463a", "#2f6fc4", "#e9b52c", "#f1efe8", "#3a3d44", "#d5608f", "#2fa3a8", "#8fae5a"])), R(q + 0.02, 1.13, 0.1, 0.03, "rgba(255,255,255,0.7)");
+          V(0.2, 0, 7.4, 1.08, "#d9dcdb", "#b4b8b8");
+          lines(0.2, 0, 7.4, 1.08, 8, "rgba(60,64,68,0.5)", true, 0.02);
+          R(0.2, 1.05, 7.4, 0.035, "#f4f5f3");
+          // コピー機・ATM・傘立て
+          R(10.7, 0, 0.95, 1.02, "#d3d6d6"), R(10.66, 1.02, 1.03, 0.12, "#eceeee"), lines(10.7, 0, 0.95, 0.9, 4, "#8a9094"), screen(11.34, 1.17, 0.26, 0.17);
+          R(11.95, 0, 0.72, 1.42, "#e4e7e8"), R(11.95, 1.42, 0.72, 0.2, "#1f5fae"), X("ATM", 12.31, 1.52, 0.13, "#fff"), screen(12.08, 0.98, 0.46, 0.3), R(12.02, 0.84, 0.58, 0.06, "#7a8186");
+          R(12.86, 0, 0.4, 0.6, "#8d9599"), rep(4, (i) => R(12.9 + i * 0.09, 0.4, 0.03, 0.5, any(["#26292e", "#e9ecee", "#2f6fc4"])));
+          person(9.45, 0, 1.7, "#55606e", "#2b2f38", { back: 1 });
+        },
+        mid: () => {
+          person(4.55, 0, 1.58, any(CLOTH), any(PANTS), { long: 1 });
+          shelf(0.35, 3.9, 1.36, "お菓子", "#e23a2a");
+          shelf(4.85, 3.7, 1.36, "カップ麺", "#e0862a");
+          // レジ: 台・揚げものの保温ケース・店員
+          person(11.2, 0.06, 1.52, "#2f6a9a", "", { sit: 1, long: 1 });
+          person(12.5, 0.06, 1.54, "#2f6a9a", "", { sit: 1 });
+          V(10.3, 0, 3.0, 0.92, "#eceeec", "#c9cccb"), R(10.3, 0.55, 3.0, 0.1, "#2f6a9a"), R(10.25, 0.92, 3.1, 0.05, "#fbfbf9");
+          V(10.4, 0.97, 0.62, 0.44, "#ffd890", "#f0a040"), rep(9, (i) => E(10.47 + (i % 5) * 0.12, 1.02 + Math.floor(i / 5) * 0.2, 0.05, 0.045, any(["#a85a22", "#c9762a", "#8a4418"]))), R(10.4, 1.17, 0.62, 0.015, "#8a9094");
+          R(11.55, 0.97, 0.4, 0.3, "#2b2f34"), R(11.59, 1.02, 0.32, 0.2, "#8fc0e0"), R(12.85, 0.97, 0.34, 0.26, "#2b2f34");
+        },
+        back: () => {
+          V(0, 0, 13.4, 2.95, "#f3f5f5", "#dfe3e3");
+          rep(14, (i) => fridge(0.1 + i * 0.944, 0.93, 2.02));
+          V(0, 2.04, 13.4, 0.42, "#e9f4fb", "#ffffff");
+          R(0, 2.02, 13.4, 0.04, "#2f7fc4");
+          for (const [x, t, b] of [[0.9, "お茶・水", "#2f8a4c"], [4.2, "お飲みもの", "#1f6fb4"], [7.6, "ビール・お酒", "#b0342a"], [11.0, "アイス", "#3aa0d8"]]) sign(x, 2.1, 1.7, 0.3, b, t);
+        },
+        left: () => {
+          R(0, 0, 9, 2.95, "#eef0ef");
+          fresh(0.4, 0.3, 4.6, 1.6, 4, FOOD), R(0.4, 0, 4.6, 0.32, "#8d9599"), sign(0.4, 1.96, 4.6, 0.34, "#c8402c", "お弁当・おにぎり");
+          fresh(5.2, 0.3, 3.6, 1.6, 5, ["#f0dfb0", "#e8c890", "#7aa850", "#d8604a", "#f6f0e0"], 0.16), R(5.2, 0, 3.6, 0.32, "#8d9599"), sign(5.2, 1.96, 3.6, 0.34, "#3f8a4a", "サンドイッチ・サラダ");
+        },
+        right: () => {
+          R(0, 0, 9, 2.95, "#f0f1ef");
+          R(0.6, 0.95, 5.6, 1.15, "#caced0"), rep(6, (r) => { for (let q = 0.66; q < 6.1; q += 0.105) R(q, 1.0 + r * 0.185, 0.09, 0.14, any(["#f4f2ec", "#c9302a", "#1f4f9a", "#d9b45a", "#2f6a4c", "#e9ecee", "#26292e", "#8fb0c8"])), R(q + 0.02, 1.0 + r * 0.185, 0.05, 0.03, "#fff"); });
+          sign(1.6, 2.22, 2.6, 0.32, "#1f5fae", "レジ");
+          R(6.6, 0, 1.9, 0.95, "#6b4a34"), R(6.7, 0.95, 0.5, 0.75, "#26292e"), R(6.76, 1.35, 0.38, 0.22, "#c9a26a"), R(7.35, 0.95, 0.5, 0.75, "#26292e"), R(7.41, 1.35, 0.38, 0.22, "#c9a26a"), sign(6.6, 1.9, 1.9, 0.32, "#4a2c1c", "コーヒー", "#f2ddb8");
+        },
+      },
+      super: {
+        glass: () => {
+          poster(0.5, 2.35, 1.9, 1.0, "#e0281e", "#fff34a", "本日の特売", "広告の品");
+          poster(6.4, 2.35, 1.9, 1.0, "#f6c81a", "#c8201a", "ポイント5倍", "毎週火曜日");
+          poster(8.8, 2.35, 2.2, 1.0, "#2f8a3c", "#ffffff", "産地直送 野菜", "毎朝入荷");
+          poster(6.5, 1.25, 0.7, 0.98, "#fbfaf4", "#1f5fae", "募集", "パート・アルバイト");
+          poster(0.6, 1.25, 0.7, 0.98, "#fbf3df", "#a8281c", "お惣菜", "できたて", FOOD);
+          sign(3.32, 2.36, 2.0, 0.3, "rgba(255,255,255,0.94)", "お客様入口", "#1f6a3c");
+          door(2.82, 3.0, true);
+        },
+        front: () => {
+          // レジが3列。番号の灯り・店員・客・カート
+          for (const [x, n] of [[0.35, 1], [6.3, 2], [8.9, 3]]) {
+            person(x + 0.95, 0.05, 1.56, "#3a7a52", "", { sit: 1, long: n !== 2, apron: "#24523a" });
+            person(x + 2.0, 0, 1.6 + (n % 2) * 0.12, any(CLOTH), any(PANTS), { long: n === 2 });
+            V(x, 0, 1.75, 0.86, "#d3d7d6", "#a4a9aa"), R(x, 0.5, 1.75, 0.07, "#3a7a52"), R(x - 0.04, 0.86, 1.83, 0.05, "#3a3f44");
+            R(x + 0.1, 0.91, 0.5, 0.2, "#e0453a"), rep(6, () => E(x + 0.16 + rnd() * 0.38, 1.1 + rnd() * 0.05, 0.06, 0.05, any(["#5a9a44", "#e9b52c", "#d8463a", "#f1efe8", "#e2762c"])));
+            R(x + 1.2, 0.91, 0.4, 0.3, "#2b2f34"), R(x + 1.24, 0.96, 0.32, 0.2, "#9fd0ea");
+            R(x + 0.02, 0.9, 0.04, 0.68, "#c9cdd0"), R(x - 0.1, 1.5, 0.28, 0.26, n === 3 ? "#f2f2ea" : "#ffe25a"), X(String(n), x + 0.04, 1.63, 0.2, n === 3 ? "#8a9094" : "#c02418");
+          }
+          cart(2.4), cart(8.62);
+          person(4.3, 0, 1.6, "#8a5a6a", "#4a4238", { long: 1 });
+          cart(4.55);
+        },
+        mid: () => {
+          person(3.7, 0, 1.6, any(CLOTH), any(PANTS));
+          person(8.0, 0, 1.55, any(CLOTH), any(PANTS), { long: 1 });
+          cart(8.15);
+          for (const [x, t, b] of [[0.2, "お菓子", "#e2542a"], [4.05, "調味料・缶詰", "#b8862a"], [8.75, "お米・めん", "#4a7a3a"]]) {
+            const w = x > 8 ? 2.7 : 3.3;
+            R(x - 0.03, 0, w + 0.06, 1.75, "#ebebe6"), goods(x, 0.1, w, 1.62, 6, 0.12), R(x - 0.03, 1.72, w + 0.06, 0.05, "#f8f8f4");
+            for (const q of [0.3, w - 0.3]) R(x + q, 2.78, 0.012, 0.3, "#8a9094");
+            sign(x + 0.15, 2.32, w - 0.3, 0.44, b, t);
+          }
+        },
+        back: () => {
+          V(0, 0, 11.7, 3.8, "#f3f2ec", "#e4e6e4");
+          for (const [x, w, t, b, k] of [[0.1, 3.7, "鮮魚", "#1f5fa8", ["#e88a78", "#f0c8b8", "#c9d4da", "#d8604a", "#8fa4b0"]], [4.0, 3.7, "精肉", "#b0281e", ["#c8463c", "#e08a80", "#f0c8c0", "#a83028"]], [7.9, 3.7, "お惣菜", "#d8761e", FOOD]]) {
+            fresh(x, 0.35, w, 1.55, 4, k, 0.24), R(x, 0, w, 0.36, "#5d6468");
+            V(x, 1.94, w, 0.1, "#ffffff", "#fff6e0");
+            sign(x, 2.2, w, 0.75, b, t);
+          }
+        },
+        left: () => {
+          // 青果: 傾いた台に積んだ野菜とくだもの
+          V(0, 0, 14, 3.8, "#eef0ea", "#dfe3da");
+          for (let r = 0; r < 3; r++) for (let q = 0; q < 14; q += 0.95) {
+            const col = any([["#d8302a", "#e8503a"], ["#e8942a", "#f2aa3a"], ["#4a8a3a", "#6aa84c"], ["#e9c52c", "#f4d84a"], ["#7a4a9a", "#5a2f7a"], ["#e6e2cc", "#f4f1e2"], ["#c9d86a", "#a8c04a"]]);
+            R(q + 0.02, 0.35 + r * 0.42, 0.9, 0.4, "#8a6a44"), rep(34, () => E(q + 0.08 + rnd() * 0.78, 0.42 + r * 0.42 + rnd() * 0.28, 0.055, 0.05, any(col)));
+            R(q + 0.2, 0.35 + r * 0.42, 0.5, 0.12, "#fbf7e4"), R(q + 0.26, 0.38 + r * 0.42, 0.3, 0.05, "#d2281e");
+          }
+          R(0, 0, 14, 0.36, "#6b5236");
+          sign(1.0, 2.2, 5.0, 0.8, "#2f8a3c", "青果"), sign(7.6, 2.2, 5.0, 0.8, "#2f8a3c", "くだもの");
+        },
+        right: () => {
+          wood(0, 0, 14, 3.8, "#d8c4a0", 0.4);
+          for (let r = 0; r < 4; r++) R(0.5, 0.5 + r * 0.4, 13, 0.04, "#8a6440"), (() => { for (let q = 0.6; q < 13.3; q += 0.2) E(q, 0.6 + r * 0.4, 0.085, 0.06, any(["#c98a44", "#a8662c", "#e2b06a", "#d99c50"])); })();
+          sign(2.0, 2.25, 4.4, 0.72, "#8a5226", "焼きたてパン", "#fff2d0"), sign(8.4, 2.25, 4.4, 0.72, "#8a5226", "たまご・牛乳", "#fff2d0");
+        },
+      },
+      bank: {
+        glass: () => {
+          // 目かくしの白いフィルム(細い線の間は、少し透ける)
+          for (const [x, w] of [[2.95, 3.2], [8.25, 2.1]]) {
+            R(x, 0.35, w, 0.86, "rgba(238,242,243,0.82)");
+            for (let y = 1.22; y < 1.5; y += 0.05) R(x, y, w, 0.05 * (1 - (y - 1.22) / 0.3), "rgba(238,242,243,0.7)");
+          }
+          poster(3.15, 1.55, 0.72, 1.0, "#1f4f8a", "#ffffff", "住宅ローン", "ご相談ください");
+          poster(4.05, 1.55, 0.72, 1.0, "#f3efe2", "#3a5a3a", "資産運用", "はじめての方へ");
+          poster(8.5, 1.55, 0.72, 1.0, "#e8f0f4", "#1f4f8a", "教育資金", "積立でそなえる");
+          paper(9.5, 1.6, 0.6, 0.8), X("ご案内", 9.8, 2.28, 0.1, "#26343f", 0.5), text(9.56, 1.66, 0.48, 0.5, 7);
+          R(0.12, 2.24, 2.62, 0.4, "#1f4f8a"), X("ATM コーナー", 1.43, 2.44, 0.25, "#fff", 2.3, GO, 900);
+          paper(0.25, 1.28, 0.5, 0.36), text(0.29, 1.32, 0.42, 0.26, 5);
+          door(6.18, 2.0, true);
+        },
+        front: () => {
+          // ATM コーナー: 仕切りの壁の前に、機械が3台
+          V(0, 0, 2.86, 2.75, "#f2f4f4", "#dde2e3"), R(2.86, 0, 0.07, 2.75, "#a9aeb2");
+          rep(3, (i) => {
+            const x = 0.18 + i * 0.9;
+            R(x - 0.05, 0, 0.03, 1.9, "#c4cacd"), V(x, 0, 0.78, 1.24, "#eceff0", "#bcc3c6"), R(x, 0.62, 0.78, 0.09, "#2f6fae"), R(x + 0.04, 0.76, 0.7, 0.06, "#7a8388"), screen(x + 0.14, 0.92, 0.5, 0.27);
+            R(x + 0.04, 1.3, 0.7, 0.42, "#f8fafa"), text(x + 0.1, 1.34, 0.56, 0.24, 3, "#5a7a92"), sign(x + 0.02, 1.78, 0.74, 0.2, "#1f4f8a", "お引出し・お預入れ");
+          });
+          V(0, 2.04, 2.86, 0.1, "#ffffff", "#ffffff");
+          person(0.58, 0, 1.68, "#3c4a5e", "#2b2f38", { back: 1 }), person(2.34, 0, 1.58, "#b9a894", "#3a3f4a", { back: 1, long: 1 });
+          // 待合のいす・番号札の機械・案内の人・植木・ちらしの棚
+          for (const [x, p, l] of [[3.35, 1, 1], [4.05, 0, 0], [4.75, 1, 0], [5.45, 0, 0]]) {
+            if (p) person(x + 0.3, 0.1, 1.26, any(CLOTH), "", { sit: 1, back: 1, long: l });
+            R(x, 0.38, 0.6, 0.48, "#46605a"), R(x, 0.83, 0.6, 0.04, "#5a766e"), R(x + 0.05, 0, 0.04, 0.38, "#8a9094"), R(x + 0.5, 0, 0.04, 0.38, "#8a9094");
+          }
+          R(8.45, 0, 0.42, 1.12, "#e4e7e8"), screen(8.5, 1.14, 0.32, 0.24), R(8.55, 0.7, 0.22, 0.05, "#26292e");
+          person(9.1, 0, 1.66, "#26324a", "#26324a", { long: 1 });
+          R(9.42, 0, 0.5, 1.4, "#c9b28e"), rep(12, (i) => R(9.46 + (i % 3) * 0.15, 0.3 + Math.floor(i / 3) * 0.27, 0.12, 0.2, any(["#1f4f8a", "#f1efe8", "#3a7a52", "#d9b45a", "#e6eef2"])));
+          plant(10.15, 0, 0.3, 1.7, "#e8e6e0");
+        },
+        back: () => {
+          V(0, 0, 10.4, 2.9, "#efeae0", "#e0dacd"), wood(2.9, 1.15, 7.5, 1.0, "#b8946a", 0.5);
+          sign(5.2, 2.36, 2.6, 0.34, "#1f4f8a", "ご預金・ご融資");
+          clock(9.5, 2.45), screen(3.2, 1.5, 1.0, 0.56, "#28486a", "#16283e");
+          rep(4, (i) => {
+            const x = 3.6 + i * 1.7;
+            person(x + 0.75, 0.12, 1.36, i % 2 ? "#26324a" : "#f1f1ee", "", { sit: 1, long: i !== 2 });
+            R(x + 0.2, 1.62, 0.36, 0.26, "#15181c"), X(String(i + 1), x + 0.38, 1.75, 0.2, "#ff5a3a");
+            R(x + 1.1, 0.98, 0.34, 0.26, "#2b2f34");
+          });
+          wood(2.9, 0, 7.5, 0.98, "#9a7448", 0.6), R(2.85, 0.98, 7.55, 0.05, "#efe9dc");
+          rep(5, (i) => R(3.4 + i * 1.7, 0.98, 0.04, 0.46, "#c9b28e"));
+        },
+        left: () => V(0, 0, 6.5, 2.9, "#efeae0", "#ddd6c8"),
+        right: () => (V(0, 0, 6.5, 2.9, "#efeae0", "#ddd6c8"), wood(0, 0, 6.5, 0.9, "#b8946a", 0.5), poster(1.0, 1.2, 0.8, 1.1, "#1f4f8a", "#fff", "定期預金", "キャンペーン"), poster(2.2, 1.2, 0.8, 1.1, "#f6ead0", "#7a3a1e", "年金", "無料相談会"), R(4.2, 0, 1.0, 2.1, "#a9aeb2"), R(4.26, 0, 0.88, 2.04, "#c9ced1")),
+      },
+      post: {
+        glass: () => {
+          for (const [x, w] of [[0.05, 4.65], [6.95, 1.4]]) R(x, 0.55, w, 0.06, "rgba(200,40,34,0.9)"), R(x, 0.66, w, 0.03, "rgba(200,40,34,0.9)"), R(x, 0.35, w, 0.18, "rgba(255,255,255,0.75)");
+          poster(0.3, 1.45, 0.76, 1.05, "#d0281e", "#ffffff", "切手・はがき", "取りあつかい中");
+          poster(1.25, 1.45, 0.76, 1.05, "#fbf6e6", "#c02418", "小包", "全国へおとどけ");
+          poster(2.6, 1.45, 0.76, 1.05, "#2f8a4c", "#ffffff", "貯金", "ATM あります");
+          poster(3.55, 1.45, 0.76, 1.05, "#1f5fae", "#ffffff", "保険", "ご相談ください");
+          paper(7.25, 1.5, 0.6, 0.8), X("窓口時間", 7.55, 2.18, 0.1, "#26343f", 0.5), text(7.31, 1.56, 0.48, 0.5, 6);
+          door(4.82, 2.0, true);
+        },
+        front: () => {
+          person(1.15, 0, 1.62, "#8a9ac0", "#3a3f4a", { back: 1, long: 1 });
+          R(0.4, 0.94, 2.1, 0.06, "#e6dcc6"), R(0.5, 0, 0.06, 0.94, "#8a9094"), R(2.34, 0, 0.06, 0.94, "#8a9094"), R(1.6, 1.0, 0.5, 0.18, "#f4f2ea"), R(0.62, 1.0, 0.2, 0.1, "#26292e"); // 書きもの台
+          R(2.85, 0, 1.5, 1.5, "#d9dcdb"), rep(3, (r) => (rep(3, (i) => (R(2.92 + i * 0.47, 0.1 + r * 0.46, 0.42 - r * 0.05, 0.3, any(["#c9a26a", "#b98f58", "#d8b47c"])), R(2.98 + i * 0.47, 0.22 + r * 0.46, 0.2, 0.08, "#c8302a"))), R(2.85, 0.06 + r * 0.46, 1.5, 0.03, "#8a9094"))); // 小包の箱の棚
+          person(5.4, 0, 1.7, "#55606e", "#2b2f38", { back: 1 });
+          R(6.95, 0, 0.5, 1.35, "#e4e7e8"), rep(12, (i) => R(7.0 + (i % 3) * 0.14, 0.26 + Math.floor(i / 3) * 0.26, 0.12, 0.2, any(["#d0281e", "#f1efe8", "#2f8a4c", "#1f5fae", "#f6e7b2"])));
+          plant(7.95, 0, 0.3, 1.5, "#d9d4c8");
+        },
+        back: () => {
+          V(0, 0, 8.4, 2.8, "#f4f3ee", "#e6e4dc");
+          for (const [x, t, b] of [[0.4, "郵便", "#d0281e"], [3.1, "貯金", "#2f8a4c"], [5.8, "保険", "#1f5fae"]]) {
+            sign(x, 1.98, 2.2, 0.36, b, t);
+            person(x + 0.7, 0.1, 1.36, "#3a4a64", "", { sit: 1, long: rnd() < 0.6 }), person(x + 1.65, 0.1, 1.38, "#e6e9ee", "", { sit: 1 });
+            R(x + 0.02, 0.98, 0.4, 0.28, "#2b2f34"), R(x + 1.05, 0.98, 0.34, 0.12, "#c4cacd");
+          }
+          V(0.1, 0, 8.2, 0.94, "#efeadc", "#d3ccba"), R(0.1, 0.4, 8.2, 0.07, "#d0281e"), R(0.05, 0.94, 8.3, 0.05, "#fbfaf4");
+          clock(2.82, 2.4);
+        },
+        left: () => (V(0, 0, 5.5, 2.8, "#f4f3ee", "#e2dfd6"), poster(0.9, 1.1, 0.8, 1.1, "#d0281e", "#fff", "書留・速達"), R(2.4, 0, 1.0, 2.1, "#a9aeb2"), R(2.46, 0, 0.88, 2.04, "#c9ced1")),
+        right: () => (V(0, 0, 5.5, 2.8, "#f4f3ee", "#e2dfd6"), R(0.8, 0, 0.8, 1.3, "#e4e7e8"), screen(0.92, 0.92, 0.5, 0.28), sign(0.8, 1.34, 0.8, 0.22, "#2f8a4c", "ATM"), poster(2.2, 1.2, 0.8, 1.1, "#fbf6e6", "#c02418", "特別切手")),
+      },
+      gas: {
+        glass: () => {
+          poster(0.25, 1.3, 0.8, 1.12, "#1f6fb4", "#ffffff", "洗車", "手洗い・機械");
+          poster(1.25, 1.3, 0.8, 1.12, "#f4c818", "#26292e", "オイル交換", "その場でOK");
+          poster(2.7, 1.3, 0.8, 1.12, "#26292e", "#f4c818", "タイヤ", "無料点検");
+          poster(6.3, 1.3, 0.8, 1.12, "#c8302a", "#ffffff", "車検", "ご予約受付中");
+          door(4.14, 2.0, true);
+        },
+        front: () => {
+          E(1.25, 0.72, 0.5, 0.05, "#efe9dc"), R(1.22, 0, 0.06, 0.7, "#8a9094");
+          for (const x of [0.3, 1.75]) R(x, 0.42, 0.45, 0.05, "#b3402a"), R(x + (x < 1 ? 0 : 0.4), 0.42, 0.05, 0.46, "#b3402a"), R(x + 0.04, 0, 0.03, 0.42, "#8a9094"), R(x + 0.38, 0, 0.03, 0.42, "#8a9094");
+          person(0.6, 0.06, 1.28, any(CLOTH), "", { sit: 1 });
+          rep(6, (i) => { const x = 2.75 + (i % 3) * 0.44, y = 0.34 + Math.floor(i / 3) * 0.72; E(x, y, 0.21, 0.31, "#1b1c1f"), E(x, y, 0.13, 0.19, "#b9bfc3"), E(x, y, 0.05, 0.07, "#3a3f44"); });
+          R(2.5, 0.68, 1.4, 0.03, "#8a9094"), R(2.5, 1.4, 1.4, 0.03, "#8a9094"), sign(2.6, 1.46, 1.2, 0.2, "#26292e", "タイヤ", "#f4c818");
+          R(6.35, 0, 0.95, 1.78, "#d8302a"), V(6.42, 0.72, 0.68, 0.98, "#f6fafc", "#cfe0ea"), rep(3, (r) => rep(7, (i) => R(6.45 + i * 0.092, 0.78 + r * 0.31, 0.07, 0.21, any(["#2f6fc4", "#c9302a", "#2f8a4c", "#e9b52c", "#f1f1ee", "#6a3a1e"])))), R(6.5, 0.2, 0.5, 0.16, "#26292e");
+        },
+        back: () => {
+          V(0, 0, 7.4, 2.6, "#f0f1ef", "#dfe2e0");
+          R(0.3, 0.2, 2.6, 1.9, "#b9bfc3"), rep(4, (r) => { for (let q = 0.36; q < 2.8; q += 0.19) R(q, 0.26 + r * 0.46, 0.15, 0.3, any(["#1f5fae", "#c9302a", "#e9b52c", "#26292e", "#e9ecee", "#2f8a4c"])), R(q + 0.02, 0.36 + r * 0.46, 0.11, 0.08, "#fff"); });
+          sign(3.4, 2.05, 2.2, 0.34, "#c8302a", "受付");
+          person(4.0, 0.06, 1.5, "#d8462a", "", { sit: 1, hat: "#26324a" });
+          V(3.2, 0, 2.8, 0.96, "#eceeec", "#c4c8c7"), R(3.15, 0.96, 2.9, 0.05, "#3a3f44"), R(4.8, 1.01, 0.42, 0.3, "#2b2f34");
+          screen(6.2, 1.35, 0.95, 0.56, "#6ab0e0", "#2f6a4a");
+        },
+        left: () => (V(0, 0, 4.4, 2.6, "#eceeec", "#d8dbd9"), poster(0.8, 1.1, 0.8, 1.1, "#1f6fb4", "#fff", "料金表"), R(2.4, 0, 0.95, 2.05, "#8a9094")),
+        right: () => (V(0, 0, 4.4, 2.6, "#eceeec", "#d8dbd9"), R(1.2, 0.6, 2.2, 1.4, "#c4c8c7"), rep(3, (r) => { for (let q = 1.26; q < 3.3; q += 0.16) R(q, 0.66 + r * 0.44, 0.12, 0.3, any(["#1f5fae", "#c9302a", "#e9b52c", "#26292e", "#e9ecee"])); })),
+      },
+      koban: {
+        glass: () => (poster(1.52, 1.5, 0.5, 0.7, "#fbfaf4", "#1f4f9a", "防犯"), poster(3.35, 1.5, 0.5, 0.7, "#f4d022", "#26292e", "交通安全"), paper(0.34, 1.4, 0.32, 0.22), text(0.37, 1.42, 0.26, 0.17, 3)),
+        front: () => {
+          person(2.7, 0.08, 1.36, "#1f2c4a", "", { sit: 1, hat: "#1a2440" });
+          V(1.75, 0, 1.9, 0.72, "#a4abb0", "#7f878c"), R(1.7, 0.72, 2.0, 0.05, "#c4cacd"), R(1.9, 0.77, 0.34, 0.24, "#2b2f34"), R(3.1, 0.77, 0.4, 0.03, "#fbfbf9"), R(2.4, 0.77, 0.05, 0.16, "#26292e");
+        },
+        back: () => {
+          V(0, 0, 4, 2.6, "#eef0ee", "#d9dcda");
+          R(1.6, 1.1, 1.3, 1.0, "#5d6468"), R(1.64, 1.14, 1.22, 0.92, "#dfe8cf"), rep(16, () => (rnd() < 0.5 ? R(1.64, 1.14 + rnd() * 0.9, 1.22, 0.012 + rnd() * 0.02, any(["#f4f1e2", "#e8b44a"])) : R(1.64 + rnd() * 1.2, 1.14, 0.01 + rnd() * 0.02, 0.92, any(["#f4f1e2", "#e8b44a", "#8fc0e0"])))); // 地図
+          clock(3.35, 2.2), R(3.05, 0, 0.75, 1.95, "#a9aeb2"), R(3.1, 0, 0.65, 1.9, "#c9ced1"), R(0.3, 0, 0.9, 1.75, "#9aa2a7"), R(0.74, 0, 0.02, 1.75, "#5d6468");
+        },
+        left: () => (V(0, 0, 3.2, 2.6, "#eef0ee", "#d3d7d5"), R(0.8, 0, 1.4, 1.7, "#9aa2a7"), lines(0.8, 0, 1.4, 1.7, 4, "#5d6468"), R(1.49, 0, 0.02, 1.7, "#5d6468")),
+        right: () => (V(0, 0, 3.2, 2.6, "#eef0ee", "#d3d7d5"), R(0.8, 1.1, 1.5, 0.9, "#ffffff"), text(0.9, 1.2, 1.3, 0.7, 6, "#4a5a7a")),
+      },
+    };
+    Object.keys(STORE).forEach((k, i) => {
+      const s = STORE[k], a = ART[k], [x, y, w] = s.px;
+      let t = y;
+      seed(9001 + i * 1000);
+      area(x, t, w, 352, s.W, s.G, a.glass), (t += 352);
+      area(x, t, w, 256, s.W, s.f[0], a.front), (t += 256);
+      if (s.m) area(x, t, w, 256, s.W, s.m[0], a.mid), (t += 256);
+      area(x, t, w, 384, s.W, s.C, a.back), (t += 384);
+      area(x, t, w / 2, 384, s.D, s.C, a.left);
+      area(x + w / 2, t, w / 2, 384, s.D, s.C, a.right);
+    });
+    storeTex = new THREE.CanvasTexture(cv);
+    storeTex.encoding = THREE.sRGBEncoding;
+    storeTex.premultiplyAlpha = true;
+    storeTex.anisotropy = 8;
+    return storeTex;
+  }
+  // ガラスの正面の材質(店の種類ごと。プログラムは1つ)。面の uv は m で、横 = 店の左のはしから、縦 = 床から
+  const storeMats = {};
+  function storeMat(kind) {
+    if (storeMats[kind]) return storeMats[kind];
+    const THREE = T(), s = STORE[kind], V4 = (...a) => ({ value: new THREE.Vector4(...a) });
+    if (!facU.uRefC.value) facU.uRefC.value = new THREE.Vector4();
+    const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.05, metalness: 0 });
+    m.userData.noPv = true;
+    const own = { uA: V4(...s.px, s.R), uB: V4(s.W, s.G, s.C, s.D), uC: V4(s.f[0], s.f[1], s.m ? s.m[0] : 0, s.m ? s.m[1] : 0), uD: V4(s.m ? s.m[2] : 0, s.m ? s.m[3] : 0, s.b[0], s.b[1]), uE: V4(...s.l, s.atm) };
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, own, { uSheet: { value: storeSheet() }, uWin: kitU.uWin, uRefC: facU.uRefC, uAmb: facU.uAmb });
+      sh.vertexShader = "varying vec3 vSw;\nvarying vec3 vSn;\nvarying vec2 vSt;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n vSw = (modelMatrix * vec4(transformed, 1.0)).xyz;\n vSn = normalize(mat3(modelMatrix) * objectNormal);\n vSt = uv;");
+      sh.fragmentShader =
+        REF_GLSL +
+        `varying vec3 vSw;
+    varying vec3 vSn;
+    varying vec2 vSt;
+    uniform sampler2D uSheet;
+    uniform vec4 uA, uB, uC, uD, uE; // 絵の [左, 上, 幅](px)と店の幅(m) / 絵の幅・ガラスの上・天井・奥行き(m) / 手前の絵の高さ・距離, 中ほどの絵の高さ・距離 / 2つ目の棚の距離・くり返しの幅, 昼・夜の明るさ / 天井の灯り, ATM
+    uniform float uWin;
+    uniform float uAmb;
+    // 絵の1段(上のはし top・高さ h px)の中の、横 q.x・下から q.y(0〜1)の所
+    vec4 stPic(float top, float h, vec2 q, float w0, float w1, float lod) {
+      float m = 0.6 * exp2(lod) * 4096.0 / float(textureSize(uSheet, 0).x);
+      vec2 p = vec2(uA.x + clamp(mix(w0, w1, q.x) * uA.z, w0 * uA.z + m, w1 * uA.z - m), uA.y + top + h - clamp(q.y * h, m, h - m));
+      return textureLod(uSheet, vec2(p.x / 4096.0, 1.0 - p.y / 3072.0), lod);
+    }
+    // 天井: 板の目地と、細長い灯り
+    vec3 stCeil(vec2 h, float px) {
+      vec2 g = abs(fract(h / 0.6) - 0.5) * 0.6, l = vec2(abs(fract(h.x / uE.y) - 0.5) * uE.y - uE.y * uE.z, abs(fract(h.y / uE.x) - 0.5) * uE.x - 0.075);
+      float e = 0.01 + px * 0.6, on = (1.0 - smoothstep(-e, e, l.x)) * (1.0 - smoothstep(-e, e, l.y)) * min(1.0, 0.15 / (0.15 + px * 0.5));
+      return vec3(0.6, 0.61, 0.61) * (1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.006 + px, min(g.x, g.y))) * min(1.0, 0.012 / (px + 0.004))) * (0.75 + 0.35 * exp(-3.0 * max(l.y, 0.0))) + vec3(5.2, 5.4, 5.6) * on;
+    }
+` +
+        sh.fragmentShader
+          .replace("#include <envmap_physical_pars_fragment>", refChunk("vSw", "vSn"))
+          .replace(
+            "#include <color_fragment>",
+            `#include <color_fragment>
+        vec3 sIn, sV = vSw - cameraPosition;
+        float sD = length(sV);
+        sV /= sD;
+        {
+          float ang = length(fwidth(sV)) * 0.7, ds = dot(sV, vec3(vSn.z, 0.0, -vSn.x)), dn = max(-dot(sV, vSn), 0.03), dy = sV.y;
+          vec2 p = vSt;
+          float W = uB.x, C = uB.z, D = uB.w, sc = float(textureSize(uSheet, 0).x) / 4096.0, dens = uA.z * sc / W, back = uD.x > 0.0 ? 864.0 : 608.0;
+          vec4 gl = textureGrad(uSheet, vec2((uA.x + fract(p.x / W) * uA.z) / 4096.0, 1.0 - (uA.y + 352.0 - clamp(p.y / uB.y, 0.004, 0.996) * 352.0) / 3072.0), dFdx(p) * vec2(uA.z / W / 4096.0, 352.0 / uB.y / 3072.0), dFdy(p) * vec2(uA.z / W / 4096.0, 352.0 / uB.y / 3072.0));
+          float tb = D / dn, ts = (ds > 0.0 ? uA.w - p.x : p.x) / max(abs(ds), 1e-4), tv = (dy > 0.0 ? C - p.y : p.y) / max(abs(dy), 1e-4), t = min(tb, min(ts, tv));
+          vec3 h = vec3(p + vec2(ds, dy) * t, dn * t); // 当たった所: 横・高さ・奥行き(m)
+          float px = ang * (sD + t) / max(dn, 0.35), lod = clamp(log2(px * dens), 0.0, 4.5), nt = clamp(uWin, 0.0, 1.0);
+          vec3 a;
+          if (t == tb) a = stPic(back, 384.0, vec2(fract(h.x / W), h.y / C), 0.0, 1.0, lod).rgb;
+          else if (t == ts) a = (ds > 0.0 ? stPic(back + 384.0, 384.0, vec2(1.0 - h.z / D, h.y / C), 0.5, 1.0, lod) : stPic(back + 384.0, 384.0, vec2(h.z / D, h.y / C), 0.0, 0.5, lod)).rgb * 0.88;
+          else if (dy > 0.0) a = stCeil(h.xz, px);
+          else {
+            // 床: みがいた白いタイル。天井の灯りと奥の棚が、うっすら映る
+            vec2 g = abs(fract(h.xz / 0.6) - 0.5) * 0.6;
+            a = vec3(0.6, 0.6, 0.57) * (1.0 - 0.25 * (1.0 - smoothstep(0.0, 0.005 + px, min(g.x, g.y))) * min(1.0, 0.01 / (px + 0.004)));
+            vec2 r = h.xz + vec2(ds, dn) * C / max(abs(dy), 1e-3);
+            float f = 0.1 + 0.5 * pow(1.0 - abs(dy), 4.0);
+            vec3 b = r.y < D ? min(stCeil(vec2(r.x, r.y), px + 0.12), vec3(3.0)) : stPic(back, 384.0, vec2(fract((h.x + ds * (D - h.z) / dn) / W), clamp((D - h.z) / dn * abs(dy) / C, 0.0, 1.0)), 0.0, 1.0, min(lod + 2.0, 5.0)).rgb;
+            a = mix(a, b, f);
+          }
+          a *= 0.62 + 0.38 * exp(-0.16 * h.z);
+          float lit = mix(uD.z, uD.w, nt), atm = mix(uD.z, 0.42, nt); // 閉まったあとも、ATM の所だけは明るい
+          a *= h.x < uE.w && h.z < uC.y + 0.05 ? atm : lit;
+          // 手前に立つ物: 奥から、2つ目の棚・1つ目の棚・窓ぎわ
+          for (int i = 0; i < 3; i++) {
+            float z = i == 0 ? uD.x : i == 1 ? uC.w : uC.y, H = i == 2 ? uC.x : uC.z, tz = z / dn;
+            if (z <= 0.0 || tz >= t) continue;
+            vec2 k = p + vec2(ds, dy) * tz;
+            if (k.y >= H) continue;
+            float lz = clamp(log2(ang * (sD + tz) / max(dn, 0.35) * dens), 0.0, 4.5);
+            vec4 q = stPic(i == 2 ? 352.0 : 608.0, 256.0, vec2(i == 0 ? fract((k.x + 2.0) / uD.y) * uD.y / W : fract(k.x / W), k.y / H), 0.0, 1.0, lz);
+            float br = i == 2 && k.x < uE.w ? atm : lit;
+            // 床に近い所は、少し暗く。窓ぎわの物には、昼は外の光も当たる
+            a = a * (1.0 - q.a) + q.rgb * (0.7 + 0.3 * smoothstep(0.0, 1.1, k.y)) * (0.62 + 0.38 * exp(-0.16 * z)) * (br + (i == 2 ? 0.16 * (1.0 - nt) : 0.0));
+          }
+          sIn = a * vec3(0.93, 0.97, 0.95) * (1.0 - gl.a) + gl.rgb * lit * nt * 0.35;
+          diffuseColor.rgb = gl.rgb * 0.62 + vec3(0.012) * (1.0 - gl.a);
+        }`
+          )
+          .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\n refOn = 1.0;")
+          .replace("#include <lights_physical_fragment>", "#include <lights_physical_fragment>\n material.specularColor = vec3(0.075);")
+          .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n totalEmissiveRadiance += sIn;")
+          .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
+    };
+    m.customProgramCacheKey = () => "store1";
+    return (storeMats[kind] = m);
   }
   // 写真のない実物の建物の外壁(0=戸建て 1=マンション 2=オフィス)。昼は窓が光らず、夜は一部の窓が光る
   function facadeMats(tex) {
@@ -1641,27 +2108,8 @@ const City = (() => {
       w.fillStyle = o.frame || "#c9c9c4";
       w.fillRect(x - 2.5, y - 2.5, ww + 5, hh + 5);
       glass(w, x, y, ww, hh, o.top || "#93a8ba", o.bot || "#2f3d4b");
-      // カーテン(左右)やブラインド
+      // 窓の中(カーテン・ブラインド・部屋)は、ガラスごしに見えるように、画面の側で描く(facMat の facIn)
       const sd = x * 7 + y * 13;
-      if (o.blind) {
-        if (hash(sd) < 0.6) {
-          const bh = hh * (0.3 + hash(sd + 1) * 0.6);
-          w.fillStyle = "rgba(236,234,226,0.9)";
-          w.fillRect(x, y, ww, bh);
-          w.fillStyle = "rgba(0,0,0,0.12)";
-          for (let q = y; q < y + bh; q += 1.6) w.fillRect(x, q, ww, 0.5);
-          if (mask) (mask.fillStyle = "#000"), mask.fillRect(x, y, ww, bh);
-        }
-      } else if (hash(sd) < 0.75) {
-        const cw = ww * (0.14 + hash(sd + 2) * 0.22), col = ["rgba(240,236,226,0.92)", "rgba(226,214,196,0.92)", "rgba(206,218,226,0.92)", "rgba(232,222,226,0.92)"][Math.floor(hash(sd + 3) * 4)];
-        for (const cx of hash(sd + 4) < 0.5 ? [x, x + ww - cw] : [x]) {
-          w.fillStyle = col;
-          w.fillRect(cx, y, cw, hh);
-          w.fillStyle = "rgba(0,0,0,0.1)";
-          for (let q = cx + 1; q < cx + cw; q += 2.2) w.fillRect(q, y, 0.5, hh);
-          if (mask) (mask.fillStyle = "#000"), mask.fillRect(cx, y, cw, hh);
-        }
-      }
       // ガラスの上と左の影(窓が壁より奥にあるように見せる)
       let gr = w.createLinearGradient(0, y, 0, y + 7);
       gr.addColorStop(0, "rgba(0,0,0,0.5)");
@@ -1978,14 +2426,7 @@ const City = (() => {
           w.fillStyle = "#c9ccd0";
           w.fillRect(0, fy + 98, S, 30);
           for (let x = 30; x < S; x += 64) {
-            // ブラインド(窓ごとに下ろし具合が違う)と、たての方立て・その影
-            if (hash(x * 3 + fy) < 0.7) {
-              const bh = 20 + hash(x + fy * 7) * 70;
-              w.fillStyle = "rgba(232,232,226,0.55)";
-              w.fillRect(x - 28, fy + 2, 60, bh);
-              w.fillStyle = "rgba(0,0,0,0.08)";
-              for (let q = fy + 2; q < fy + 2 + bh; q += 1.8) w.fillRect(x - 28, q, 60, 0.5);
-            }
+            // たての方立てと、その影
             w.fillStyle = "#4d565f";
             w.fillRect(x, fy, 4, 98);
             w.fillStyle = "rgba(255,255,255,0.35)";
@@ -2012,11 +2453,6 @@ const City = (() => {
         for (const fy of [0, 128]) {
           glass(w, 10, fy + 10, 236, 104, "#a6bccd", "#2e3d4c");
           for (const x of [10, 70, 128, 186]) lit(g, x, fy + 12, 56, 100, x * 5 + fy);
-          // カーテンと、室内の影
-          for (let q = 0; q < 4; q++) {
-            const x = 12 + q * 59;
-            if (hash(q * 7 + fy) < 0.6) (w.fillStyle = ["rgba(236,232,222,0.85)", "rgba(210,216,222,0.85)", "rgba(226,214,200,0.85)"][Math.floor(hash(q + fy * 3) * 3)]), w.fillRect(x, fy + 10, 10 + hash(q * 13 + fy) * 18, 104);
-          }
           w.fillStyle = "#3a3e44";
           for (const x of [68, 127, 186]) w.fillRect(x, fy + 10, 2.2, 104); // サッシ
           let sh = w.createLinearGradient(0, fy + 10, 0, fy + 24);
@@ -2501,7 +2937,7 @@ const City = (() => {
   }
   // 外壁の材質: 1階には専用の絵(入口・店)を貼り、窓ガラスには空を映す(見る角度が浅いほど強く映る)
   // uAmb: 壁と部品が、まわりの景色(映り込みの絵)から受ける光の割合。空からの光(lights.hemi)と同じ物を2回数えていて、日かげの壁が明るすぎた分を減らす
-  const facU = { uZen: { value: null }, uHor: { value: null }, uRefl: { value: 1 }, uAmb: { value: 0.4 } };
+  const facU = { uZen: { value: null }, uHor: { value: null }, uRefl: { value: 1 }, uAmb: { value: 0.4 }, uRefC: { value: null } };
   // 写真の街(PV)と共有する値: 使っている写真3枚の、撮った場所と向き(p: 世界の座標)・距離の絵(d)・小さくぼかした写真(s)・重み(k)
   // on>0 のコマだけ、建物の細部を写真に合わせる(写真がしっかり貼れる壁の細部は消し、壁の色を写真の色に寄せる)。on は写真全体の出具合
   const pvU = { on: { value: 0 }, m: { value: 0.0026 }, p: [{ value: null }, { value: null }, { value: null }], d: [{ value: null }, { value: null }, { value: null }], s: [{ value: null }, { value: null }, { value: null }], k: { value: null } };
@@ -2689,15 +3125,33 @@ const City = (() => {
       f = f * f * (3.0 - 2.0 * f);
       return mix(mix(fHash(i), fHash(i + vec2(1.0, 0.0)), f.x), mix(fHash(i + vec2(0.0, 1.0)), fHash(i + vec2(1.0, 1.0)), f.x), f.y);
     }`;
+  // 窓に映る景色の場所合わせ。映り込みの絵は、道の上の1か所(uRefC)から見まわして撮ってある。そのまま使うと、無限に遠い景色として映るので、
+  // 走ると、向かいの家が窓の中をすべって見え、絵を撮り直すたび(約0.2秒ごと)に跳んでいた。
+  // 映る向きの線が、道の向かいの家並み(壁と平行な面。撮った場所までの約2倍の遠さ)か地面に当たる所を求めて、撮った場所からそこを見る向きに直す
+  const REF_GLSL = `
+    uniform vec4 uRefC;
+    float refOn = 0.0;
+    vec3 refFix(vec3 R, vec3 P, vec3 N) {
+      vec3 c = uRefC.xyz - P;
+      float t = min(clamp(dot(c, N) * 2.0, 7.0, 90.0) / max(dot(R, N), 0.05), 170.0);
+      if (R.y < 0.0) t = min(t, max(P.y - uRefC.y + 2.3, 0.2) / -R.y);
+      return normalize(R * t - c);
+    }
+`;
+  function refChunk(P, N) {
+    const a = "vec4 envMapColor = textureCubeUV( envMap, reflectVec, roughness );", c = T().ShaderChunk.envmap_physical_pars_fragment;
+    return c.replace(a, `if (refOn > 0.5 && uRefC.w > 0.5) reflectVec = refFix(reflectVec, ${P}, ${N});\n ` + a);
+  }
   function facMat(m) {
     const THREE = T(), f = m.userData.fac;
     if (!facU.uZen.value) (facU.uZen.value = new THREE.Color(0x3f7fd0)), (facU.uHor.value = new THREE.Color(0xd6e4f0));
+    if (!facU.uRefC.value) facU.uRefC.value = new THREE.Vector4();
     pvUinit();
     popMat(m);
     const pop = m.onBeforeCompile;
     m.onBeforeCompile = (sh) => {
       pop(sh);
-      Object.assign(sh.uniforms, { uMask: { value: f.mask }, uGround: { value: f.ground }, uGMask: { value: f.gmask }, uGk: { value: f.fw / f.gw }, uFw: { value: f.fw }, uSt: { value: f.st }, uCell: { value: new THREE.Vector2(...f.cell) }, uZen: facU.uZen, uHor: facU.uHor, uRefl: facU.uRefl, uAmb: facU.uAmb, uWear: { value: wearTex() }, uFlr: { value: f.fh / 2 }, uWs: { value: f.wins }, uWg: { value: f.wing } }, pvUniforms());
+      Object.assign(sh.uniforms, { uMask: { value: f.mask }, uGround: { value: f.ground }, uGMask: { value: f.gmask }, uGk: { value: f.fw / f.gw }, uFw: { value: f.fw }, uSt: { value: f.st }, uCell: { value: new THREE.Vector2(...f.cell) }, uZen: facU.uZen, uHor: facU.uHor, uRefl: facU.uRefl, uRefC: facU.uRefC, uAmb: facU.uAmb, uWear: { value: wearTex() }, uFlr: { value: f.fh / 2 }, uWs: { value: f.wins }, uWg: { value: f.wing } }, pvUniforms());
       sh.vertexShader =
         "attribute float wtp;\nvarying float vWt;\nvarying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBhV;\nvarying vec4 vTone;\n" +
         PV_GLSL +
@@ -2721,6 +3175,7 @@ const City = (() => {
         "varying float vWt;\nuniform float uFlr;\nuniform vec4 uWs[3];\nuniform vec4 uWg[4];\nvarying float vFh;\nvarying float vWall;\nvarying vec3 vFw;\nvarying vec3 vFn;\nvarying float vBhV;\n#define vBh (floor(vBhV * 256.0 + 0.5) / 256.0)\nvarying vec4 vTone;\nuniform sampler2D uMask;\nuniform sampler2D uGround;\nuniform sampler2D uGMask;\nuniform float uGk;\nuniform float uFw;\nuniform float uSt;\nuniform vec2 uCell;\nuniform float uRefl;\nuniform float uAmb;\nuniform vec3 uZen;\nuniform vec3 uHor;\n" +
         LINE_GLSL +
         WEAR_GLSL +
+        REF_GLSL +
         `
     // 窓台のはしの下の雨だれ。e: 窓台のはしからの横のずれ、d: 窓台から下へ(m)、id: 窓のはしごとの番号
     float wearSill(float e, float d, float id, vec2 gx, vec2 gy) {
@@ -2800,25 +3255,159 @@ const City = (() => {
       float fold = 1.0 + fine * (0.2 * sin(p.x * 44.0 + 1.8 * sin(p.x * 9.0 + r * 40.0)) + 0.08 * sin(p.x * 97.0 + r * 90.0));
       return mix(vec3(0.62, 0.55, 0.46), vec3(0.55, 0.6, 0.56), step(0.72, fract(r * 91.3))) * fold * (0.7 + 0.55 * p.y / H);
     }
-    // カーテンを開けた部屋: 壁・天井の丸い照明・床・棚・額
+    // 箱の形の部屋: 目からの線が、壁・天井・床・棚・額のどこに当たるか。q: 当たった所(横・高さ・奥行き)、up: 天井なら 1
+    vec3 facBox(vec2 p, vec3 R, vec3 d, float r, float fine, out vec3 q, out float up) {
+      float tb = R.z / d.z, ts = (d.x > 0.0 ? R.x - p.x : p.x) / max(abs(d.x), 1e-4), tv = (d.y > 0.0 ? R.y - p.y : p.y) / max(abs(d.y), 1e-4), t = min(tb, min(ts, tv));
+      q = vec3(p + d.xy * t, d.z * t);
+      up = 0.0;
+      if (t == tv) { up = d.y > 0.0 ? 1.0 : 0.0; return d.y > 0.0 ? vec3(0.78) : vec3(0.36, 0.23, 0.14); }
+      vec3 c = mix(vec3(0.78, 0.74, 0.66), vec3(0.6, 0.66, 0.62), step(0.8, fract(r * 5.3)));
+      float u = (t == tb ? q.x : q.z + 9.0) / 1.3 + r * 3.0, a = fract(u), b = fHash(vec2(floor(u), floor(r * 777.0)));
+      if (b < 0.5 && a > 0.1 && a < 0.9 && q.y < 1.0 + b * 1.8) {
+        vec2 g = vec2(u * 10.0, q.y * 3.3), e = floor(g);
+        c = mix(vec3(0.3, 0.24, 0.18), mix(vec3(0.16, 0.1, 0.06), 0.1 + 0.6 * vec3(fHash(e), fHash(e + 7.1), fHash(e + 13.7)), step(0.14, fract(g.y)) * step(0.1, fract(g.x))), fine);
+      } else if (b > 0.7 && a > 0.25 && a < 0.7 && abs(q.y - 1.55) < 0.24) c = vec3(0.2, 0.24, 0.3);
+      return c;
+    }
+    // 夜の、カーテンを開けた部屋: 天井の丸い照明がついている
     vec3 facRoom(vec2 p, vec3 R, vec3 d, float r, float px) {
-      float k = fract(r * 23.7);
+      float k = fract(r * 23.7), up;
       vec3 cur = facCur(p, R.y, r, px);
       if (k < 0.45) return cur;
-      float fine = smoothstep(0.07, 0.02, px), tb = R.z / d.z, ts = (d.x > 0.0 ? R.x - p.x : p.x) / max(abs(d.x), 1e-4), tv = (d.y > 0.0 ? R.y - p.y : p.y) / max(abs(d.y), 1e-4), t = min(tb, min(ts, tv));
-      vec3 q = vec3(p + d.xy * t, d.z * t), w = q - vec3(R.x * 0.5, R.y - 0.1, R.z * 0.4), c;
-      if (t == tv) c = d.y > 0.0 ? vec3(0.78) : vec3(0.36, 0.23, 0.14);
-      else {
-        c = mix(vec3(0.78, 0.74, 0.66), vec3(0.6, 0.66, 0.62), step(0.8, fract(r * 5.3)));
-        float u = (t == tb ? q.x : q.z + 9.0) / 1.3 + r * 3.0, a = fract(u), b = fHash(vec2(floor(u), floor(r * 777.0)));
-        if (b < 0.5 && a > 0.1 && a < 0.9 && q.y < 1.0 + b * 1.8) {
-          vec2 g = vec2(u * 10.0, q.y * 3.3), e = floor(g);
-          c = mix(vec3(0.3, 0.24, 0.18), mix(vec3(0.16, 0.1, 0.06), 0.1 + 0.6 * vec3(fHash(e), fHash(e + 7.1), fHash(e + 13.7)), step(0.14, fract(g.y)) * step(0.1, fract(g.x))), fine);
-        } else if (b > 0.7 && a > 0.25 && a < 0.7 && abs(q.y - 1.55) < 0.24) c = vec3(0.2, 0.24, 0.3);
-      }
+      vec3 q, c = facBox(p, R, d, r, smoothstep(0.07, 0.02, px), q, up), w = q - vec3(R.x * 0.5, R.y - 0.1, R.z * 0.4);
       c *= 0.3 + 1.4 / (1.0 + dot(w, w) * 0.55);
-      if (t == tv && d.y > 0.0) c += 5.0 * (1.0 - smoothstep(0.26, 0.32, length(w.xz)));
+      if (up > 0.5) c += 5.0 * (1.0 - smoothstep(0.26, 0.32, length(w.xz)));
       return k < 0.7 ? mix(c, cur, 0.6) : c; // レースのカーテンごし / 開いている
+    }
+    // ---- 昼と夕方の窓: ガラスごしに見える物の色(壁と同じ日の光・かげで照らされる)。その上に、空と向かいの家が映る ----
+    vec3 facLobby(vec2 p, vec3 R, vec3 d);
+    vec3 facLit = vec3(0.0), facTl = vec3(0.0); // 室内の照明の光 / ガラス1枚ごとの、わずかな傾き(映る景色が、ガラスごとに少しずれる)
+    float facOn = 0.0; // 夕方・夜に、明かりのついた窓(中は facRoom・facCur が描く)
+    float facF0 = 0.1, facRg = 0.05; // 正面から見たときに映る割合 / ざらつき(すりガラスは大きい)
+    vec3 facCloth(float k) {
+      return k < 0.2 ? vec3(0.46, 0.38, 0.28) : k < 0.36 ? vec3(0.33, 0.32, 0.3) : k < 0.5 ? vec3(0.17, 0.21, 0.26) : k < 0.62 ? vec3(0.25, 0.29, 0.21) : k < 0.72 ? vec3(0.21, 0.14, 0.1) : k < 0.86 ? vec3(0.5, 0.42, 0.34) : k < 0.93 ? vec3(0.08, 0.1, 0.15) : vec3(0.42, 0.24, 0.2);
+    }
+    // 布のひだ。w: ひだの幅(m)
+    float facFold(float x, float w, float r, float px) {
+      float a = x * 6.2831853 / w + 1.9 * sin(x * 2.3 / w + r * 60.0);
+      return 1.0 + smoothstep(0.8, 0.25, px / w) * (0.17 * sin(a) + 0.07 * sin(a * 2.3 + r * 90.0));
+    }
+    // その点が、どの窓のどこか。p: ガラスの左下からの位置(m)、s: ガラスの幅・高さ(m)、z: 部屋の床からの窓の高さ(m)。返す値: 窓ごとの番号(決まっていない窓は -1)
+    float facPane(vec2 tv, out vec2 p, out vec2 s, out float z) {
+      if (vFh < 3.2 && tv.y < 32.0) {
+        float gX = fract(tv.x * uGk) * uFw / uGk;
+        for (int i = 0; i < 4; i++) {
+          vec4 q = uWg[i];
+          if (q.x < -9.0) break;
+          if (gX > q.x - 0.06 && gX < q.y + 0.06 && vFh < q.w + 0.06) { p = vec2(gX - q.x, vFh - q.z - 0.1); s = vec2(q.y - q.x, q.w - q.z - 0.1); z = q.z + 0.1; return mod(floor(tv.x * uGk), 997.0) * 9.0 + float(i) + 400.0; }
+        }
+        p = vec2(gX, vFh); s = vec2(uFw / uGk, 2.6); z = 0.0;
+        return -1.0;
+      }
+      float h = fract(tv.y * 2.0) * uFlr, fl = floor(tv.y * 2.0), x = fract(tv.x) * uFw, id = mod(floor(tv.x), 997.0) * 17.0 + fl * 5.0;
+      if (uSt > 2.5 && uSt < 3.5) {
+        float g = step(3.6, x); // タワーマンション: 1階ぶん7.2m に、大きな窓が2つ
+        p = vec2(x - 0.281 - g * 3.319, h - 0.33); s = vec2(3.319, 2.44); z = 0.1;
+        return id + g;
+      }
+      for (int i = 0; i < 3; i++) {
+        vec4 q = uWs[i];
+        if (q.x < -9.0) break;
+        if (x > q.x - 0.06 && x < q.y + 0.06) { p = vec2(x - q.x, h - q.z - 0.1); s = vec2(q.y - q.x, q.w - q.z - 0.1); z = q.z + 0.1; return id + float(i); }
+      }
+      p = vec2(x, h); s = vec2(uFw, uFlr); z = 0.0;
+      return -1.0;
+    }
+    vec3 facIn(vec2 tv, vec3 d, float px) {
+      float bn = floor(vBh * 256.0 + 0.5), fine = smoothstep(0.07, 0.02, px), e = max(px, 0.004), up;
+      vec3 q, c;
+      if (uSt > 1.5 && uSt < 2.5) {
+        // オフィスのガラスの壁: 1.5m ごとのガラス。上のほう(天井裏)と階のさかいは、中の見えない板ガラス
+        float X = (floor(tv.x) * 6.0 + fract(tv.x) * 6.0) + 0.75, h = fract(tv.y * 2.0) * 4.0, fl = floor(tv.y * 2.0), g = floor(X / 1.5), rm = floor(X / 6.0);
+        float r = fHash(vec2(g + fl * 31.0, bn + 5.0)), r1 = fHash(vec2(rm * 3.0 + fl * 17.0, bn + 9.0)), k = fract(bn * 0.7548777);
+        vec3 tint = k < 0.4 ? vec3(0.6, 0.67, 0.64) : k < 0.65 ? vec3(0.32, 0.41, 0.48) : k < 0.85 ? vec3(0.36, 0.38, 0.39) : vec3(0.45, 0.38, 0.31);
+        facF0 = k < 0.4 ? 0.13 : k < 0.65 ? 0.3 : 0.2;
+        facTl = vec3((r - 0.5) * 0.011, (fract(r * 37.1) - 0.5) * 0.009, 0.0);
+        if (h < 0.94) { facF0 *= 0.8; return k < 0.4 ? vec3(0.42, 0.44, 0.45) : tint * 0.3; }
+        if (h > 3.12) return tint * 0.16;
+        c = facBox(vec2(fract(X / 6.0) * 6.0, h - 0.1), vec3(6.0, 3.02, 7.5), d, r1, fine, q, up);
+        c *= 0.42 / (1.0 + q.z * q.z * 0.35);
+        if (r1 > (uRefl < 0.9 ? 0.5 : 0.3)) {
+          // 天井の、細長い照明の列。昼も、ついている階が多い
+          vec2 l = abs(vec2(fract(q.x / 2.0) - 0.5, fract(q.z / 1.9) - 0.5)) * vec2(2.0, 1.9);
+          float w = px + 0.01;
+          facLit = c * 0.35 + (up > 0.5 ? vec3(0.95, 1.0, 1.0) * 1.1 * (1.0 - smoothstep(0.62, 0.62 + w, l.x)) * (1.0 - smoothstep(0.11, 0.11 + w, l.y)) + 0.07 : vec3(0.02));
+        }
+        // ブラインド: 窓ごとに下ろし方が違う
+        float yb = r < 0.34 ? 9.0 : r < 0.76 ? 3.12 - 2.2 * fract(r * 19.7) : 0.0, b = smoothstep(yb - e, yb + e, h);
+        c = mix(c, vec3(0.5, 0.5, 0.48) * (1.0 - 0.3 * fine * smoothstep(0.55, 0.95, fract(h / 0.035))) * (0.75 + 0.25 * smoothstep(3.12, 2.7, h)), b);
+        facLit *= (1.0 - b) * tint;
+        return c * tint;
+      }
+      vec2 p, s;
+      float z, n = facPane(tv, p, s, z), r = fHash(vec2(n * 1.37 + 2.0, bn + 17.0)), k = fract(r * 23.7), r2 = fract(r * 71.9), r3 = fract(r * 157.3);
+      vec3 tint = vec3(0.76, 0.8, 0.785);
+      if (n < -0.5) {
+        // 入口の広間・玄関の小窓など
+        facF0 = 0.1;
+        facLit = 0.05 * facLobby(p, vec3(max(s.x, 3.0), 2.75, 4.6), d);
+        return vec3(0.03, 0.033, 0.034);
+      }
+      bool shop = uSt > 3.5 && uSt < 4.5, home = !shop && s.x > 1.2;
+      facTl = vec3((fract(r * 13.1) - 0.5) * 0.012 + (floor(p.x / s.x * 2.0) - 0.5) * 0.008 * (r2 - 0.5) + (p.x / s.x - 0.5) * 0.007, (r3 - 0.5) * 0.010 + (p.y / s.y - 0.5) * 0.006, 0.0);
+      vec3 room = facBox(vec2(p.x + 0.7, clamp(p.y + z, 0.02, 2.5)), vec3(s.x + 1.4, 2.55, 3.2 + r3 * 1.6), d, r, fine, q, up) * (0.4 / (1.0 + q.z * q.z * 0.55));
+      vec3 cl = facCloth(r3) * 0.85, lace = vec3(0.43, 0.437, 0.43) * facFold(p.x, 0.075, r, px);
+      float sd = min(p.x, s.x - p.x), wav = 0.012 * sin(p.y * 4.0 + r * 30.0);
+      c = room;
+      if (shop) {
+        if (r2 > 0.45) facLit = room * 0.45 + (up > 0.5 ? 0.9 * step(abs(fract(q.x / 1.7) - 0.5), 0.3) * step(abs(fract(q.z / 1.6) - 0.5), 0.06) : 0.0);
+        if (k < 0.42) {
+          float yb = s.y * (1.0 - (0.3 + 0.75 * r2)), b = smoothstep(yb - e, yb + e, p.y);
+          c = mix(c, vec3(0.55, 0.545, 0.52) * (1.0 - 0.3 * fine * smoothstep(0.5, 0.95, fract(p.y / 0.028))), b);
+          facLit *= 1.0 - b;
+        } else if (k < 0.56) { c = vec3(0.5, 0.53, 0.53) * (0.9 + 0.12 * fNoise(p * 3.0 + n)); facRg = 0.2; facF0 = 0.07; facLit *= 0.12; } // くもりガラスのシート
+        else if (k < 0.7) c = cl * facFold(p.x, 0.12, r, px), facLit *= 0.0;
+        else if (k < 0.8) { // 窓ぎわに積んだ箱
+          vec2 g = vec2(p.x / 0.42 + 0.5 * floor(p.y / 0.31), p.y / 0.31);
+          if (p.y < s.y * (0.35 + 0.4 * fHash(vec2(floor(p.x / 0.42), n)))) c = vec3(0.36, 0.25, 0.15) * (0.75 + 0.4 * fHash(floor(g) + n)) * (1.0 - 0.35 * fine * (1.0 - smoothstep(0.0, 0.05, min(fract(g.x), fract(g.y))))), facLit *= 0.0;
+        }
+      } else if (!home) {
+        // 小さな窓・風呂や台所: 型板ガラス
+        c = vec3(0.33, 0.365, 0.36) * (0.88 + 0.2 * fNoise(p * 2.2 + n)) * (1.0 + 0.12 * fine * (fNoise(p * 55.0) - 0.5));
+        facRg = 0.22; facF0 = 0.07;
+      } else if (k < 0.44) {
+        // レースのカーテンを閉めて、厚いカーテンは両わきに寄せてある
+        c = mix(c, lace, 0.8);
+        float w = s.x * (0.07 + 0.09 * r2) + wav;
+        c = mix(c, cl * facFold(p.x, 0.085, r, px), 1.0 - smoothstep(w - e, w + e, r3 < 0.7 ? sd : p.x));
+      } else if (k < 0.6) {
+        // 厚いカーテンを閉めきっている(まん中の合わせ目)
+        c = cl * facFold(p.x, 0.13, r, px) * (1.0 - 0.45 * (1.0 - smoothstep(0.012, 0.03 + e, abs(p.x - s.x * 0.5 + wav))));
+      } else if (k < 0.8) {
+        // 半分だけ開いていて、奥の部屋が見える
+        float a = s.x * (0.25 + 0.4 * r2) + wav, w = s.x * 0.09 + wav, x = r3 < 0.5 ? p.x : s.x - p.x;
+        c = mix(c, lace, 0.8 * (1.0 - smoothstep(a - e, a + e, x)));
+        c = mix(c, cl * facFold(p.x, 0.085, r, px), 1.0 - smoothstep(w - e, w + e, sd));
+      } else if (k < 0.95 || uSt > 2.5 && uSt < 3.5) {
+        // ロールスクリーン・ブラインド
+        float yb = s.y * (1.0 - (0.35 + 0.7 * r2)), b = smoothstep(yb - e, yb + e, p.y);
+        c = mix(c, mix(vec3(0.58, 0.55, 0.49), cl * 1.2, step(0.6, r3)) * (1.0 - 0.25 * fine * step(r3, 0.4) * smoothstep(0.5, 0.95, fract(p.y / 0.028))), b);
+      } else {
+        // 障子
+        vec2 g = abs(fract(vec2(p.x / 0.215, p.y / 0.3)) - 0.5) * vec2(0.215, 0.3);
+        float l = max(smoothstep(0.1015 - e, 0.1015 + e, g.x), smoothstep(0.144 - e, 0.144 + e, g.y));
+        c = mix(vec3(0.52, 0.5, 0.45), vec3(0.24, 0.16, 0.1), l * mix(0.25, 1.0, fine));
+      }
+      // 窓の上と横の、奥まった所のかげ
+      c *= mix(0.5, 1.0, smoothstep(-0.02, 0.26, s.y - p.y)) * mix(0.72, 1.0, smoothstep(-0.02, 0.12, sd)) * tint;
+      facLit *= tint;
+      // 網戸: 引き違いの窓の、外がわの半分。細かい網で、中も映り込みもうすくなる
+      if (home && uSt < 2.5 && fract(r * 311.7) < 0.62) {
+        float x = fract(r * 611.3) < 0.5 ? p.x - s.x * 0.5 : s.x * 0.5 - p.x, o = smoothstep(-e, e, x);
+        c = mix(c, vec3(0.062, 0.066, 0.068), 0.42 * o);
+        facF0 *= 1.0 - 0.66 * o;
+      }
+      return c;
     }
     // マンションの入口の広間: 木の板の壁・石の床・天井に並ぶ照明
     vec3 facLobby(vec2 p, vec3 R, vec3 d) {
@@ -2859,6 +3448,7 @@ const City = (() => {
     }
 ` +
         sh.fragmentShader
+          .replace("#include <envmap_physical_pars_fragment>", refChunk("vFw", "vFn"))
           .replace(
             "#include <map_fragment>",
             `#include <map_fragment>
@@ -2921,14 +3511,19 @@ const City = (() => {
             "#include <emissivemap_fragment>",
             `#include <emissivemap_fragment>
         if (vUv.y < -50.0 || vUv.y > 96.0) totalEmissiveRadiance *= 0.0;
-        else if (vWall > 0.5 && vFh < 3.2 && vUv.y < 32.0) totalEmissiveRadiance = facGF * emissive.r * 0.9;
-        else {
+        else if (vWall > 0.5 && vFh < 3.2 && vUv.y < 32.0) (totalEmissiveRadiance = facGF * emissive.r * 0.9), (facOn = smoothstep(0.0, 0.02, max(facGF.r, facGF.g) * emissive.r));
+        else if (uSt > 1.5 && uSt < 2.5) {
+          // オフィス: 昼と同じ部屋(天井の照明の列・ブラインド)を、夜も見せる。前は、家の窓と同じ、黄色いカーテンだった
+          if (uRefl < 0.9 && facGlass > 0.02) facIn(vUv, facDr, facPx), (facLit *= facGlass);
+          totalEmissiveRadiance *= 0.0;
+        } else {
           // 窓の明かり: 窓ごと・建物ごとに、ついている/消えている・明るさ・色を変える
           vec2 wc = vec2(floor(fract(vUv.x) * uCell.x + uCell.y) + floor(vUv.x) * 7.0, floor(vUv.y * 2.0));
           float r = fHash(wc + vBh * 131.0);
           float on = step(0.4, r);
           float br = 0.5 + 0.75 * fract(r * 17.3);
           vec3 tint = mix(vec3(1.0, 0.8, 0.55), vec3(0.72, 0.82, 0.95), step(0.82, fract(r * 7.1)));
+          facOn = on * smoothstep(0.02, 0.2, totalEmissiveRadiance.r / max(emissive.r, 0.01)) * step(0.01, emissive.r);
           totalEmissiveRadiance *= on * br * tint;
           // 窓の中: カーテンのひだ・部屋・照明(遠くの小さな窓では、ならした明るさ)
           if (on > 0.5 && emissive.r > 0.01 && facPx < 0.25) totalEmissiveRadiance *= mix(facRoom(vec2(fract(vUv.x * uCell.x + uCell.y) * uFw / uCell.x, fract(vUv.y * 2.0) * 3.0), vec3(uFw / uCell.x, 2.6 + 0.4, 3.6), facDr, fract(r * 3.7 + vBh), facPx), vec3(0.62), smoothstep(0.12, 0.25, facPx));
@@ -2950,14 +3545,36 @@ const City = (() => {
         // 地面の近くは、はね返りの汚れで少し暗く
         if (vWall > 0.5 && vUv.y > -50.0) diffuseColor.rgb *= 0.8 + 0.2 * smoothstep(0.0, 1.6, vFh);
         if (vWall > 0.5 && vUv.y > -103.0 && facGlass < 0.98) diffuseColor.rgb = mix(facWear(diffuseColor.rgb, vUv, facWp, facGx, facGy), diffuseColor.rgb, facGlass);
-        roughnessFactor = mix(roughnessFactor, 0.05, facGlass);
-        metalnessFactor = mix(metalnessFactor, 0.92, facGlass);
-        // 夜(uRefl 0.45)は、暗いガラス。まわりの明かりが、うすく映る(前は、昼の空の色の絵が、街灯に照らされて水色に見えていた)
-        diffuseColor.rgb = uRefl < 0.9 ? mix(diffuseColor.rgb, vec3(0.2, 0.22, 0.25), facGlass * 0.97) : mix(diffuseColor.rgb, vec3(0.52, 0.6, 0.68), facGlass * 0.7);`
+        if (uRefl < 0.9) {
+          // 夜(uRefl 0.45)は、暗いガラス。まわりの明かりが、うすく映る(前は、昼の空の色の絵が、街灯に照らされて水色に見えていた)
+          roughnessFactor = mix(roughnessFactor, 0.05, facGlass);
+          metalnessFactor = mix(metalnessFactor, 0.92, facGlass);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.22, 0.25), facGlass * 0.97);
+          refOn = facGlass;
+        } else if (facGlass > 0.02) {
+          // 昼・夕方: 本物のガラス。正面からは中が見え、斜めから見るほど、空や向かいの家が強く映って、中は見えなくなる
+          vec3 gi = vUv.y < -50.0 ? diffuse * 0.5 : facIn(vUv, facDr, facPx);
+          float gt = (1.0 - facF0) * (1.0 - pow(1.0 - facDr.z, 5.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, gi * gt, facGlass);
+          facLit *= facGlass * gt;
+          roughnessFactor = mix(roughnessFactor, facRg, facGlass);
+          refOn = facGlass;
+        }`
+          )
+          .replace(
+            "#include <normal_fragment_maps>",
+            `#include <normal_fragment_maps>
+        if (refOn > 0.5) normal = normalize(normal + (viewMatrix * vec4(facT0 * facSg * facTl.x + vec3(0.0, facTl.y, 0.0), 0.0)).xyz);`
+          )
+          .replace(
+            "#include <lights_physical_fragment>",
+            `#include <lights_physical_fragment>
+        if (uRefl > 0.9) (material.specularColor = mix(material.specularColor, vec3(facF0), facGlass)), (material.diffuseColor *= 1.0 - 0.94 * facGlass * facOn);
+        totalEmissiveRadiance += facLit * (1.0 - facOn);`
           )
           .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "fac13";
+    m.customProgramCacheKey = () => "fac14";
     return m;
   }
   // ---------- 建物の細部の部品(窓枠・庇・室外機・手すり・階段など) ----------
@@ -3242,7 +3859,7 @@ const City = (() => {
     if (!popU.uG3.value) popU.uG3.value = new THREE.Vector4(0, 0, 0, 0);
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uPopT: popU.uPopT, uG3: popU.uG3, uShops: popU.uShops, uWin: kitU.uWin, uRefl: facU.uRefl, uAmb: facU.uAmb, uSign: { value: signSheet() }, uShop: { value: shopSheet() }, uWear: { value: wearTex() } }, pvUniforms());
+      Object.assign(sh.uniforms, { uPopT: popU.uPopT, uG3: popU.uG3, uShops: popU.uShops, uWin: kitU.uWin, uRefl: facU.uRefl, uRefC: facU.uRefC, uAmb: facU.uAmb, uSign: { value: signSheet() }, uShop: { value: shopSheet() }, uWear: { value: wearTex() } }, pvUniforms());
       sh.vertexShader =
         "attribute vec4 anc;\nattribute vec3 kofs;\nattribute float kfl;\nuniform float uPopT;\nuniform vec4 uG3;\nuniform vec3 uShops[16];\nvarying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nvarying vec4 vKd;\nvarying vec3 vKn;\n" +
         PV_GLSL +
@@ -3275,8 +3892,8 @@ const City = (() => {
         // 汚れ用: 部品の上のはしから下へ(m)・部品の高さ(m)・建物の足もとからの高さ(m)・建物ごとの番号(壁と同じ)
         vKd = vec4((1.0 - uv.y) * kSz.y - kofs.y, kSz.y, kp.y - anc.y, floor(fract(sin(dot(anc.xz, vec2(12.9898, 78.233))) * 43758.5453) * 256.0) / 256.0);
         vKn = kX * normal.x + kY * normal.y + kZ * normal.z;
-        // 文字の看板: 色の2つ目が1より大きい部品。1つ目=絵の番号、3つ目=0 横長の看板(正面に1枚) / 1 そで看板(両わきに、約1mごとの板を積む) / 2 入口の案内板(正面に、横長の札をならべる)
-        // vSg: 絵の中の横・縦の位置、番号、種類(1=そで看板、2以上=横長の看板で、横÷縦 + 1、-1=案内板、-20以下=店の正面)。看板でない部品・枠になる面は 0
+        // 文字の看板: 色の2つ目が1より大きい部品。1つ目=絵の番号、3つ目=0 横長の看板(正面に1枚) / 1 そで看板(両わきに、約1mごとの板を積む) / 2 入口の案内板(正面に、横長の札をならべる) / 3 マンションの館名板(正面に1枚。絵は shopSheet。1つ目=0〜1 のくじ)
+        // vSg: 絵の中の横・縦の位置、番号、種類(1=そで看板、2以上=横長の看板で、横÷縦 + 1、-1=案内板、-2=館名板、-20以下=店の正面)。看板でない部品・枠になる面は 0
         vSg = vec4(0.0);
         if (uv.x < -10.5) vSg = vec4(position.xy, 0.0, 0.0);
         else if (uv.x < -9.5) {
@@ -3285,7 +3902,9 @@ const City = (() => {
         } else if (instanceColor.y > 1.5) {
           vec3 kS = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
           vColor = vec3(0.085, 0.09, 0.1);
-          if (instanceColor.z > 1.5) {
+          if (instanceColor.z > 2.5) {
+            if (normal.z > 0.5) vSg = vec4(position.x + 0.5, position.y, instanceColor.x, -2.0);
+          } else if (instanceColor.z > 1.5) {
             if (normal.z > 0.5) vSg = vec4(position.x + 0.5, position.y * floor(kS.y / kS.x * 6.5 + 0.5), instanceColor.x, -1.0);
           } else if (instanceColor.z > 0.5) {
             if (abs(normal.x) > 0.5) vSg = vec4(normal.x > 0.0 ? 1.0 - position.z : position.z, position.y * max(1.0, floor(kS.y / 0.95 + 0.5)), instanceColor.x, 1.0);
@@ -3295,7 +3914,7 @@ const City = (() => {
         gl_Position = projectionMatrix * mvPosition;`
         );
       sh.fragmentShader =
-        "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nvarying vec4 vKd;\nvarying vec3 vKn;\nuniform sampler2D uSign;\nuniform sampler2D uShop;\nuniform float uWin;\nuniform float uRefl;\nuniform float uAmb;\n" +
+        REF_GLSL + "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nvarying vec4 vKd;\nvarying vec3 vKn;\nuniform sampler2D uSign;\nuniform sampler2D uShop;\nuniform float uWin;\nuniform float uRefl;\nuniform float uAmb;\n" +
         // 生け垣の葉に使う、なめらかなむら(3D の値ノイズ)。升の番号は 289 で回して、大きな座標でも乱数がくずれないようにする
         "float kH3(vec3 p) { p = mod(p, 289.0); return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }\n" +
         "float kVN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n" +
@@ -3346,6 +3965,7 @@ const City = (() => {
     // kitWear ここまで
 ` +
         sh.fragmentShader
+          .replace("#include <envmap_physical_pars_fragment>", refChunk("vKw", "vKn"))
           .replace(
             "#include <color_fragment>",
             `#include <color_fragment>
@@ -3392,6 +4012,11 @@ const City = (() => {
             // 昼は、外の明るさにくらべて暗い
             kIn += a * (warm ? vec3(1.0, 0.72, 0.44) : vec3(1.1, 1.13, 1.15)) * kGlass * mix(0.34, 0.8, clamp(uWin, 0.0, 1.0)) * open;
           }
+        } else if (vSg.w < -1.5) {
+          // マンションの館名板
+          float k = floor(clamp(vSg.z, 0.0, 0.999) * 16.0);
+          vec2 cs = vec2(0.0625, 1.0 / 48.0), q = clamp(vSg.xy, vec2(0.01, 0.03), vec2(0.99, 0.97));
+          diffuseColor.rgb = 0.9 * textureGrad(uShop, vec2(0.25 + (mod(k, 4.0) + q.x) * cs.x, 0.25 - (floor(k * 0.25) + 1.0 - q.y) * cs.y), kDx * cs, kDy * cs).rgb;
         } else if (vSg.w < -0.5) {
           // 入口の案内板: 横長の札をならべる
           float n = floor(vSg.y), k = floor(fract(floor(vSg.z * 255.0 + 0.5) * 0.6180340 + n * 0.7548777) * 35.99);
@@ -3460,19 +4085,28 @@ const City = (() => {
             "#include <metalnessmap_fragment>",
             `#include <metalnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.06, kGlass);
-        metalnessFactor = mix(metalnessFactor, 0.9 * uRefl, kGlass);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.62, 0.68) * (uRefl < 0.9 ? 0.4 : 1.0), kGlass * (uRefl < 0.9 ? 1.0 : 0.6)); // 夜は暗いガラス`
+        refOn = kGlass;
+        if (uRefl < 0.9) {
+          metalnessFactor = mix(metalnessFactor, 0.9 * uRefl, kGlass);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.62, 0.68) * 0.4, kGlass); // 夜は暗いガラス
+        } else if (vKf.x < -9.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02), kGlass); // 店の正面: 中は kIn。その上に、空と向かいの家が映る
+        else if (kGlass > 0.0) (diffuseColor.rgb *= 0.72), (roughnessFactor = 0.16); // すりガラスの小窓・ベランダのくもりガラス`
+          )
+          .replace(
+            "#include <lights_physical_fragment>",
+            `#include <lights_physical_fragment>
+        if (uRefl > 0.9) material.specularColor = mix(material.specularColor, vec3(0.1), clamp(kGlass * 1.5, 0.0, 1.0));`
           )
           .replace(
             "#include <emissivemap_fragment>",
             `#include <emissivemap_fragment>
         // 夜に光る部品(看板・玄関の灯り・廊下の灯り)
-        if (vKf.x < -2.5 && vKf.x > -3.5) totalEmissiveRadiance += diffuseColor.rgb * uWin * (abs(vSg.w) > 0.5 ? 0.8 : 1.4);
+        if (vKf.x < -2.5 && vKf.x > -3.5) totalEmissiveRadiance += diffuseColor.rgb * uWin * (vSg.w < -1.5 ? 0.12 : abs(vSg.w) > 0.5 ? 0.8 : 1.4);
         totalEmissiveRadiance += kIn;`
           )
           .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "kit8";
+    m.customProgramCacheKey = () => "kit10";
     return (kitMatL = m);
   }
   // ワーカーの書き出し(1つぶん15個の数)を描く。
@@ -4406,33 +5040,6 @@ const City = (() => {
         t.anisotropy = 8;
         return new THREE.MeshBasicMaterial({ map: t });
       };
-      // 店の中(棚と明かり)が見えるガラス
-      const inside = (() => {
-        const cv = document.createElement("canvas");
-        cv.width = 512;
-        cv.height = 128;
-        const c = cv.getContext("2d");
-        const g = c.createLinearGradient(0, 0, 0, 128);
-        g.addColorStop(0, "#f4f6f2");
-        g.addColorStop(1, "#b9c2c4");
-        c.fillStyle = g;
-        c.fillRect(0, 0, 512, 128);
-        for (let x = 0; x < 512; x += 64) {
-          c.fillStyle = "#e9e6dc";
-          c.fillRect(x + 6, 40, 52, 80);
-          for (let r = 0; r < 4; r++) for (let q = 0; q < 6; q++) ((c.fillStyle = ["#d8463a", "#3a7ad0", "#e8b82a", "#49a868", "#f0f0ea", "#8a55b8", "#e07a30"][(q + r * 2 + x) % 7]), c.fillRect(x + 9 + q * 8, 44 + r * 19, 6, 14));
-        }
-        c.fillStyle = "#fff";
-        for (let x = 20; x < 512; x += 90) c.fillRect(x, 8, 56, 6); // 天井の明かり
-        c.fillStyle = "rgba(180,205,225,0.28)";
-        c.fillRect(0, 0, 512, 128);
-        c.fillStyle = "#4a4e52";
-        for (let x = 0; x <= 512; x += 128) c.fillRect(x - 2, 0, 4, 128); // サッシ
-        const t = new THREE.CanvasTexture(cv);
-        t.encoding = THREE.sRGBEncoding;
-        t.wrapS = THREE.RepeatWrapping;
-        return new THREE.MeshBasicMaterial({ map: t });
-      })();
       // 店の壁: ALC の板(幅0.6m・高さ2.4m)の目地、板ごとのわずかな色の差、目地から下へのうすい雨だれ。絵は 4.8m 四方で1枚
       const wall = (() => {
         const N = 1024, px = N / 4.8, cv = document.createElement("canvas");
@@ -4463,8 +5070,83 @@ const City = (() => {
         t.anisotropy = 8;
         return L(0xffffff, { map: t });
       })();
+      // 2階の窓: 上に半分おろしたブラインド、下は暗い部屋。空が映る
+      const glassWin = (() => {
+        const cv = document.createElement("canvas");
+        cv.width = cv.height = 128;
+        const c = cv.getContext("2d");
+        c.fillStyle = "#12171b";
+        c.fillRect(0, 0, 128, 128);
+        c.fillStyle = "#8f9492";
+        c.fillRect(0, 0, 128, 70);
+        for (let y = 0; y < 70; y += 5) (c.fillStyle = "rgba(20,24,28,0.45)"), c.fillRect(0, y, 128, 1.6);
+        const t = new THREE.CanvasTexture(cv);
+        t.encoding = THREE.sRGBEncoding;
+        return new THREE.MeshStandardMaterial({ map: t, roughness: 0.05, metalness: 0 });
+      })();
+      // のぼり旗(4枚。1枚 0.6×1.8m)
+      const flags = (() => {
+        const cv = document.createElement("canvas");
+        cv.width = 1024;
+        cv.height = 768;
+        const c = cv.getContext("2d");
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        [["#c8281c", "#fff3c4", "揚げたて", "#ffd23a"], ["#f4c61c", "#a8201a", "新発売", "#e2542a"], ["#1d64b0", "#ffffff", "洗車", "#8fd0f2"], ["#2c8a45", "#ffffff", "特売日", "#f4e04a"]].forEach(([bg, fg, w, ac], i) => {
+          const x = i * 256;
+          c.fillStyle = bg;
+          c.fillRect(x, 0, 256, 768);
+          c.fillStyle = ac;
+          c.fillRect(x, 0, 256, 70);
+          c.fillRect(x, 700, 256, 68);
+          c.fillStyle = fg;
+          const n = w.length, h = 610 / n, px = Math.min(190, h * 0.95);
+          c.font = `900 ${px}px 'Hiragino Sans','Noto Sans JP','Noto Sans CJK JP',sans-serif`;
+          for (let k = 0; k < n; k++) c.fillText(w[k], x + 128, 80 + h * (k + 0.5));
+          // 布のしわ
+          for (let k = 0; k < 7; k++) {
+            const y = hash(i * 31 + k) * 700, g = c.createLinearGradient(x, y, x + 40, y + 60);
+            g.addColorStop(0, "rgba(0,0,0,0)");
+            g.addColorStop(0.5, "rgba(0,0,0,0.12)");
+            g.addColorStop(1, "rgba(255,255,255,0)");
+            c.fillStyle = g;
+            c.fillRect(x, y, 256, 70);
+          }
+        });
+        const t = new THREE.CanvasTexture(cv);
+        t.encoding = THREE.sRGBEncoding;
+        t.anisotropy = 8;
+        return L(0xffffff, { map: t, side: THREE.DoubleSide });
+      })();
+      // 交番の横の掲示板: 緑の布の地に、貼り紙
+      const board = (() => {
+        const cv = document.createElement("canvas");
+        cv.width = 512;
+        cv.height = 384;
+        const c = cv.getContext("2d");
+        const { R, X, area, paper, text } = shopPen(c);
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        area(0, 0, 512, 384, 1.6, 1.2, () => {
+          R(0, 0, 1.6, 1.2, "#3f6b52");
+          for (const [x, y, w, h, t, bg, fg] of [[0.08, 0.5, 0.42, 0.6, "防犯カメラ", "#fbf6e0", "#a8281c"], [0.56, 0.5, 0.42, 0.6, "交通安全", "#f4d022", "#26292e"], [1.06, 0.56, 0.46, 0.54, "お知らせ", "#ffffff", "#1f4f9a"], [0.08, 0.08, 0.42, 0.34, "落とし物", "#ffffff", "#26292e"], [0.56, 0.08, 0.42, 0.34, "自転車", "#e6f0f8", "#1f4f9a"], [1.06, 0.08, 0.46, 0.4, "相談", "#fbe9e4", "#a8281c"]]) paper(x, y, w, h, bg), X(t, x + w / 2, y + h * 0.82, h * 0.16, fg, w * 0.86), text(x + w * 0.1, y + h * 0.1, w * 0.8, h * 0.56, 5);
+        });
+        const t = new THREE.CanvasTexture(cv);
+        t.encoding = THREE.sRGBEncoding;
+        t.anisotropy = 8;
+        return L(0xffffff, { map: t });
+      })();
+      // 交番の赤い灯: 赤いガラスの玉。昼は深い赤で、夜は中の電球で光る
+      const lamp = new THREE.MeshStandardMaterial({ color: 0xa01008, roughness: 0.16 });
+      lamp.onBeforeCompile = (s) => {
+        s.uniforms.uWin = kitU.uWin;
+        s.fragmentShader = "uniform float uWin;\n" + s.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+          float lf = pow(max(dot(normalize(vViewPosition), normal), 0.0), 2.0);
+          totalEmissiveRadiance += vec3(1.0, 0.03, 0.015) * (0.05 + 0.2 * lf + uWin * (0.5 + 1.7 * lf));`);
+      };
+      lamp.customProgramCacheKey = () => "redlamp1";
       M = {
-        wall, dark: L(0x3c4046), grey: L(0x9a9da0), white: L(0xfafaf8), asph: L(0x55585c), line: L(0xf2f2ee), red: new THREE.MeshBasicMaterial({ color: 0xff3828 }), gold: L(0xc9a23a), pump: L(0xd8dadc), pipe: L(0xc6c5bf), glass: new THREE.MeshStandardMaterial({ color: 0x7f97aa, metalness: 0.85, roughness: 0.08 }), inside,
+        wall, dark: L(0x3c4046), grey: L(0x9a9da0), white: L(0xfafaf8), asph: L(0x55585c), line: L(0xf2f2ee), red: lamp, gold: L(0xc9a23a), pump: L(0xd8dadc), pipe: L(0xc6c5bf), alu: L(0xb7bcc0), bronze: L(0x4b4238), postRed: L(0xc9211a), yellow: L(0xe8b81e), steel: new THREE.MeshStandardMaterial({ color: 0xc9cdd0, metalness: 0.8, roughness: 0.32 }), win: glassWin, flag: flags, board,
         // 種類だけの看板(看板の絵のプログラム js/brands.js が無いとき・絵の枚数がいっぱいのときの代わり)
         conv: sign("#6a4a30", "#f0e0c0", "コンビニ"), poleConv: sign("#6a4a30", "#f0e0c0", "24", "#fff", 128, 128), wood: L(0x7a5a3a), super: sign("#c8362c", "#ffffff", "スーパーマーケット"), gas: sign("#1c8c8a", "#ffffff", "GS  セルフ"), koban: sign("#f4f4f0", "#2c4a8c", "交番  KOBAN", "#1c2c58"), post: sign("#d8402c", "#ffffff", "〒  郵便局"), bank: sign("#1f5f9e", "#d8c070", "銀行  ATM"),
         poleGas: sign("#1c8c8a", "#ffffff", "GS", "#fff", 128, 128), poleSuper: sign("#c8362c", "#ffffff", "P", "#fff", 128, 128), tone: L(0x1c8c8a),
@@ -4546,16 +5228,39 @@ const City = (() => {
           }
         }
       };
+      // ガラスの板: 店の左のはし(x0)から a〜b m、床から y0〜y1 m。奥に店の中が見える(storeMat)
+      const pane = (x0, a, b, y0, y1, z) => {
+        const geo = new THREE.PlaneGeometry(b - a, y1 - y0), uv = geo.attributes.uv;
+        for (let i = 0; i < 4; i++) uv.setXY(i, a + uv.getX(i) * (b - a), y0 + uv.getY(i) * (y1 - y0));
+        add(geo, storeMat(kind), x0 + (a + b) / 2, (y0 + y1) / 2, z);
+      };
+      // 正面のガラス: 幅 gw・高さ gh(床から 0.35m の腰の上)。枠・自動ドア(まん中が dx)・マットは本当の形
+      const front = (gw, gh, z, dx) => {
+        const x0 = -gw / 2, top = 0.35 + gh, dw = kind === "super" ? 3 : 2, dl = dx - dw / 2, dr = dx + dw / 2, fm = kind === "bank" ? m.bronze : m.alu, dh = 2.15;
+        pane(x0, 0, gw, 0.35, top, z);
+        pane(x0, dl - x0, dr - x0, 0.03, 0.35, z);
+        for (const [a, b] of [[x0, dl], [dr, -x0]]) {
+          add(B(b - a, 0.35, 0.1), m.grey, (a + b) / 2, 0.175, z + 0.01); // 腰
+          add(B(b - a, 0.05, 0.1), fm, (a + b) / 2, 0.375, z + 0.02);
+          for (let k = 0, n = Math.max(1, Math.round((b - a) / (kind === "super" ? 2.4 : 1.9))); k <= n; k++) add(B(0.055, gh, 0.1), fm, a + ((b - a) * k) / n + (k ? (k === n ? -0.03 : 0) : 0.03), 0.35 + gh / 2, z + 0.02);
+        }
+        add(B(gw + 0.08, 0.09, 0.12), fm, 0, top, z + 0.02);
+        // 自動ドア: 2枚の扉のふち、上のレールの箱、センサー
+        add(B(dw, 0.14, 0.14), fm, dx, dh + 0.07, z + 0.03);
+        for (const sx of [-1, 1]) {
+          const w1 = dw / 2, c = dx + (sx * w1) / 2;
+          for (const o of [-1, 1]) add(B(0.045, dh, 0.05), fm, c + o * (w1 / 2 - 0.03), dh / 2, z + 0.03);
+          for (const [y, q] of [[0.05, 0.1], [dh - 0.03, 0.06]]) add(B(w1 - 0.06, q, 0.05), fm, c, y, z + 0.03);
+        }
+        add(B(0.28, 0.07, 0.08), m.dark, dx, dh + 0.18, z + 0.08);
+        add(B(dw + 0.4, 0.03, 1.2), m.dark, dx, 0.02, z + 0.68); // 入口のマット
+      };
       const shop = (w, d, h, fb, gh = 2.5, lot = 0) => {
         add(wallBox(w, h, d), m.wall, 0, h / 2, -lot - d / 2);
         sides(w, d, h, gh, lot);
         add(B(w + 0.1, 0.25, d + 0.1), m.grey, 0, h + 0.12, -lot - d / 2); // 屋根のふち
-        add(new THREE.PlaneGeometry(w - 0.6, gh), m.inside, 0, 0.35 + gh / 2, -lot + 0.02).material.map.repeat.set(Math.max(1, Math.round(w / 7)), 1);
-        add(B(w - 0.6, 0.35, 0.08), m.grey, 0, 0.17, -lot + 0.03); // 腰
+        front(w - 0.6, gh, -lot + 0.02, w * 0.18);
         signBox(w + 0.3, 0.85, 0.3, sgn("fascia", (w + 0.3) / 0.85, fb), 0, 0.35 + gh + 0.5, -lot + 0.1); // 看板の帯
-        add(B(1.9, gh, 0.06), m.glass, w * 0.18, 0.35 + gh / 2, -lot + 0.05); // 自動ドア
-        add(B(0.05, gh, 0.08), m.dark, w * 0.18, 0.35 + gh / 2, -lot + 0.07);
-        add(B(2.4, 0.03, 1.2), m.dark, w * 0.18, 0.02, -lot + 0.65); // 入口のマット
       };
       // 立て看板: 板の面を、道を走って来る向き(前と後ろ)へ向ける(近づきながら読める)
       const poleSign = (x, z, fb, hgt = 6) => {
@@ -4573,6 +5278,27 @@ const City = (() => {
         for (let k = 0; k <= n; k++) add(B(0.1, 0.05, d * 0.62), m.line, -w / 2 + 0.6 + (k * (w - 1.2)) / n, 0.03, -d * 0.58);
         for (let k = 0; k < n; k++) add(B(1.4, 0.12, 0.14), m.white, -w / 2 + 0.6 + ((k + 0.5) * (w - 1.2)) / n, 0.08, -d + 0.5);
       };
+      // のぼり旗: 竿と、風で少しふくらんだ布。k: 絵の番号
+      const flag = (x, z, k, ry = 0.5) => {
+        const geo = new THREE.PlaneGeometry(0.6, 1.8, 4, 6), P = geo.attributes.position, uv = geo.attributes.uv;
+        for (let i = 0; i < P.count; i++) {
+          const u = uv.getX(i), v = uv.getY(i);
+          P.setZ(i, Math.sin(u * 2.6 + v * 2.2 + k) * 0.09 * u);
+          uv.setX(i, (k + 0.004 + u * 0.992) / 4);
+        }
+        geo.computeVertexNormals();
+        geo.translate(0.32, 0, 0);
+        add(geo, m.flag, x, 1.72, z, ry);
+        add(C(0.014, 2.7, 6), m.white, x, 1.35, z);
+        add(new THREE.CylinderGeometry(0.011, 0.011, 0.64, 6).rotateZ(Math.PI / 2).translate(0.32, 0, 0), m.white, x, 2.63, z, ry);
+        add(C(0.17, 0.16, 14), m.grey, x, 0.08, z); // 重し
+      };
+      // 車止めの柵(鉄の管をコの字に曲げた形)
+      const guard = (x, z, w = 0.9) => {
+        for (const sx of [-1, 1]) add(C(0.04, 0.8, 10), m.steel, x + (sx * w) / 2, 0.4, z);
+        add(new THREE.CylinderGeometry(0.04, 0.04, w + 0.08, 10).rotateZ(Math.PI / 2), m.steel, x, 0.8, z);
+        for (const y of [0.3, 0.55]) for (const sx of [-1, 1]) add(C(0.042, 0.09, 10), m.yellow, x + (sx * w) / 2, y, z);
+      };
       let depth = 0;
       const PZ = raceOn() ? -1.1 : 0; // カートレース: 走る帯は道の端まであるので、立て看板の柱を、もう少し奥に立てる
       if (kind === "conv") {
@@ -4584,9 +5310,17 @@ const City = (() => {
         if (id === "seven") add(B(14.6, 0.14, 1.3), m.dark, 0, 2.95, -5.9);
         if (/^lawson/.test(id)) for (const px of [-6.6, 6.6]) add(C(0.16, 3.6), m.white, px, 1.8, -6.3);
         if (id === "other") add(B(14.2, 0.5, 0.2), m.wood, 0, 2.6, -6.38);
-        add(B(0.7, 1.0, 0.6), m.dark, -5.2, 0.5, -5.9); // ごみ箱
-        add(B(0.7, 1.0, 0.6), m.grey, -4.4, 0.5, -5.9);
-        add(B(1.2, 1.6, 0.5), m.white, 5.4, 0.8, -6.1); // のぼり・ATMの案内
+        // ごみ箱(4つならび。丸と四角の口・札)
+        for (let k = 0; k < 4; k++) {
+          const x = -6.1 + k * 0.52;
+          add(B(0.5, 0.86, 0.48), m.steel, x, 0.47, -6.05);
+          add(B(0.5, 0.08, 0.5), m.dark, x, 0.94, -6.05);
+          add(B(0.5, 0.05, 0.48), m.dark, x, 0.03, -6.05);
+          add(k % 2 ? B(0.3, 0.1, 0.02) : new THREE.CylinderGeometry(0.08, 0.08, 0.02, 16).rotateX(Math.PI / 2), m.dark, x, 0.72, -5.805);
+          add(B(0.34, 0.12, 0.012), [m.yellow, m.white, m.postRed, m.white][k], x, 0.5, -5.805);
+        }
+        for (const x of [1.0, 2.5, 4.0]) guard(x, -5.0);
+        flag(-6.6, PZ - 0.9, 0), flag(-5.5, PZ - 0.9, 1);
         poleSign(6.3, PZ - 0.6, m.poleConv);
         depth = 15.5;
       } else if (kind === "super") {
@@ -4596,8 +5330,15 @@ const City = (() => {
         for (const sx of [-1, 1]) signBox(7.2, 1.8, 0.14, sgn("board", 4, m.super), sx * 12.07, 4.7, -13.5, (sx * Math.PI) / 2); // 横の壁にも(走って来る向きから読める)
         add(B(10, 0.25, 3), m.grey, 4, 3.9, -6.6); // 入口の庇
         for (const x of [-0.6, 8.6]) add(C(0.1, 3.9), m.grey, x, 1.95, -5.3);
-        for (let k = 0; k < 6; k++) add(B(0.06, 0.9, 1.4), m.grey, -9 + k * 0.7, 0.45, -7.2); // 駐輪場のラック
-        for (let k = 0; k < 4; k++) add(B(0.6, 0.9, 0.9), m.pump, 9.5, 0.45, -7.4 + k * 0.0 - k * 0.001, 0); // カート置き場
+        for (let k = 0; k < 7; k++) guard(-9.6 + k * 0.62, -7.2, 0.4); // 駐輪場のラック
+        // カート置き場: 重ねたカート(かごの針金・持ち手・足・車輪)
+        for (let k = 0; k < 5; k++) {
+          const z = -7.3 + k * 0.24, x = 9.9;
+          for (const [w, h, d, a, b, c0, mt] of [[0.5, 0.02, 0.02, 0, 0.98, 0.36, m.postRed], [0.5, 0.015, 0.02, 0, 0.55, -0.34, m.steel], [0.5, 0.015, 0.02, 0, 0.86, -0.38, m.steel], [0.02, 0.62, 0.02, -0.24, 0.62, 0.32, m.steel], [0.02, 0.62, 0.02, 0.24, 0.62, 0.32, m.steel], [0.02, 0.02, 0.72, -0.24, 0.86, 0, m.steel], [0.02, 0.02, 0.72, 0.24, 0.86, 0, m.steel], [0.02, 0.02, 0.72, -0.24, 0.2, 0, m.steel], [0.02, 0.02, 0.72, 0.24, 0.2, 0, m.steel]]) add(B(w, h, d), mt, x + a, b, z + c0);
+          for (let q = 0; q < 7; q++) add(B(0.008, 0.32, 0.008), m.steel, x - 0.24 + q * 0.08, 0.7, z - 0.36), add(B(0.008, 0.008, 0.7), m.steel, x - 0.24 + q * 0.08, 0.55, z);
+          for (const sx of [-1, 1]) for (const c0 of [-0.32, 0.32]) add(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 12).rotateZ(Math.PI / 2), m.dark, x + sx * 0.24, 0.07, z + c0);
+        }
+        flag(-11.4, PZ - 0.9, 3), flag(-10.3, PZ - 0.9, 0);
         poleSign(11, PZ - 0.6, m.poleSuper, 7);
         depth = 24;
       } else if (kind === "gas") {
@@ -4609,23 +5350,46 @@ const City = (() => {
         for (const [x, z] of [[-6, -3], [6, -3], [-6, -9], [6, -9]]) add(C(0.22, 5), m.grey, x, 2.5, z);
         for (const x of [-4, 0, 4]) {
           add(B(2.6, 0.18, 1.1), m.grey, x, 0.09, -6); // 給油機の島
-          add(B(0.9, 1.7, 0.6), m.pump, x, 1.0, -6);
-          add(B(0.7, 0.45, 0.62), m.dark, x, 1.5, -6);
-          add(B(0.92, 0.25, 0.62), tn, x, 1.98, -6);
+          // 給油機: 両面に、金額の画面・操作の板・ノズル3本(赤=レギュラー 黄=ハイオク 緑=軽油)とホース
+          add(B(0.9, 1.7, 0.5), m.pump, x, 1.03, -6);
+          add(B(0.94, 0.26, 0.56), tn, x, 1.98, -6);
+          add(B(0.94, 0.1, 0.54), m.dark, x, 0.24, -6);
+          for (const f of [-1, 1]) {
+            const z = -6 + f * 0.255;
+            add(B(0.62, 0.34, 0.02), m.dark, x - 0.08, 1.58, z);
+            for (const q of [0.06, -0.06]) add(B(0.4, 0.06, 0.012), m.line, x - 0.04, 1.6 + q, z + f * 0.012);
+            add(B(0.24, 0.3, 0.03), m.grey, x - 0.28, 1.12, z);
+            add(B(0.16, 0.1, 0.012), m.dark, x - 0.28, 1.18, z + f * 0.018);
+            [m.postRed, m.yellow, tn].forEach((mt, q) => {
+              const nx = x - 0.04 + q * 0.17;
+              add(B(0.13, 0.34, 0.05), m.dark, nx, 1.1, z + f * 0.02);
+              add(B(0.07, 0.24, 0.09), mt, nx, 1.14, z + f * 0.07);
+              add(new THREE.TorusGeometry(0.17, 0.018, 6, 14, Math.PI).rotateZ(Math.PI).rotateY(Math.PI / 2 + 0.5).scale(1, 2.4, 1), m.dark, nx + 0.03, 1.0, z + f * 0.16);
+            });
+          }
         }
         shop(8, 5, 3.2, m.gas, 2.2, 12.5);
         poleSign(-10, PZ - 0.8, m.poleGas, 7);
+        for (const [x, k] of [[-8.6, 2], [8.4, 2], [9.5, 1]]) flag(x, PZ - 0.9, k);
         depth = 17.5;
       } else if (kind === "koban") {
         add(wallBox(5, 3.4, 4.5), m.wall, 0, 1.7, -2.25);
         add(B(5.6, 0.22, 5.6), m.grey, 0, 3.5, -2.0); // ひさし
-        add(new THREE.PlaneGeometry(2.6, 2.0), m.glass, 0.7, 1.45, 0.02);
-        add(B(1.0, 2.2, 0.06), m.dark, -1.5, 1.1, 0.03); // 戸
-        add(B(3.6, 0.6, 0.12), m.koban, 0, 3.05, 0.08);
-        add(new THREE.SphereGeometry(0.2, 12, 10), m.red, 0, 3.95, 0.6); // 赤い灯
+        // 窓(左から 1.4〜4.0m)と、ガラスの戸(0〜1.0m)
+        pane(-2, 1.4, 4, 0.45, 2.45, 0.02);
+        for (const x of [-0.6, 0.7, 2.0]) add(B(0.06, 2.06, 0.08), m.alu, x, 1.45, 0.04);
+        for (const y of [0.45, 2.45]) add(B(2.66, 0.06, 0.08), m.alu, 0.7, y, 0.04);
+        pane(-2, 0, 1, 0.05, 2.2, 0.03);
+        for (const x of [-1.97, -1.03]) add(B(0.07, 2.22, 0.08), m.alu, x, 1.11, 0.05);
+        for (const [y, h] of [[0.08, 0.14], [1.0, 0.06], [2.19, 0.07]]) add(B(0.98, h, 0.07), m.alu, -1.5, y, 0.05);
+        add(B(0.03, 0.36, 0.05), m.steel, -1.14, 1.15, 0.1);
+        add(B(3.6, 0.6, 0.12), m.white, 0, 3.05, 0.08);
+        add(new THREE.PlaneGeometry(3.6, 0.6), m.koban, 0, 3.05, 0.145);
+        add(new THREE.SphereGeometry(0.2, 28, 18), m.red, 0, 3.95, 0.6); // 赤い灯
         add(C(0.05, 0.4), m.grey, 0, 3.75, 0.6);
         add(C(0.18, 0.04, 16), m.gold, -1.5, 2.6, 0.06).rotation.x = Math.PI / 2; // 記章(ただの丸)
-        add(B(1.6, 1.2, 0.1), m.white, 3.4, 1.3, -0.3); // 掲示板
+        add(B(1.7, 1.3, 0.08), m.alu, 3.4, 1.35, -0.3); // 掲示板
+        add(new THREE.PlaneGeometry(1.6, 1.2), m.board, 3.4, 1.35, -0.255);
         for (const x of [2.7, 4.1]) add(C(0.04, 1.9), m.grey, x, 0.95, -0.3);
         depth = 4.5;
       } else {
@@ -4633,9 +5397,22 @@ const City = (() => {
         shop(pm ? 9 : 11, 8, pm ? 3.8 : 6.5, pm ? m.post : m.bank, 2.4, 0);
         if (typeof Brands !== "undefined") sideSign(pm ? -4.2 : -5.2, pm ? 3.05 : 4.6, 0.6, pm ? m.post : m.bank);
         if (pm) {
-          add(B(0.5, 1.1, 0.45), m.red, -3.6, 0.75, 0.9); // ポスト
-          add(C(0.06, 0.4), m.grey, -3.6, 0.2, 0.9);
-        } else add(B(2.2, 2.3, 0.1), m.dark, -3.8, 1.5, 0.06); // ATMコーナー
+          // ポスト: 台・赤い箱・上のふた・差し入れ口2つ・取り集めの時刻の札
+          add(B(0.36, 0.5, 0.32), m.postRed, -3.6, 0.25, 0.95);
+          add(B(0.52, 0.86, 0.46), m.postRed, -3.6, 0.92, 0.95);
+          add(new THREE.CylinderGeometry(0.27, 0.27, 0.52, 18, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).scale(1, 0.42, 0.88), m.postRed, -3.6, 1.35, 0.95);
+          for (const x of [-3.72, -3.48]) add(B(0.2, 0.035, 0.02), m.dark, x, 1.2, 1.185);
+          for (const x of [-3.72, -3.48]) add(B(0.21, 0.07, 0.04), m.postRed, x, 1.255, 1.2, 0);
+          add(B(0.3, 0.2, 0.012), m.white, -3.6, 0.86, 1.185);
+        } else {
+          // 2階の窓
+          for (const x of [-3.6, -1.2, 1.2, 3.6]) {
+            add(new THREE.PlaneGeometry(1.7, 1.35), m.win, x, 5.0, 0.02);
+            for (const o of [-0.86, 0, 0.86]) add(B(0.05, 1.43, 0.09), m.bronze, x + o, 5.0, 0.03);
+            for (const o of [-0.69, 0.69]) add(B(1.77, 0.05, 0.09), m.bronze, x, 5.0 + o, 0.03);
+            add(B(1.86, 0.05, 0.16), m.grey, x, 4.27, 0.05);
+          }
+        }
         depth = 8;
       }
       bake(g);
@@ -4718,7 +5495,9 @@ const City = (() => {
         else if (Roads.covered(f.p.x + f.nx * f.edge, f.p.z + f.nz * f.edge)) (refit(f), fits.splice(i, 1));
       }
     }
-    return { kindOf, place, seen, update: (px, pz) => (refitAll(), signTime(), update(px, pz)), _signs: () => signs.size };
+    // 描く準備を先にするための見本(店の中の絵を、レースの途中で初めて作って引っかからないように)
+    const samples = () => [[storeMat("conv"), "m"]];
+    return { kindOf, place, seen, samples, update: (px, pz) => (refitAll(), signTime(), update(px, pz)), _signs: () => signs.size };
   })();
 
   // 施設の名前の看板(空に浮かべる。建物の向こうでも見える)
@@ -17127,14 +17906,14 @@ void main() {
         cube = new THREE.CubeCamera(1.8, 700, rt);
       }
       // 6方向そろったら、映り込み用にぼかした絵を作り直す。速い画面では、撮ったコマと重ならないよう次のコマで
-      if (due) (due = false), (rt.texture.needsPMREMUpdate = true);
+      if (due) (due = false), use();
       // 最初の1回は、6方向を一度に撮る(走る前から本番の映り込みにする。あとから切りかえると、そのとき金属の描き方が全部作り直しになって引っかかる)
       if (!used) {
         const sm = renderer.shadowMap;
         if (sm.enabled) (sm.autoUpdate = false), (sm.needsUpdate = true);
         for (face = 0; face < 6; face++) shoot(p);
         face = 0;
-        rt.texture.needsPMREMUpdate = true;
+        use();
         scene.environment = rt.texture;
         used = true;
         return;
@@ -17146,8 +17925,13 @@ void main() {
       if (++face >= 6) {
         face = 0;
         if (E > 2) due = true;
-        else rt.texture.needsPMREMUpdate = true;
+        else use();
       }
+    }
+    // 6方向そろった絵を使い始める。撮った場所は、窓に映る景色の場所合わせに使う(REF_GLSL)
+    function use() {
+      rt.texture.needsPMREMUpdate = true;
+      if (facU.uRefC.value) facU.uRefC.value.set(cube.position.x, cube.position.y, cube.position.z, 1);
     }
     // 1方向(face)を撮る
     function shoot(p) {
@@ -17160,9 +17944,11 @@ void main() {
       if (me) me.g.visible = false; // 自分は映さない(撮る場所が自分の中なので)
       if (routeStrip) routeStrip.visible = false; // 水色の走行ラインも映さない(すぐ足もとにあるので、店の大きなガラスが水色一色に見えていた)
       if (skyFlat) scene.background = skyFlat;
+      Sky.cap(1);
       renderer.setRenderTarget(rt, face);
       renderer.render(scene, cube.children[face]);
       renderer.setRenderTarget(null);
+      Sky.cap(0);
       scene.background = bg;
       if (me) me.g.visible = vis;
       if (routeStrip) routeStrip.visible = rs;
@@ -17902,6 +18688,7 @@ void main() {
         } catch (e) {}
         Post.set(on);
         apply();
+        if (!WD) skyTime();
       },
     };
   })();
@@ -17910,12 +18697,49 @@ void main() {
   // 写真を貼らない建物(手で作った家・形だけの建物)も、空と月の光を少し弱めて、夜らしい暗さにそろえる
   const TIMES = {
     day: { sky: [[0, "#3f7fd0"], [0.5, "#8fbbe8"], [0.7, "#d6e4f0"], [1, "#e4ebf0"]], fog: 0xc9d6e2, near: 220, far: 1100, hemi: [0xe6efff, 0x8a8478, 1.05], sun: [0xfff4e2, 1.1, [-0.35, 0.8, 0.45]], glow: 0, win: 0, ground: 0x3b3d40, photo: 0xffffff },
-    dusk: { sky: [[0, "#0b1230"], [0.45, "#27306a"], [0.62, "#b0567a"], [0.72, "#f0a060"], [1, "#f0a060"]], fog: 0x6a4a66, near: 120, far: 620, hemi: [0xaab4ff, 0x3a3038, 0.85], sun: [0xffa35c, 0.9, [-0.6, 0.35, 0.5]], glow: 0.85, win: 0.75, ground: 0x23272b, photo: 0xb8aab4 },
+    dusk: { sky: [[0, "#0b1230"], [0.45, "#27306a"], [0.62, "#b0567a"], [0.72, "#f0a060"], [1, "#f0a060"]], fog: 0x675768, near: 120, far: 620, hemi: [0xaab4ff, 0x3a3038, 0.85], sun: [0xffa35c, 0.9, [-0.6, 0.35, 0.5]], glow: 0.85, win: 0.75, ground: 0x23272b, photo: 0xb8aab4 },
     night: { sky: [[0, "#02040c"], [0.6, "#0a1430"], [0.75, "#1c2340"], [1, "#2a2a3a"]], fog: 0x141a2c, near: 90, far: 520, hemi: [0x5a6aa0, 0x10121a, 0.4], sun: [0x8aa0ff, 0.2, [0.3, 0.6, -0.4]], glow: 1.1, win: 1, ground: 0x15171a, photo: 0x2c3042 },
     // 雨の夜: 低い雲が街の明かりを受けて、うすい紫がかった灰色に見える。空気は雨でかすむ
     rain: { sky: [[0, "#1a1a1d"], [0.5, "#252426"], [0.75, "#373434"], [1, "#4b4644"]], fog: 0x2d2c2e, near: 26, far: 430, hemi: [0x8b8e98, 0x201f21, 0.42], sun: [0x9aa4d0, 0.05, [0.3, 0.6, -0.4]], glow: 1.15, win: 1, ground: 0x161617, photo: 0x2d2e33 },
   };
   let skyFlat = null;
+  // 異世界のコースの空のうしろの色: ぐるり360度の絵(噴煙の雲・遠くの山なみは js/world.js が描く)。返すのは、映り込みを撮るとき用の、色のぼかしだけの空
+  // (360度の絵は、映り込みの撮影では黒く写ってしまうため)
+  function worldSky(c) {
+    const THREE = T(), cv = document.createElement("canvas"), SW = 2048, SH = 1024;
+    cv.width = SW;
+    cv.height = SH;
+    const x = cv.getContext("2d"), gr = x.createLinearGradient(0, 0, 0, SH / 2);
+    // 色の変わり目を地平線の近くに寄せる(空の高い所まで青く。寄せないと、見える範囲がほとんど白っぽくなる)
+    for (const [o, col] of c.sky) gr.addColorStop(Math.pow(o, 0.4), col);
+    x.fillStyle = gr;
+    x.fillRect(0, 0, SW, SH / 2);
+    x.fillStyle = c.sky[c.sky.length - 1][1];
+    x.fillRect(0, SH / 2, SW, SH / 2);
+    World.sky(x, SW, SH);
+    // 地平線のかすみ
+    const hz = x.createLinearGradient(0, SH * 0.445, 0, SH * 0.51);
+    const fc = new THREE.Color(c.fog), fs = `${Math.round(fc.r * 255)},${Math.round(fc.g * 255)},${Math.round(fc.b * 255)}`;
+    hz.addColorStop(0, `rgba(${fs},0)`);
+    hz.addColorStop(0.8, `rgba(${fs},0.75)`);
+    hz.addColorStop(1, `rgba(${fs},1)`);
+    x.fillStyle = hz;
+    x.fillRect(0, SH * 0.445, SW, SH * 0.6);
+    const tx = new THREE.CanvasTexture(cv);
+    tx.encoding = THREE.sRGBEncoding;
+    tx.mapping = THREE.EquirectangularReflectionMapping;
+    scene.background = tx;
+    const fcv = document.createElement("canvas");
+    fcv.width = 4;
+    fcv.height = 256;
+    const fx = fcv.getContext("2d"), fg = fx.createLinearGradient(0, 0, 0, 256);
+    for (const [o, col] of c.sky) fg.addColorStop(o, col);
+    fx.fillStyle = fg;
+    fx.fillRect(0, 0, 4, 256);
+    const t = new THREE.CanvasTexture(fcv);
+    t.encoding = THREE.sRGBEncoding;
+    return t;
+  }
   // 街灯の灯具と、足もとの光の輪(昼は消える)。材質は1つずつにして、時間帯で明るさだけ変える
   let LAMP = null;
   function lampMats() {
@@ -17964,6 +18788,7 @@ void main() {
     L.halo.size = rainy ? 7.5 : 5; // 雨の日は、雨つぶに光が散って、にじみが大きい
     L.pool.visible = L.halo.visible = on > 0;
   }
+  const skyTime = () => Sky.time(todKey(), TIMES[todKey()] || TIMES.day, Pretty.on() ? Post.exposure() : renderer.toneMappingExposure, Pretty.on() ? Post.grade() : null);
   function setTime(m) {
     // 異世界のコース: 光と空は、そのワールドのもの(暗い世界なので、明かりなどは「夜」の扱い)。選んだ時間帯の保存は変えない
     const wl = WD ? World.look() : null;
@@ -17979,80 +18804,13 @@ void main() {
       try {
         localStorage.setItem("city_time", todKey());
       } catch (e) {}
-    // 空: ぐるり360度の絵にして、雲・太陽(夜は月と星)・地平線のかすみを描く。窓や車にも、この空が映る
-    const cv = document.createElement("canvas"), SW = 2048, SH = 1024;
-    cv.width = SW;
-    cv.height = SH;
-    const x = cv.getContext("2d"), gr = x.createLinearGradient(0, 0, 0, SH / 2);
-    // 色の変わり目を地平線の近くに寄せる(空の高い所まで青く。寄せないと、見える範囲がほとんど白っぽくなる)
-    for (const [o, col] of c.sky) gr.addColorStop(Math.pow(o, 0.4), col);
-    x.fillStyle = gr;
-    x.fillRect(0, 0, SW, SH / 2);
-    x.fillStyle = c.sky[c.sky.length - 1][1];
-    x.fillRect(0, SH / 2, SW, SH / 2);
-    const sdir = new THREE.Vector3(...c.sun[2]).normalize();
-    const sunX = (Math.atan2(sdir.z, sdir.x) / (2 * Math.PI) + 0.5) * SW, sunY = (0.5 - Math.asin(sdir.y) / Math.PI) * SH;
-    const night = m === "night", dusk = m === "dusk";
-    if (wl) World.sky(x, SW, SH); // 噴煙の雲・遠くの山なみ(星・月・白い雲は描かない)
-    else {
-    // 星(夜)
-    if (night && !rainy) for (let i = 0; i < 700; i++) ((x.fillStyle = `rgba(255,255,${220 + Math.floor(hash(i * 3) * 35)},${0.3 + hash(i * 5) * 0.7})`), x.fillRect(hash(i * 7) * SW, hash(i * 11) * SH * 0.46, hash(i * 13) < 0.1 ? 2 : 1, hash(i * 13) < 0.1 ? 2 : 1));
-    // 太陽(月)と、そのまわりの光
-    for (const ox of rainy ? [] : [0, SW, -SW]) {
-      const g2 = x.createRadialGradient(sunX + ox, sunY, 0, sunX + ox, sunY, night ? 90 : 420);
-      g2.addColorStop(0, night ? "rgba(235,240,255,0.9)" : dusk ? "rgba(255,220,170,1)" : "rgba(255,255,244,1)");
-      g2.addColorStop(night ? 0.14 : 0.035, night ? "rgba(235,240,255,0.85)" : dusk ? "rgba(255,200,140,0.95)" : "rgba(255,255,240,0.95)");
-      g2.addColorStop(night ? 0.2 : 0.09, night ? "rgba(160,180,255,0.18)" : dusk ? "rgba(255,170,100,0.5)" : "rgba(255,250,225,0.45)");
-      g2.addColorStop(1, "rgba(255,255,255,0)");
-      x.fillStyle = g2;
-      x.fillRect(sunX + ox - 430, sunY - 430, 860, 860);
-    }
-    // 雲: やわらかい丸を重ねたかたまり。上が明るく、下が少し暗い。地平線に近いほど小さく、つぶれて見える
-    const cl = rainy ? [92, 84, 90] : night ? [40, 46, 70] : dusk ? [255, 190, 160] : [255, 255, 255], sh2 = rainy ? [30, 29, 36] : night ? [20, 24, 40] : dusk ? [120, 80, 110] : [176, 188, 204];
-    for (let i = 0; i < 46; i++) {
-      const cx = hash(i * 17 + 3) * SW, v = 0.06 + hash(i * 19 + 5) * 0.4, cy = v * SH, k = 0.35 + v * 1.6, w = (60 + hash(i * 23) * 150) / k, n = 14 + Math.floor(hash(i * 29) * 14);
-      for (let pass = 0; pass < 2; pass++)
-        for (let q = 0; q < n; q++) {
-          const px = cx + (hash(i * 31 + q * 7) - 0.5) * w * 2.2, py = cy + (hash(i * 37 + q * 11) - 0.5) * w * 0.34 + (pass ? -w * 0.08 : w * 0.06), r = w * (0.22 + hash(i * 41 + q * 13) * 0.3);
-          const col = pass ? cl : sh2;
-          for (const ox of [0, SW, -SW]) {
-            const g3 = x.createRadialGradient(px + ox, py, 0, px + ox, py, r);
-            g3.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},${pass ? 0.5 : 0.34})`);
-            g3.addColorStop(1, `rgba(${col[0]},${col[1]},${col[2]},0)`);
-            x.fillStyle = g3;
-            x.save();
-            x.translate(px + ox, py);
-            x.scale(1, 0.5);
-            x.fillRect(-r, -r, r * 2, r * 2);
-            x.restore();
-          }
-        }
-    }
-    }
-    // 地平線のかすみ
-    const hz = x.createLinearGradient(0, SH * 0.445, 0, SH * 0.51);
-    const fc = new THREE.Color(c.fog), fs = `${Math.round(fc.r * 255)},${Math.round(fc.g * 255)},${Math.round(fc.b * 255)}`;
-    hz.addColorStop(0, `rgba(${fs},0)`);
-    hz.addColorStop(0.8, `rgba(${fs},0.75)`);
-    hz.addColorStop(1, `rgba(${fs},1)`);
-    x.fillStyle = hz;
-    x.fillRect(0, SH * 0.445, SW, SH * 0.6);
-    const tx = new THREE.CanvasTexture(cv);
-    tx.encoding = THREE.sRGBEncoding;
-    tx.mapping = THREE.EquirectangularReflectionMapping;
-    // 映り込みを撮るとき用の、かんたんな空(色のぼかしだけ)。360度の絵は、映り込みの撮影では黒く写ってしまうため
-    const fcv = document.createElement("canvas");
-    fcv.width = 4;
-    fcv.height = 256;
-    const fx = fcv.getContext("2d"), fg = fx.createLinearGradient(0, 0, 0, 256);
-    for (const [o, col] of c.sky) fg.addColorStop(o, col);
-    fx.fillStyle = fg;
-    fx.fillRect(0, 0, 4, 256);
-    if (skyFlat) skyFlat.dispose();
-    skyFlat = new THREE.CanvasTexture(fcv);
-    skyFlat.encoding = THREE.sRGBEncoding;
     if (scene.background && scene.background.dispose) scene.background.dispose();
-    scene.background = tx;
+    if (skyFlat) skyFlat.dispose();
+    skyFlat = null;
+    // 街の空は js/sky.js(雲・太陽・月・星・かすみを1点ずつ計算する)。窓や車にも、この空が映る
+    Sky.show(!wl);
+    if (wl) skyFlat = worldSky(c);
+    else scene.background = new THREE.Color(c.fog);
     // 窓に映る空の色(真上と、地平線のあたり)。夜は映り込みを弱める
     if (facU.uZen.value) {
       facU.uZen.value.set(c.sky[0][1]).convertSRGBToLinear();
@@ -18072,6 +18830,7 @@ void main() {
     const sd = new THREE.Vector3(...c.sun[2]).normalize();
     lights.sun.userData.dir = [sd.x, sd.y, sd.z];
     Pretty.time();
+    if (!wl) skyTime();
     if (mats) {
       mats.bld.emissiveIntensity = c.glow;
       for (const f of mats.fac) f.emissiveIntensity = c.win;
@@ -18142,6 +18901,7 @@ void main() {
     Pretty.init();
     scene = new THREE.Scene();
     scene.fog = new THREE.Fog(0x6a4a66, 120, 620);
+    if (!WD) scene.add(Sky.init(THREE)), Sky.load(renderer);
     lights.hemi = new THREE.HemisphereLight(0xaab4ff, 0x3a3038, 0.85);
     lights.sun = new THREE.DirectionalLight(0xffb070, 0.9);
     scene.add(lights.hemi, lights.sun, lights.sun.target);
@@ -18330,7 +19090,7 @@ void main() {
     }
     buildGoal();
     // 車・人・電車の形と、あとから出てくる物の見本は、待っている間に作っておく(走り出してから作ると、その瞬間に引っかかる)
-    if (!WD) Traffic._tpl(), Trains.prep(), Warm.sample([...Crowd.samples(), ...Land.samples(), ...Roads.samples()]);
+    if (!WD) Traffic._tpl(), Trains.prep(), Warm.sample([...Crowd.samples(), ...Land.samples(), ...Roads.samples(), ...Shops.samples()]);
     if (!kart) hudDuel();
     // 最初の街が出るまで待つ(長くても40秒。出なければ道の線だけで走り出す)。異世界のコースは、もうできているので待たない
     sim.paused = true;
@@ -19466,7 +20226,7 @@ void main() {
     restart: () => (Object.assign(sim, { t: 0, along: 0, v: 0, rAlong: 0, rV: 0, done: false, paused: false, tileT: 9 }), Warm.again()),
     // スタートしてよいか: 描く準備(Warm)が済んで、走り始める所の道と建物が見えている(街で、道が出る前に走り出さないように)
     // スタートのまわりの道と建物が、そろって見えているか(はじめの映像と、走り出しの数秒で映る所)
-    ready: () => Warm.idle() && (!!WD || [0, 50, 100, 150, 200].every((d) => { const p = at(sim.along + d); return Roads.shown(p.x, p.z) && Plateau.shown(p.x, p.z) && mapShown(p); })),
+    ready: () => Warm.idle() && !Sky.waiting() && (!!WD || [0, 50, 100, 150, 200].every((d) => { const p = at(sim.along + d); return Roads.shown(p.x, p.z) && Plateau.shown(p.x, p.z) && mapShown(p); })),
   };
   // デュエルのカメラ(カートのレースのカメラは js/kart/street.js)。うしろからの視点なら true を返す
   function duelCamera(real, p) {
@@ -19660,6 +20420,7 @@ void main() {
       Perf.loopMs = performance.now() - Perf.t0;
       return;
     }
+    if (!WD) Sky.tick(performance.now() / 1000);
     Refl.update(p, s.frameN);
     lampsUpdate(real, camera);
     // 雨の夜: 雨つぶと、ぬれた道の面(いま道を走っている所の高さとかたむき)

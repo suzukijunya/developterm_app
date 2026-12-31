@@ -12,7 +12,7 @@ const Post = (() => {
   let W = 0, H = 0, sceneRT = null, aoRT = null, aoRT2 = null, bloomD = [], bloomU = [], quad = null, qScene = null, qCam = null, M = null;
   // 速さのぶれ: 強さ(0〜0.15。画面のはしで、流れの中心までの長さの何割を流すか)・進む向き(世界の向き)・流さない近さ(m)
   let wetRT = null, wetC = [], wetO = null; // ぬれた道: 描き先・縦に縮めた絵4枚・いまの値(wet() で渡された物。null なら使わない)
-  let mbRT = null, mbAmt = 0, mbKeep = 2, mbForce = false, mbNow = 0, mbKeepRT = false, tinyRT = null;
+  let mbRT = null, mbRT2 = null, mbAmt = 0, mbKeep = 2, mbForce = false, mbNow = 0, mbKeepRT = false, tinyRT = null;
   const mbDir = [1, 0, 0];
   let prevTM = 0, inFrame = false, time = "day", passes = 0;
   const LEVELS = 4; // にじみの段の数(1/4 → 1/32。小さな絵なので軽い)
@@ -275,9 +275,10 @@ const Post = (() => {
       gl_FragColor = vec4(s * 0.25, 1.0);
     }`;
   // 3) 仕上げ: 陰をかける → にじみを足す → フィルムの色の出し方 → 色あい → 四すみ → 画面の色(sRGB)に直す → 段々を消すノイズ
+  const HASH_GLSL = "float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }"; // 点ごとの細かいノイズ
   const FINAL_FRAG = `
     varying vec2 vUv; uniform sampler2D tColor; uniform sampler2D tAO; uniform sampler2D tBloom;
-    uniform vec2 uPxAO; uniform float uExp, uCon, uSat, uBloom, uAO, uVig, uDbg, uWetA; uniform vec3 uLift, uGain, uSunV; uniform vec4 uHaze;
+    uniform vec2 uPxAO; uniform float uExp, uCon, uSat, uBloom, uAO, uVig, uDbg, uWetA, uMk; uniform vec3 uLift, uGain, uSunV; uniform vec4 uHaze;
     ${DEPTH}
     vec3 RRTAndODTFit(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
     // three.js の ACESFilmicToneMapping と同じ式(切ったときと明るさがそろうように)
@@ -287,7 +288,7 @@ const Post = (() => {
       color *= 1.0 / 0.6; color = inM * color; color = RRTAndODTFit(color); color = outM * color; return clamp(color, 0.0, 1.0);
     }
     vec3 toSRGB(vec3 c){ return mix(pow(c, vec3(0.41666)) * 1.055 - 0.055, c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308)))); }
-    float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+    ${HASH_GLSL}
     void main(){
       vec4 ca = texture2D(tColor, vUv);
       vec3 c = ca.rgb;
@@ -330,30 +331,34 @@ const Post = (() => {
       o *= 1.0 - uVig * smoothstep(0.25, 0.95, dot(q, q) * 2.0);
       o = toSRGB(clamp(o, 0.0, 1.0));
       o += (hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy + 17.3) - 1.0) / 255.0;
-      gl_FragColor = vec4(o, 1.0);
+      gl_FragColor = vec4(o, step(uMk, z)); // a = 速さのぶれで流してよい所(近い物は 0)。流さないときは uMk = 0 で、いつも 1
     }`;
 
   // 4) 速さのぶれ: 仕上げた絵を、流れの中心(進む先が画面に映る点)から外へ向けて、少しずつずらして重ねる。
   //    はしほど長く流れ、まん中は流さない。近い物(自分の体・ハンドル・すぐ横の選手)は流さず、遠くの物の上にもにじませない。
-  //    文字・計器(HUD)は HTML なので流れない。ずらす量のむらは、点ごとに少しずらした始まりの位置で細かいノイズにする
+  //    文字・計器(HUD)は HTML なので流れない。
+  //    2回に分ける: 1回目は8枚を粗く(流す長さの 1/8 ずつ)、2回目はその間を8枚で埋める = 64枚を重ねたのと同じなめらかさ。
+  //    前は10枚を1回で、点ごとに始まりをずらして間をごまかしていたので、長く流れる窓や看板に網目が見えていた。
+  //    近い物かどうかは、仕上げの絵の透明度(a)に入れてあるので、1枚につき1回読むだけで済む
   const MB_FRAG = `
-    varying vec2 vUv; uniform sampler2D tSrc; uniform vec2 uC; uniform float uAmt, uAsp, uKeep;
+    varying vec2 vUv; uniform sampler2D tSrc; uniform vec2 uC; uniform float uAmt, uAsp, uKeep, uLast;
     ${DEPTH}
+    ${HASH_GLSL}
     void main(){
-      vec3 c = texture2D(tSrc, vUv).rgb;
+      vec4 c = texture2D(tSrc, vUv);
       vec2 d = vUv - uC;
-      float zc = viewZ(vUv);
-      float k = uAmt * smoothstep(0.12, 0.9, length(d * vec2(uAsp, 1.0))) * smoothstep(uKeep, uKeep * 1.6 + 1.0, zc);
-      if (k < 0.0004) { gl_FragColor = vec4(c, 1.0); return; }
-      vec2 st = d * k;
-      float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-      vec3 s = c; float w = 1.0;
-      for (int i = 0; i < 10; i++) {
-        vec2 uv = clamp(vUv - st * ((float(i) + j) / 10.0 - 0.5), vec2(0.0), vec2(1.0));
-        float wi = step(uKeep, viewZ(uv));
-        s += texture2D(tSrc, uv).rgb * wi; w += wi;
+      float k = uAmt * smoothstep(0.12, 0.9, length(d * vec2(uAsp, 1.0))) * smoothstep(uKeep, uKeep * 1.6 + 1.0, viewZ(vUv));
+      if (k >= 0.0004) {
+        vec2 st = d * k * mix(1.0, 0.125, uLast);
+        vec4 s = vec4(c.rgb, 1.0) * 0.002;
+        for (int i = 0; i < 8; i++) {
+          vec4 t = texture2D(tSrc, clamp(vUv - st * ((float(i) + 0.5) / 8.0 - 0.5), vec2(0.0), vec2(1.0)));
+          s += vec4(t.rgb, 1.0) * t.a;
+        }
+        c.rgb = s.rgb / s.a;
+        c.rgb += (hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy + 17.3) - 1.0) * uLast / 255.0; // 空のなだらかな色に、段が見えないように
       }
-      gl_FragColor = vec4(s / w, 1.0);
+      gl_FragColor = vec4(c.rgb, max(c.a, uLast));
     }`;
 
   // 画面にそのまま出したい色(写真など。0〜1)を、仕上げ(フィルムの色の出し方)を通ったあと同じ色に戻るような値に直す。e = 明るさ(exposure)
@@ -396,10 +401,10 @@ const Post = (() => {
       bright: mat(BRIGHT_FRAG, { tColor: { value: sceneRT.texture }, tDepth: { value: sceneRT.depthTexture }, uThr: { value: 1 }, uExp: { value: 1 }, uSky: { value: 0.3 }, uPx: { value: new V2() } }),
       down: mat(DOWN_FRAG, { tSrc: { value: null }, uPx: { value: new V2() } }),
       up: mat(UP_FRAG, { tSrc: { value: null }, tAdd: { value: null }, uPx: { value: new V2() } }),
-      fin: mat(FINAL_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tBloom: { value: bloomU[0].texture }, uPxAO: { value: new V2() }, uExp: { value: 1.25 }, uCon: { value: 1 }, uSat: { value: 1 }, uBloom: { value: 0.1 }, uAO: { value: 0.8 }, uWetA: { value: 0 }, uVig: { value: 0.2 }, uDbg: { value: 0 }, uLift: { value: new T.Vector3() }, uGain: { value: new T.Vector3(1, 1, 1) }, uSunV: { value: new T.Vector3(0, 1, 0) }, uHaze: { value: new T.Vector4(1, 1, 1, 0) } }),
+      fin: mat(FINAL_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tBloom: { value: bloomU[0].texture }, uPxAO: { value: new V2() }, uExp: { value: 1.25 }, uCon: { value: 1 }, uSat: { value: 1 }, uBloom: { value: 0.1 }, uAO: { value: 0.8 }, uWetA: { value: 0 }, uVig: { value: 0.2 }, uDbg: { value: 0 }, uMk: { value: 0 }, uLift: { value: new T.Vector3() }, uGain: { value: new T.Vector3(1, 1, 1) }, uSunV: { value: new T.Vector3(0, 1, 0) }, uHaze: { value: new T.Vector4(1, 1, 1, 0) } }),
       wet: mat(WET_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tC0: { value: null }, tC1: { value: null }, tC2: { value: null }, tC3: { value: null }, uVW: { value: new T.Matrix4() }, uUp: { value: new T.Vector3(0, 1, 0) }, uAt: { value: new T.Vector3() }, uOut: { value: new T.Vector3() }, uWet: { value: new T.Vector4(0, 0, 0.6, 0) }, uCov: { value: 0 }, uPxD: { value: new V2() }, uLampW: { value: Array.from({ length: WET_LAMPS }, () => new T.Vector4()) } }),
       shr: mat(SHRINK_FRAG, { tSrc: { value: null }, uPx: { value: new V2() }, uMax: { value: 9 } }),
-      mb: mat(MB_FRAG, { ...dep(), tSrc: { value: null }, uC: { value: new V2(0.5, 0.5) }, uAmt: { value: 0 }, uAsp: { value: 1 }, uKeep: { value: 2 } }),
+      mb: mat(MB_FRAG, { ...dep(), tSrc: { value: null }, uC: { value: new V2(0.5, 0.5) }, uAmt: { value: 0 }, uAsp: { value: 1 }, uKeep: { value: 2 }, uLast: { value: 1 } }),
     };
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -414,7 +419,7 @@ const Post = (() => {
     W = w;
     H = h;
     sceneRT.setSize(w, h);
-    if (mbRT) mbRT.setSize(w, h);
+    if (mbRT) mbRT.setSize(w, h), mbRT2.setSize(w, h);
     if (wetRT) wetSize();
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
     aoRT.setSize(hw, hh);
@@ -524,10 +529,15 @@ const Post = (() => {
     u.uSunV.value.set(e[0] * s.x + e[4] * s.y + e[8] * s.z, e[1] * s.x + e[5] * s.y + e[9] * s.z, e[2] * s.x + e[6] * s.y + e[10] * s.z).normalize();
     // 4) 速さのぶれ: 流すときだけ、仕上げをいったん別の絵に描いてから流して画面へ(流さないときは、今までどおり直接画面へ)
     mbNow = motionSetup(camera, e);
-    if ((mbNow > 0 || mbForce || mbKeepRT) && !mbRT) mbRT = rt(W, H, T.UnsignedByteType, T.LinearFilter);
+    if ((mbNow > 0 || mbForce || mbKeepRT) && !mbRT) (mbRT = rt(W, H, T.UnsignedByteType, T.LinearFilter)), (mbRT2 = rt(W, H, T.UnsignedByteType, T.LinearFilter));
+    u.uMk.value = mbNow > 0 ? mbKeep : 0;
     if (mbNow > 0 || mbForce) {
       pass(M.fin, mbRT);
       M.mb.uniforms.tSrc.value = mbRT.texture;
+      M.mb.uniforms.uLast.value = 0;
+      pass(M.mb, mbRT2);
+      M.mb.uniforms.tSrc.value = mbRT2.texture;
+      M.mb.uniforms.uLast.value = 1;
       pass(M.mb, null);
     } else pass(M.fin, null);
   }
@@ -562,10 +572,10 @@ const Post = (() => {
     if (typeof Post.onFail === "function") Post.onFail(msg);
   }
   function dispose() {
-    for (const t of [sceneRT, aoRT, aoRT2, mbRT, tinyRT, wetRT, ...wetC, ...bloomD, ...bloomU]) t && t.dispose();
+    for (const t of [sceneRT, aoRT, aoRT2, mbRT, mbRT2, tinyRT, wetRT, ...wetC, ...bloomD, ...bloomU]) t && t.dispose();
     for (const t of [sceneRT, tinyRT]) t && t.depthTexture && t.depthTexture.dispose();
     if (M) for (const k in M) M[k].dispose();
-    sceneRT = aoRT = aoRT2 = mbRT = tinyRT = wetRT = M = null;
+    sceneRT = aoRT = aoRT2 = mbRT = mbRT2 = tinyRT = wetRT = M = null;
     wetC = [];
     bloomD = [];
     bloomU = [];
@@ -594,7 +604,7 @@ const Post = (() => {
       wetO = wet0;
       if (!wetO && wetRT) dropWet();
       // 確かめるために作った描き先は、ぶれを使うまで持たない(シティデュエルでは使わない。4Kでは約30MB)
-      if (mbRT && !(mbAmt > 0.001)) (mbRT.dispose(), (mbRT = null));
+      if (mbRT && !(mbAmt > 0.001)) (mbRT.dispose(), mbRT2.dispose(), (mbRT = mbRT2 = null));
     }
     R.setRenderTarget(null);
     R.info.autoReset = info;
@@ -631,6 +641,7 @@ const Post = (() => {
     // いま「明るさの幅が広い絵」に描いている最中か(begin と end の間)
     drawing: () => inFrame,
     exposure: () => (LOOK[time] || LOOK.day).exp,
+    grade: () => LOOK[time] || LOOK.day, // いまの時間帯の、仕上げの色づくり(look は、時間帯ごとの表ぜんぶ)
     debug(v) {
       if (M) M.fin.uniforms.uDbg.value = v ? 1 : 0;
     },

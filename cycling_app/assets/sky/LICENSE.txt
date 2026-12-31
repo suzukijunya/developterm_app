@@ -1,0 +1,3 @@
+このフォルダの絵(clouds.webp・clouds_s.webp)は、このアプリのために自分のプログラムで計算して作った空の雲です。
+もとのプログラム: kart/tools/clouds.cpp(雲の形と光の計算)・kart/tools/clouds_pack.py(絵の書き出し)
+写真や、ほかの作品の素材は使っていません。

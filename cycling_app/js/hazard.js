@@ -610,8 +610,18 @@ const Hazard = (() => {
       return geo;
     };
     const addM = () => new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
-    const beam = inst(fadeY(new THREE.CylinderGeometry(1, 1, 1, 18, 4, true).translate(0, 0.5, 0), 1.8), addM(), MAXE);
-    const trail = inst(fadeY(new THREE.ConeGeometry(1, 1, 16, 6, true).translate(0, 0.5, 0), 1.5), addM(), NTR);
+    // 筒の左右のふち(見る向きに対して横を向いた所)ほど うすくする。前は ふちがくっきりして、光の柱が四角い板に見えていた
+    const softM = () => {
+      const m = addM();
+      m.onBeforeCompile = (sh) => {
+        sh.vertexShader = "varying vec3 vBn;\nvarying vec3 vBp;\n" + sh.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n mat4 bm = viewMatrix * modelMatrix * instanceMatrix;\n vBn = (bm * vec4(position.x, 0.0, position.z, 0.0)).xyz;\n vBp = (bm * vec4(position, 1.0)).xyz;");
+        sh.fragmentShader = "varying vec3 vBn;\nvarying vec3 vBp;\n" + sh.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n diffuseColor.rgb *= pow(abs(dot(normalize(vBn), normalize(vBp))), 2.0) * 1.5;");
+      };
+      m.customProgramCacheKey = () => "beam1";
+      return m;
+    };
+    const beam = inst(fadeY(new THREE.CylinderGeometry(1, 1, 1, 28, 4, true).translate(0, 0.5, 0), 1.8), softM(), MAXE);
+    const trail = inst(fadeY(new THREE.ConeGeometry(1, 1, 24, 6, true).translate(0, 0.5, 0), 1.5), softM(), NTR);
     // やわらかい光の玉(絵)。カメラの方を向く板にはって使う: 火の玉のまわりの光・落ちた瞬間の光
     const dotT = tex(128, 128, (c) => {
       // (ふちが見えないように、まん中から なめらかに消える。明るさを 1 より上にしても、丸い板に見えない)
