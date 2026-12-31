@@ -170,6 +170,47 @@ void Track::openSpots(int sd) {
 }
 
 // ---- 街の車・自転車の人・歩く人(画面側が、毎コマ場所を渡す) ----
+Sim::Box Sim::boxOf(const Racer& r, const Mover& m, F dd) const {
+  const F y = t->yawAt(r.s);
+  const V3 fw = fwdOf(y), rt = rightOf(y), C = t->pos(m.s, m.d), X(C.x - r.p.x - rt.x * dd, 0, C.z - r.p.z - rt.z * dd);
+  Box B;
+  B.uy = t->yawAt(m.s) - m.pad, B.hl = m.hl, B.hw = m.hw, B.u = fwdOf(B.uy);
+  if (std::fabs(dot(B.u, fw)) < .7f) B.uy += PI * .5f, B.u = fwdOf(B.uy), std::swap(B.hl, B.hw);
+  if (dot(B.u, fw) < 0) B.uy += PI, B.u = fwdOf(B.uy);
+  B.w = V3(-B.u.z, 0, B.u.x), B.a = dot(X, B.u), B.b = dot(X, B.w), B.c = std::max(.7f, dot(B.u, fw));
+  return B;
+}
+void Sim::swing(Racer& r, F h) {
+  if (r.fly || r.state == RS_FALL || r.state == RS_CRASH || r.train > 0) return;
+  const F REACH = .86f, yaw = t->yawAt(r.s); // まん中から、前輪・後輪の先まで
+  F yl = -9, yh = 9, ll = -9, lh = 9;        // 道の向きから見た、車体の向きと、傾きの限り
+  auto side = [&](F D, F dir) { // 横に D m 離れて、dir の向きの面がある
+    if (D >= REACH) return;
+    F k = std::asin(sat((D - .02f) / REACH));
+    yl = std::max(yl, dir - k), yh = std::min(yh, dir + k);
+  };
+  const Smp &e = t->s[r.idx], &p = t->s[t->wrap(r.idx - 1)], &q = t->s[t->wrap(r.idx + 1)];
+  F l = Track::lo(e, 0), g = Track::hi(e, 0);
+  if (!t->loop) t->edge(r.s, 0, l, g);
+  auto dirOf = [&](F a, F b) { return t->loop ? 0.f : -std::atan(clampf((b - a) / (2 * t->ds), -.7f, .7f)); };
+  if (e.fl & FL_WALL_L) side(r.d - l, dirOf(Track::lo(p, 0), Track::lo(q, 0)));
+  if (e.fl & FL_WALL_R) side(g - r.d, dirOf(Track::hi(p, 0), Track::hi(q, 0)));
+  if (r.p.y - t->baseY(r.s, r.d) < 1.7f)
+    for (int i = 0; i < nmv; i++) {
+      const Mover& m = mv[i];
+      if (m.type != 1 || std::fabs(t->diff(r.s, m.s)) > m.hl + m.hw + 9) continue;
+      const Box B = boxOf(r, m);
+      const F x = std::fabs(B.a) - B.hl, y = std::fabs(B.b) - B.hw, cl = (r.v - m.v) * (B.a > 0 ? 1.f : -1.f);
+      if (y >= REACH || (y < 0 && x < .8f)) continue;
+      const F D = std::max(y, 0.f) + std::max(0.f, x - .8f) * REACH / (std::max(1.f, cl) * .20f), k = std::asin(sat((D + .15f) / 1.3f)); // 近づいていくときは、少し手前から、なめらかに
+      side(D, wrapA(B.uy - yaw));
+      if (D < REACH) B.b < 0 ? ll = std::max(ll, -k) : lh = std::min(lh, k);
+    }
+  if (yl > yh) yl = yh = (yl + yh) * .5f;
+  const F tot = wrapA(r.dir + r.body - yaw);
+  if (std::fabs(tot) < 1.7f) r.body += clampf(tot, yl, yh) - tot;
+  r.lean = clampf(r.lean, std::min(ll, 0.f), std::max(lh, 0.f));
+}
 void Sim::movers(Racer& r, F h) {
   const Smp& e = t->s[r.idx];
   if (r.state == RS_FALL || r.p.y - t->baseY(r.s, r.d) > (r.state == RS_FLIP ? 3.2f : 1.7f)) return; // 飛んでいる間は、上を通る(はねとばされただけのときは、車の上へは行かない)
@@ -179,64 +220,73 @@ void Sim::movers(Racer& r, F h) {
   F lo, hi, dd = 0;
   bool pin = false; // 車や人にふさがれて、動けないでいる
   t->edge(r.s, .38f, lo, hi);
+  Slant sl[MAXMV];
+  for (int i = 0; i < nmv; i++) sl[i] = slantOf(mv[i]);
+  auto mid = [&](int j, F u) { return mv[j].d + sl[j].T * clampf(u, -mv[j].hl, mv[j].hl); }; // 車 j のまん中の線の、横の場所(u: 車のまん中から、前へ何m)
   auto body = [&](F x) { // 横の場所 x に、車の体があるか
-    for (int j = 0; j < nmv; j++) { const Mover& o = mv[j]; if (o.type == 1 && std::fabs(t->diff(r.s, o.s)) < o.hl + 1.6f && std::fabs(o.d - x) < o.hw + .28f) return true; }
+    for (int j = 0; j < nmv; j++) { const Mover& o = mv[j]; F u = t->diff(o.s, r.s); if (o.type == 1 && std::fabs(u) < sl[j].L + 1.6f && std::fabs(mid(j, u) - x) < sl[j].W + .28f) return true; }
     return false;
   };
   auto way = [&](int i, F a, F q) { // 車 i の横(q: 左 = -1・右 = 1)を、通り抜けられるか。車の長さの間でいちばん狭い所で見る。ほかの車がふさいでいてもだめ
     const Mover& m = mv[i];
-    const F x = m.d + q * (m.hw + .36f);
-    for (int k = -1; k <= 1; k++) { F l, g; t->edge(r.s + a + k * (m.hl + .4f), .38f, l, g); if (x < l || x > g) return false; }
-    for (int j = 0; j < nmv; j++) { const Mover& o = mv[j]; if (j != i && o.type == 1 && std::fabs(t->diff(m.s, o.s)) < m.hl + o.hl + .6f && std::fabs(o.d - x) < o.hw + .3f) return false; }
+    const F x = q * (sl[i].W + .36f);
+    for (int k = -1; k <= 1; k++) { F l, g, u = k * (sl[i].L + .4f), z = mid(i, u) + x; t->edge(r.s + a + u, .38f, l, g); if (z < l || z > g) return false; }
+    for (int j = 0; j < nmv; j++) { const Mover& o = mv[j]; F u = t->diff(o.s, m.s); if (j != i && o.type == 1 && std::fabs(u) < sl[i].L + sl[j].L + .6f && std::fabs(mid(j, u) - m.d - x) < sl[j].W + .3f) return false; }
     return true;
   };
   for (int i = 0; i < nmv; i++) { // 人には、当たらない: 近づいたら、手前で横へよけて通る(無敵の間・転んですべっている間は、車も)
     Mover& m = mv[i];
-    F a = t->diff(r.s, m.s), b = m.d - r.d, cl = r.v - m.v;
+    F a = t->diff(r.s, m.s), b = mid(i, -a) - r.d, cl = r.v - m.v;
     bool car = m.type == 1;
     if (m.type == 4 || (car && !(ghost && a > m.hl))) continue; // 落ちてくる物の当たりは、画面側(js/hazard.js)が決める
-    F ha = car ? m.hl + .85f : .8f, w = car ? m.hw + .45f : .98f, wm = car ? m.hw + .3f : .62f; // 前後の半分・あけたい幅・いちばん狭くてもあける幅
+    F ha = car ? sl[i].L + .85f : .8f, w = car ? sl[i].W + .45f : .98f, wm = car ? sl[i].W + .3f : .62f; // 前後の半分・あけたい幅・いちばん狭くてもあける幅
     if (a < -ha - .3f || a > ha + 1.2f + std::max(0.f, cl) * .55f) continue;
-    F T_ = std::max(.04f, (a - ha) / std::max(1.f, cl)), pd = r.d + clampf(latV * std::min(T_, .5f), -1.6f, 1.6f), b2 = m.d - pd;
+    F T_ = std::max(.04f, (a - ha) / std::max(1.f, cl)), pd = r.d + clampf(latV * std::min(T_, .5f), -1.6f, 1.6f), md = r.d + b, b2 = md - pd;
     if (std::fabs(b2) >= w && (a > ha + .4f || std::fabs(b) >= w)) continue;
     F sd = std::fabs(b) > .25f ? (b > 0 ? -1.f : 1.f) : (b2 > 0 ? -1.f : 1.f);
     F l2, h2;
     t->edge(r.s + std::max(0.f, a), .38f, l2, h2), l2 = std::max(lo, l2), h2 = std::min(hi, h2); // 相手の横を通るときの、道の限り
-    auto shut = [&](F q) { F x = m.d + q * wm; return x < l2 || x > h2 || body(x); }; // そちら側は、柵や車でふさがっているか
+    auto shut = [&](F q) { F x = md + q * wm; return x < l2 || x > h2 || body(x); }; // そちら側は、柵や車でふさがっているか
     if (shut(sd)) {
       if (!shut(-sd)) sd = -sd;
       else if (a > ha - .2f && r.jam >= 0) { r.v = std::min(r.v, std::max(0.f, m.v + (a - ha - .35f) * 3)), pin |= r.v < 1; m.hit = std::max(m.hit, 1.f); continue; } // どちらも通れない: 後ろで待つ
     }
     F mx = std::min(15.f, 4 + std::fabs(r.v) * .6f); // 止まっているときに、横へすべって見えないように
-    dd += clampf((clampf(m.d + sd * w, l2, h2) - pd) / T_, -mx, mx) * h;
+    dd += clampf((clampf(md + sd * w, l2, h2) - pd) / T_, -mx, mx) * h;
     if (a < ha + 2) m.hit = std::max(m.hit, 1.f), r.v = damp(r.v, std::min(r.v, 15.f), 1.2f, h);
   }
   for (int i = 0; i < nmv; i++) { // 車は、かたい箱: 中へは入れない
     Mover& m = mv[i];
     if (m.type != 1) continue;
-    F a = t->diff(r.s, m.s), b = m.d - r.d - dd, cl = r.v - m.v, L = m.hl + .85f, W = m.hw + .32f, pa = L - std::fabs(a), pb = W - std::fabs(b);
-    const F sg = b > 0 ? -1.f : 1.f, vn = std::max(0.f, -sg * latV); // 車のどちら側にいるか(右 = 1)・車へ寄っていく速さ
+    const F a0 = t->diff(r.s, m.s);
+    if (std::fabs(a0) > m.hl + m.hw + 13) continue;
+    // 道の上の場所(道のりと横)で比べると、きつい角の内側では長さがちぢみ、ななめの車もはみ出す。車の向きの箱で、本当の長さで見る
+    const Box B = boxOf(r, m, dd);
+    const V3 fw = fwdOf(yaw);
+    const F hl = B.hl, a = B.a, b = B.b, c = B.c, T = sl[i].T, cl = r.v - m.v, L = hl + .85f, W = B.hw + .32f, pa = (L - std::fabs(a)) / c, pb = (W - std::fabs(b)) / c;
+    const F sg = b > 0 ? -1.f : 1.f, vn = std::max(0.f, -sg * (latV * c + r.v * dot(fwdOf(r.dir), fw) * dot(fw, B.w))); // 車のどちら側にいるか(右 = 1)・車へ寄っていく速さ
     // 車と柵の間のあき(体の幅を引いた残り)。いまの所と、車の横を抜けきる所
-    auto gap = [&](F ahead) { F l, g; t->edge(r.s + ahead, .38f, l, g); return sg > 0 ? g - m.d - W : m.d - W - l; };
-    if (pb <= 0 && !ghost && m.v > -1 && cl > -.5f && pb > -1.6f && a > -m.hl * .3f && a < L + 9) { // この先で柵が寄ってきて、車との間がふさがる: その手前で止まれるように、ブレーキ
+    auto gap = [&](F ahead) { F l, g; t->edge(r.s + ahead, .38f, l, g); const F q = m.d + T * clampf(ahead - a0, -hl, hl); return sg > 0 ? g - q - W / c : q - W / c - l; };
+    if (r.state != RS_RUN && pb <= 0 && pb > -.5f && pa > 0 && gap(0) > .1f) dd += sg * std::min(pb + .5f, 6.5f * h); // くるくる回っている・転んでいる自転車: 前輪や後輪が車に当たらない所まで、ずれる
+    if (pb <= 0 && !ghost && m.v > -1 && cl > -.5f && pb > -1.6f && a > -hl * .3f && a < L + 9) { // この先で柵が寄ってきて、車との間がふさがる: その手前で止まれるように、ブレーキ
       const F c1 = std::max(cl, 1.f); F t1 = std::min(1.3f, (a + L) / c1); bool shy = false;
       for (int k = 0; k <= 6; k++) {
         F T_ = std::max(0.f, a - L) / c1 + (t1 - std::max(0.f, a - L) / c1) * k / 6;
         if (T_ < t1 && gap(std::max(r.v, c1) * T_) < -.05f) { r.v = std::max(r.v - 60 * h, std::min(r.v, std::max(0.f, m.v) + std::sqrt(80 * std::max(0.f, c1 * T_ - .4f)))), shy = true; break; }
       }
-      if (shy && r.v < 6 && way(i, a, -sg)) dd -= sg * 3 * h, pin |= r.v < 2; // 止まったら、空いている反対側へ回る
+      if (shy && r.v < 6 && way(i, a0, -sg)) dd -= sg * 3 * h, pin |= r.v < 2; // 止まったら、空いている反対側へ回る
     }
     if (pa <= -.45f || pb <= 0 || (pa <= 0 && (r.v > 6 || cl < -.5f))) continue;
     m.hit = std::max(m.hit, 1.f);
     if (r.v < 2) pin = true;
     if (r.jam < 0) continue;
-    const V3 fw = fwdOf(yaw);
-    bool side = pb < .30f || pb < pa * .6f || ghost, past = a < -m.hl * .3f, shut = gap(0) < -.06f || (!past && gap(r.v * (cl > 1 ? std::min(1.f, (a + L) / cl) : 1.f)) < -.1f);
-    if (pa > 0 && ghost && shut && way(i, a, -sg)) dd -= sg * 14 * h; // 無敵なのに、はさまっている: 空いている反対側へ抜ける
+    bool side = pb < .30f || pb < pa * .6f || ghost, past = a < -hl * .3f, shut = gap(0) < -.06f || (!past && gap(r.v * (cl > 1 ? std::min(1.f, (a + L) / cl) : 1.f)) < -.1f);
+    const F gv = std::min(14.f, 6 + .4f * std::fabs(r.v)); // 無敵の間に、横へよける速さ(止まりかけのときに、横へ飛んで見えないように)
+    if (pa > 0 && ghost && shut && way(i, a0, -sg)) dd -= sg * gv * h; // 無敵なのに、はさまっている: 空いている反対側へ抜ける
     else if (pa > 0 && side && !shut) { // 横からこする: 外へ押し出し、横腹にそって進む
-      dd += sg * std::min(pb, ((ghost ? 14.f : 9.f) + vn) * h), r.v *= 1 - .6f * h;
+      dd += sg * std::min(pb, ((ghost ? gv : 9.f) + vn) * h), r.v *= 1 - .6f * h;
       if (vn > 0) {
-        F k = dot(r.kick, rr), q = wrapA(r.dir - yaw);
+        F k = dot(r.kick, rr), q = wrapA(r.dir - B.uy);
         if (k * sg < 0) r.kick -= rr * k;
         if (q * sg > 0 && std::fabs(q) < 1.4f) r.dir = wrapA(r.dir - q * std::min(1.f, 9 * h));
         if (vn > 2.5f && r.bumpT <= 0) r.kick += rr * (sg * std::min(3.f, vn * .3f));
@@ -252,7 +302,7 @@ void Sim::movers(Racer& r, F h) {
       if (pa > 0 && !side && cl * sgn(a) > 5 && hit(r, cl * sgn(a) > 16, -1, 100)) m.hit = 2;
       if (r.v < 6) { // 止まったら、通り抜けられる側へずれて、また走り出せるように(曲がろうとしている側が空いていれば、そちらへ)
         const F go = r.lane - r.d, near_ = b > 0 ? -1.f : 1.f, st = r.stuckT > .4f && std::fabs(go) > .3f ? sgn(go) : std::fabs(r.st) > .3f ? sgn(r.st) : near_;
-        F sd = way(i, a, st) ? st : way(i, a, -st) ? -st : 0;
+        F sd = way(i, a0, st) ? st : way(i, a0, -st) ? -st : 0;
         dd += sd * (r.stuckT > .4f ? 3.6f : 2.8f) * h;
       }
       F q = (a > 0 ? -1.f : 1.f) * std::max(0.f, pa);

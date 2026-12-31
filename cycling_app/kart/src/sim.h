@@ -70,7 +70,14 @@ struct Ent {
 };
 struct Part { V3 p, v; F life = 0, max = 1, size = .1f, grow = 0, drag = 1, grav = 0; uint8_t r = 255, g = 255, b = 255, a = 255; int type = 0; }; // type 0: 水 1: 火花(光る線) 2: けむり・もや 3: 紙吹雪 4: 光の玉 5: 泡
 struct Event { int type, who, a, b; V3 p; F x; };
-struct Mover { F type, s, d, v, hw, hl, hit, pad; }; // 街の車(1)・自転車の人(2)・歩く人(3)・落ちてくる物(4。相手がよけるだけ。pad: 見落とした選手の印): 場所・進む速さ・半分の幅・半分の長さ・当たった印
+struct Mover { F type, s, d, v, hw, hl, hit, pad; }; // 街の車(1。pad: 道の向きから、右へ何ラジアン向いているか)・自転車の人(2)・歩く人(3)・落ちてくる物(4。相手がよけるだけ。pad: 見落とした選手の印): 場所・進む速さ・半分の幅・半分の長さ・当たった印
+struct Slant { F T = 0, W, L; }; // ななめを向いた車を、道の向きで見た形: 1m 進むごとに横へずれる量・横の半分の幅・前後の半分の長さ
+inline Slant slantOf(const Mover& m) {
+  if (m.type != 1 || std::fabs(m.pad) < .02f) return {0, m.hw, m.hl};
+  F c = std::cos(m.pad), s = std::fabs(std::sin(m.pad));
+  if (s > .72f) return {0, m.hw * std::fabs(c) + m.hl * s, m.hl * std::fabs(c) + m.hw * s}; // 横を向いている
+  return {std::sin(m.pad) / c, m.hw / c, m.hl * c + m.hw * s};
+}
 const int MAXMV = 40;
 
 struct Cam { V3 eye, r, u, f, vel; F fov = 1, yaw = 0, pitch = 0, dist = 4.6f, y = 0, shake = 0, back = 0, sky = 0, side = 1, fall = 0; V3 off; bool init = false; }; // fall・off: 転んでいる間、投げ出された乗り手のほうを、近くから映す。 sky: 飛んでいる間、少しはなれて横から見る強さ side: どちら側から
@@ -138,6 +145,10 @@ struct Sim {
   void thinkItem(Racer& r, Input& q, F km, F h);
   // 行って終わりのコース(open.cpp)
   void movers(Racer& r, F h);
+  // 車 m を、その車の向きの箱で見る。u・w: 車の前後・横の軸(道の向きに近いほうを前後にする) uy: u の向き a・b: 選手から見た車のまん中(前・右) c: u と道の向きの近さ
+  struct Box { V3 u, w; F uy, hl, hw, a, b, c; };
+  Box boxOf(const Racer& r, const Mover& m, F dd = 0) const;
+  void swing(Racer& r, F h); // 車や柵のすぐ横では、前輪・後輪・肩が入りこまないように、車体の向きと傾きをおさえる(見た目だけ)
   F openLane(Racer& r, F& want, F& lo, F& hi, bool& hurry);
   static F tightK(F k);
   F tightAt(F s) const;

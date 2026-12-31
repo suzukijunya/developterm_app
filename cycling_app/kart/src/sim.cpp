@@ -224,7 +224,7 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
   r.slipFx = damp(r.slipFx, sat(r.slipT / 1.35f), 5, h);
 
   tricks(r, q, h);
-  if (r.state != RS_FALL) ground(r, h);
+  if (r.state != RS_FALL) ground(r, h), swing(r, h);
   else r.vy -= GRAV * h, r.p.y += r.vy * h, r.p += fwdOf(r.dir) * (r.v * h);
   if (r.state != RS_FALL) items(r, q, h);
 

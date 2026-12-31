@@ -181,6 +181,10 @@ const Race = (() => {
     const q = b + k * 19, dx = p.x - f[q], dz = p.z - f[q + 2], h = Math.hypot(f[q + 3], f[q + 5]) || 1, ok = m < 400;
     if (ok) (e.ks = k + clamp((dx * f[q + 3] + dz * f[q + 5]) / h, -1, 1)), (e.kd = (dz * f[q + 3] - dx * f[q + 5]) / h);
     else { const w = road.wide(e.along); (e.ks = e.along), (e.kd = (w.L + w.R) / 2 - e.off); } // まだ場所が決まっていない
+    if (e.kind === "car") { // 道の向きから、右へどれだけ(ラジアン)向いているか。前後ろは区別しない
+      const Q = e.obj.quaternion, X = 1 - 2 * (Q.y * Q.y + Q.z * Q.z), Z = 2 * (Q.x * Q.z - Q.w * Q.y), a = X * f[q + 3] + Z * f[q + 5], c = X * f[q + 6] + Z * f[q + 8];
+      e.ky = ok ? Math.atan2(a < 0 ? -c : c, Math.abs(a)) : 0;
+    }
     if (e.kind === "ped") { // 左の柵の線から、外へ何m離れているか(- は内側)
       const i = Math.max(1, Math.min(road.n - 2, Math.round(e.ks))) * 19 + b, w = (o) => f[i + o + 12] + f[i + o + 15];
       e.kw = -e.kd - (e.out ? Math.max(w(-19), w(0), w(19)) : Math.min(w(-19), w(0), w(19)));
@@ -197,7 +201,7 @@ const Race = (() => {
         if (e.off == null || n >= 40) continue;
         const car = e.kind === "car", z = car && (e.obj.userData.size || [4.8, 2.5]);
         spot(e);
-        put(e, car ? 1 : e.kind === "bike" ? 2 : 3, e.ks, e.kd, (e.cv || 0) * e.dir, z ? z[1] / 3 : 0.3, z ? z[0] / 2.5 : 0.3);
+        put(e, car ? 1 : e.kind === "bike" ? 2 : 3, e.ks, e.kd, (e.cv || 0) * e.dir, z ? z[1] / 3 : 0.3, z ? z[0] / 2.5 : 0.3, car ? e.ky : 0);
       }
     else if (Hazard.on())
       for (const e of Hazard._st().E) {

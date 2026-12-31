@@ -83,6 +83,8 @@ void Scene::bike(Sim& S, int i, F dt) {
   // カメラのすぐ前に来た相手は、すかす
   fade[i] = i ? 1 - smooth(1.1f, 2.5f, len(r.p + V3(0, 1.1f, 0) - S.cam.eye)) : 0;
   if (fade[i] > .97f) vis[i] = false;
+  // 無敵の間(転んで起きたあと・コースへもどったあと・車にはさまれて通り抜けるとき)は、点滅する: 0.2秒ごとに、少しだけ消える
+  if (r.inv > 0 && r.state == RS_RUN && S.phase == 2 && std::fmod(S.time + 100 + i * .03f, .2f) < .075f) vis[i] = false;
   if (!bikes) {
     F q[28] = {W.x.x, W.x.y, W.x.z, W.y.x, W.y.y, W.y.z, W.z.x, W.z.y, W.z.z, W.p.x, W.p.y, W.p.z, p.tuck, p.stand, p.ck, r.pedal, p.fd, p.foot[0], p.foot[1], p.cheer, r.st - r.aR * 1.6f, p.headY, S.t->baseY(r.s, r.d), vis[i] ? 1.f : 0.f, r.crank, r.wheel, (F)r.state, r.air ? r.airT : -1.f};
     std::memcpy(body[i], q, sizeof q);
