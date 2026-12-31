@@ -169,7 +169,7 @@ void Sim::racer(Racer& r, const Input& in0, F h) {
   if (r.v < -.1f) w = -w;
   if (r.train <= 0) r.dir = wrapA(r.dir - w * h); // yaw は左が +、右へ曲がると減る
   if (sky && r.train <= 0) { // 飛んでいる間は、ひとりでに道にそって進む(ハンドルは、車体を回すのに使う)
-    F ls = r.s + r.v * .3f, wd = std::max(.4f, t->at(ls).hw - .9f);
+    F ls = r.s + r.v * .3f, wd = std::max(.4f, (t->loop ? t->at(ls).hw : Track::half(t->at(ls))) - .9f);
     r.dir = dampA(r.dir, t->yawAt(ls) - std::atan2(clampf(r.lane, -wd, wd) - r.d, std::max(8.f, r.v * .8f)), 3.2f, h);
   }
   F wantBody = r.dd ? -r.dd * (.40f + .22f * r.st * r.dd) : -r.st * .06f * sat(sp / 12);
@@ -332,15 +332,22 @@ void Sim::walls(Racer& r, F h) {
       }
   }
   bool wl = e.fl & FL_WALL_L, wr = e.fl & FL_WALL_R;
-  F lo = wl ? Track::lo(e, R_) : -1e9f, hi = wr ? Track::hi(e, R_) : 1e9f;
+  F lo = Track::lo(e, R_), hi = Track::hi(e, R_);
+  if (!t->loop) t->edge(r.s, R_, lo, hi);
+  if (!wl) lo = -1e9f;
+  if (!wr) hi = 1e9f;
   if (r.d >= lo && r.d <= hi) return;
   F sd = r.d > hi ? 1.f : -1.f, over = sd > 0 ? r.d - hi : lo - r.d, rl = std::sqrt(e.r.x * e.r.x + e.r.z * e.r.z);
   V3 rt(e.r.x / rl, 0, e.r.z / rl);
   r.p -= rt * (sd * over), r.d = sd > 0 ? hi : lo;
   V3 vel = fwdOf(r.dir) * r.v + rightOf(r.dir) * r.slide + r.kick;
-  F vn = dot(vel, rt) * sd; // 壁へ向かう速さ
-  if (vn <= 0) return;
-  F yaw = t->yawAt(r.s), a = wrapA(r.dir - yaw);
+  F vn = dot(vel, rt) * sd, w = 0; // 壁へ向かう速さ・壁の線の、道の向きからのずれ(1m 進む間に右へ何m)
+  if (!t->loop) { // 斜めに寄ってくる柵: 当たったら、柵の向きにそって曲がる
+    const Smp &p = t->s[t->wrap(r.idx - 1)], &q = t->s[t->wrap(r.idx + 1)];
+    w = clampf((sd > 0 ? Track::hi(q, R_) - Track::hi(p, R_) : Track::lo(q, R_) - Track::lo(p, R_)) / (2 * t->ds), -.7f, .7f);
+    if (vn - sd * w * dot(vel, fwdOf(t->yawAt(r.s))) <= 0) return;
+  } else if (vn <= 0) return;
+  F yaw = t->yawAt(r.s) - std::atan(w), a = wrapA(r.dir - yaw);
   bool rev = std::fabs(a) > PI / 2;
   F base = rev ? wrapA(yaw + PI) : yaw, rel = wrapA(r.dir - base);
   F hard = sat(vn / 14);

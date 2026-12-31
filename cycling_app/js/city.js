@@ -14594,13 +14594,20 @@ const City = (() => {
     }
     // その種類の通る位置(センターラインから左へ何m。+が左)。q: roadAt の値。ro: 自転車の走る線(rideAt)
     const halfW = (e) => (e.obj.userData.size ? e.obj.userData.size[1] / 3 : 0.85), halfL = (e) => (e.obj.userData.size ? e.obj.userData.size[0] / 2.5 : 1.9); // 車の半分の幅・長さ
+    const ahead = (e) => (e.kind === "car" ? 9 + (e.cv || 0) * 0.9 : 9); // 道が細くなるのを、何m先まで見るか
     function laneOff(e, q, ro) {
       const W = q ? q.W : 4, L = q ? q.L : 2; // 左端までの距離
       // カートのレース: 選手は道いっぱいに走る。車は、細い道では はしへ寄り、広い道では車線の真ん中。人は歩道か、道のいちばんはし
       if (raceOn()) {
-        const m = Race.lim(e.along, e.dir), l = Math.min(L, m.L), r = Math.max(L - W, m.R); // 柵の内側
+        const m = Race.lim(e.along, e.dir, ahead(e)), l = Math.min(L, m.L), r = Math.max(L - W, m.R); // 柵の内側
         if (e.kind === "car") return l - r < 6.5 ? (e.dir > 0 ? l - halfW(e) - 0.15 : r + halfW(e) + 0.15) : e.dir > 0 ? l - 1.95 : r + 1.9;
-        if (e.kind === "ped") return W >= 5.5 ? L + (e.dir > 0 ? 1.25 : 1.95) + e.lane * 0.6 : Math.min(L - (e.dir > 0 ? 0.1 : 0.42), m.L - 0.3);
+        if (e.kind === "ped") {
+          if (e.out == null) e.out = W >= 5.5; // 柵の外(歩道)の人か、細い道で柵の内側を歩く人か。とちゅうで柵をまたがない
+          const f = e.off == null || e.kw == null ? null : e.off - e.kw; // 柵の線(いまの所で測る)
+          if (!e.out) return Math.min(L - (e.dir > 0 ? 0.1 : 0.42), m.L - 0.3, f == null ? 99 : f - 0.3);
+          const L2 = Math.max(L, Race.wide(e.along + e.dir * 2.5).L); // 少し先で道が広がるなら、早めに外へ
+          return Math.max(L2 + (e.dir > 0 ? 1.25 : 1.95) + e.lane * 0.6, Math.min(L2 + 2.9, Math.max(Race.outer(e.along), f == null ? -99 : f) + 0.8));
+        }
         return l - 0.9;
       }
       if (e.kind === "car") {
@@ -14628,7 +14635,7 @@ const City = (() => {
       if (e.bo == null) (e.bo = T), (e.bv = 0);
       else if (e.kind === "bike") e.bo = T; // 走る線は、もうなめらか
       else {
-        const car = e.kind === "car", h = dt * Math.min(1, v / (car ? 3 : 0.8)), w = car ? 2 : 1.5, d = e.bo - T, m = (e.bv + w * d) * h, f = Math.exp(-w * h);
+        const car = e.kind === "car", h = dt * Math.min(1, v / (car ? 3 : 0.8)), w = car ? 2 : e.out ? 2.6 : 1.5, d = e.bo - T, m = (e.bv + w * d) * h, f = Math.exp(-w * h);
         (e.bo = T + (d + m) * f), (e.bv = (e.bv - w * m) * f);
       }
       const hs = dt * Math.min(1, v / 2);
@@ -14702,8 +14709,9 @@ const City = (() => {
     // これから近づく相手ごとに「入れない幅」を出し、空いている所のうち、もとの線にいちばん近い所へ寄る(e.shift)。空きがなければ、後ろについて歩く。返す値は、出してよい速さ
     const near = [];
     function walkRound(e, v) {
-      const m = Race.lim(e.along, e.dir), wide = e.W >= 5.5, r = bodyR(e), l = bodyL(e);
-      const lo = Math.min(e.bo, wide ? e.L + 0.5 : Math.min(e.L, m.L - 0.2) - 1.1), hi = Math.max(e.bo, wide ? e.L + 2.7 : Math.min(e.L + 0.1, m.L - 0.2));
+      const m = Race.lim(e.along, e.dir), wide = e.out, r = bodyR(e), l = bodyL(e);
+      if (wide) for (let x = 1; x < 5; x++) { const q = roadAt(e.along + e.dir * x, near.q || (near.q = {})); if (q && q.W < 5.5) { v = Math.min(v, Math.max(0, x - 1.6)); break; } } // 歩道が終わる手前で立ち止まって、レースを見る
+      const lo = Math.min(e.bo, wide ? Math.max(e.L + 0.5, Race.outer(e.along) + 0.65) : Math.min(e.L, m.L - 0.2) - 1.1), hi = Math.max(e.bo, wide ? e.L + 2.7 : Math.min(e.L + 0.1, m.L - 0.2));
       near.length = 0;
       for (const o of list) {
         if (o === e || o.off == null) continue;
@@ -14736,7 +14744,7 @@ const City = (() => {
     // 車・自転車(選手と同じ向き): 前の人・自転車を、右へふくらんで抜く。車は、向こうから来る車とすれ違うまでは ふくらまない。
     // すき間ができるまでは、後ろについて走る(e.yv = 出してよい速さ)。m: ジャンプ台をよける幅。返す値は、もとの線からよける幅
     function swerve(e, v, m) {
-      const q0 = Race.lim(e.along, e.dir), r = bodyR(e), l = bodyL(e), car = e.kind === "car", right = q0.R + r + 0.15, b0 = Math.max(right, e.bo + m), left = car || m < 0 ? Math.max(b0, right) : Math.max(b0, q0.L - 0.35);
+      const q0 = Race.lim(e.along, e.dir, ahead(e)), r = bodyR(e), l = bodyL(e), car = e.kind === "car", right = q0.R + r + 0.15, b0 = Math.max(right, e.bo + m), left = car || m < 0 ? Math.max(b0, right) : Math.max(b0, q0.L - 0.35);
       near.length = 0;
       for (const o of list) {
         if (o === e || o.off == null) continue;

@@ -89,11 +89,20 @@ const Race = (() => {
     });
     (G.mode = "load"), (L.t0 = performance.now()), (L.free = L.fin = L.drawAt = 0), (L.sync = null), (L.spots = false), (L.fenceT = 9), (V = null);
   }
+  // C++ がなめらかにした道の左右の端(柵を置く所)を、街の車の側(road.lim)にも写す
+  function edges(a, b) {
+    const q = new Float32Array(x.memory.buffer, x.kt_ptr(9), road.n * 19);
+    for (let i = Math.max(0, a); i <= Math.min(road.n - 1, b); i++) {
+      const k = i * 19, o = road.of[i];
+      (road.lm[i * 2] = o + q[k + 12] + q[k + 15]), (road.lm[i * 2 + 1] = o - q[k + 12] - q[k + 16]);
+    }
+  }
   // 道の変わった所を C++ へ渡す(1コマに ms だけ使う)
   function roads(ms) {
     const r = road.step(new Float32Array(x.memory.buffer, x.kt_ptr(44), road.n * 10), ms);
     if (!r) return;
     x.kt_route(r[0], r[1]);
+    edges(r[0] - 32, r[1] + 14);
     if (!WR) S.Roads.laneCheck(r[0], r[1]);
     if (!L.spots) x.kt_spots(1), (L.spots = true), line(), x.kt_step(1 / 60, 0, 0, 0, 0), see();
     parts.build(), (L.fence = true);
@@ -172,6 +181,10 @@ const Race = (() => {
     const q = b + k * 19, dx = p.x - f[q], dz = p.z - f[q + 2], h = Math.hypot(f[q + 3], f[q + 5]) || 1, ok = m < 400;
     if (ok) (e.ks = k + clamp((dx * f[q + 3] + dz * f[q + 5]) / h, -1, 1)), (e.kd = (dz * f[q + 3] - dx * f[q + 5]) / h);
     else { const w = road.wide(e.along); (e.ks = e.along), (e.kd = (w.L + w.R) / 2 - e.off); } // まだ場所が決まっていない
+    if (e.kind === "ped") { // 左の柵の線から、外へ何m離れているか(- は内側)
+      const i = Math.max(1, Math.min(road.n - 2, Math.round(e.ks))) * 19 + b, w = (o) => f[i + o + 12] + f[i + o + 15];
+      e.kw = -e.kd - (e.out ? Math.max(w(-19), w(0), w(19)) : Math.min(w(-19), w(0), w(19)));
+    }
   }
   function movers() {
     P.mem();
@@ -422,7 +435,7 @@ const Race = (() => {
   return {
     on: () => on, load, start, msg, fail: (h) => hud && hud.error(h + (MAGMA ? "" : '<br><br><a href="street.html?setup">道のりを選び直す</a>')), tick, place, camera, draw, block, cover,
     held: () => G.mode === "load", frozen: () => !!G.hold, spray, waiting: () => G.mode === "load" || G.ph < 2, chase: () => !K.fp,
-    racers: () => R, wide: (al) => road.wide(al), lim: (al, dir) => road.lim(al, dir), dirty: (a0, a1) => road && road.dirty(a0, a1), where: (t) => hud.where(t), objs: () => [...B.map((b) => b.g), parts.root],
+    racers: () => R, wide: (al) => road.wide(al), lim: (al, dir, far) => road.lim(al, dir, far), outer: (al) => road.outer(al), dirty: (a0, a1) => road && road.dirty(a0, a1), where: (t) => hud.where(t), objs: () => [...B.map((b) => b.g), parts.root],
     _st: () => ({ G, P, x, S, C, road, parts, B, R, L, K, hud, au, sel, opt, V, rc, HR, mvE }),
   };
 })();

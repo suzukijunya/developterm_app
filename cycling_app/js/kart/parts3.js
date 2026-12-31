@@ -282,7 +282,9 @@ void main(){
           const d = sd * (e + 0.3);
           this.at(i, d, 0, P);
           if (last && P.distanceTo(last) < 1.14) continue;
-          this.at(i - 0.5, d, 0, a), this.at(i + 0.5, d, 0, b);
+          // 道の幅が変わる所では、柵も、ふちの線にそってななめに向ける
+          const w = (j) => S[j * 19 + 12] + (sd < 0 ? S[j * 19 + 15] : S[j * 19 + 16]) - e, sl = Math.max(-0.8, Math.min(0.8, (w(i + 1) - w(i - 1)) / 2)) * 0.5 * sd;
+          this.at(i - 0.5, d - sl, 0, a), this.at(i + 0.5, d + sl, 0, b);
           const yaw = Math.atan2(b.x - a.x, b.z - a.z);
           (last ||= new T.Vector3()).copy(P);
           F.setMatrixAt(n, M.compose(P, Q.setFromAxisAngle(Y, yaw), one)), F.setColorAt(n, run++ & 1 ? wh : red), n++;

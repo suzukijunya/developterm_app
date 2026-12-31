@@ -61,7 +61,7 @@ struct Racer {
   F crank = 0, wheel = 0, pedal = 0; // 見た目(ペダル・車輪の回り)
   F bumpT = 0, wallT = 9, useT = 9, coinT = 9, cheer = 0;
   // 相手の頭
-  F skill = 1, laneO = 0, lane = 0, laneT = 0, thinkT = 0, itemW = 0, aiMul = 1; bool aiDrift = false; int aiTier = 2; F stuckT = 0; F avoid = 0;
+  F skill = 1, laneO = 0, lane = 0, laneT = 0, thinkT = 0, itemW = 0, aiMul = 1; bool aiDrift = false; int aiTier = 2; F stuckT = 0; F avoid = 0; F jam = 0; // jam: 車にはさまれて動けない時間
   bool leap = false; F lift = 0, liftV = 0; // 行って終わりのコースの大ジャンプ: 飛ぶ線からの高さ
 };
 struct Ent {

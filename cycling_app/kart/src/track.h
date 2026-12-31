@@ -91,12 +91,19 @@ struct Track {
   void openInit(int n, F ds, F start, F goal, int laps);
   void openSet(const F* in, int i0, int i1);
   void openWall(int i, F l, F r);
+  void taper(int i0, int i1);
   void openLine(int i0, int i1);
   void openBlock(int b);
   void openSpots(int seed);
   // 壁から m だけ内側の、左と右の限り(道がそれより狭ければ、まん中)
   static F lo(const Smp& e, F m) { F a = -(e.hw + e.ml - m), b = e.hw + e.mr - m; return a <= b ? a : (a + b) * .5f; }
   static F hi(const Smp& e, F m) { F a = -(e.hw + e.ml - m), b = e.hw + e.mr - m; return a <= b ? b : (a + b) * .5f; }
+  void edge(F ss, F m, F& l, F& h) const { // 道のり ss での左右の限り(点と点の間は、なめらかにつなぐ)
+    F f = ss / ds; int i = (int)std::floor(f); F u = f - i;
+    const Smp &a = s[wrap(i)], &b = s[wrap(i + 1)];
+    l = lo(a, m) + (lo(b, m) - lo(a, m)) * u, h = hi(a, m) + (hi(b, m) - hi(a, m)) * u;
+  }
+  static F half(const Smp& e) { return e.hw + std::min(0.f, std::min(e.ml, e.mr)); } // 左右どちらへも走れる幅(まん中から)
   static F gapOf(const Smp& e) { return .38f + clampf(e.hw * .26f, .12f, .62f); } // 走りやすい線と、壁の間のすき間
   F lapLen() const { return loop ? len : (goalS - startS) / laps; } // 1周(1区間)の長さ
   F baseY(F ss, F d) const { return pos(ss, d).y - rampH(ss, d); }  // ジャンプ台をのぞいた、道の面の高さ

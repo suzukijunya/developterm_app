@@ -75,17 +75,19 @@
       const C = this.C, al = Math.min(C.len, i), e = this.wide(al), W = e.L - e.R, hw = Math.max(1.2, W / 2 - EDGE), off = (e.L + e.R) / 2, p = C.lane(al, off, hw);
       const rx = -p.tz, rz = p.tx; // 右の向き
       let ml = 0.12, mr = 0.12;
-      if (!C.magma && Math.max(p.kn || 0, p.kp || 0, Math.abs(p.k)) > 0.018) {
+      const P = (d) => this.on(p.x + rx * d, p.z + rz * d, al, W);
+      if (!C.magma && (Math.abs(p.k) > 0.018 || !P(0.35 - hw) || !P(0) || !P(hw - 0.35))) {
         // 角: 内側は、縁石や塀の角を切らない所まで。外側は、交差点の広い所も少し使える。
-        // 外側の、道の上の点から始めて、内側へ・外側へ、道が続く所までを調べる
-        const sg = p.k > 0 ? 1 : -1, P = (d) => this.on(p.x + rx * d, p.z + rz * d, al, W);
-        let d0 = -sg * hw * 0.75;
-        if (!P(d0)) d0 = -sg * hw * 0.3;
-        if (P(d0)) {
-          let a = d0, b = d0;
-          while (a > -hw - 2.5 && P(a - 0.25)) a -= 0.25;
-          while (b < hw + 2.5 && P(b + 0.25)) b += 0.25;
-          if (b - a > 1.6) (ml = -a - EDGE - hw + 0.12), (mr = b - EDGE - hw + 0.12);
+        // 角と角の間: 丸めた線が、道の外へずれていることがある(最大3mほど)。まっすぐでも、道の上にない所は測り直す。
+        // 道の上の点から始めて、左へ・右へ、道が続く所までを調べる。はじめの点は、角の外側から順に、線の近くで探す。なければ、もっと外で探す
+        const sg = p.k > 0 ? 1 : -1, O = hw + 2.5, at = [-0.75, -0.3, 0.3, 0.75].map((u) => sg * hw * u);
+        for (let d = hw; d < hw + 4; d += 0.5) at.push(-sg * d, sg * d);
+        for (const d0 of at) {
+          if (!P(d0)) continue;
+          let a = d0, b = d0; // 先に線の側のふちを決めて、反対側は、そこから道の幅のぶんまで
+          if (d0 < 0) { while (b < O && P(b + 0.25)) b += 0.25; while (a > Math.min(-O, b - W) && P(a - 0.25)) a -= 0.25; }
+          else { while (a > -O && P(a - 0.25)) a -= 0.25; while (b < Math.max(O, a + W) && P(b + 0.25)) b += 0.25; }
+          if (b - a > 1.6) { (ml = -a - EDGE - hw + 0.12), (mr = b - EDGE - hw + 0.12); break; }
         }
       }
       const q = this.wl.get(i);
@@ -106,12 +108,19 @@
       }
     }
     // 街の車が通ってよい左右の端: 選手が走れる端(柵を置く所)の、内側。車の長さと、行く先(dir の向き)のぶんも見る
-    lim(al, dir = 0) {
+    lim(al, dir = 0, far = 9) {
       const w = this.wide(al), i = Math.round(al);
       let L = w.L, R = w.R;
-      for (let j = Math.max(0, i - (dir < 0 ? 9 : 4)), e = Math.min(this.n - 1, i + (dir > 0 ? 9 : 4)); j <= e; j++) { const a = this.lm[j * 2], b = this.lm[j * 2 + 1]; if (a < L) L = a; if (b > R) R = b; }
+      far = Math.round(far);
+      for (let j = Math.max(0, i - (dir < 0 ? far : 4)), e = Math.min(this.n - 1, i + (dir > 0 ? far : 4)); j <= e; j++) { const a = this.lm[j * 2], b = this.lm[j * 2 + 1]; if (a < L) L = a; if (b > R) R = b; }
       if (L - R < 2.4) { const m = (L + R) / 2; (L = m + 1.2), (R = m - 1.2); }
       return { L, R };
+    }
+    // 左の柵を置く線の、いちばん外側(歩道の人は、これより外を歩く)
+    outer(al) {
+      let m = -99;
+      for (let j = Math.max(0, Math.round(al) - 2), e = Math.min(this.n - 1, Math.round(al) + 2); j <= e; j++) if (this.lm[j * 2] > m) m = this.lm[j * 2];
+      return m;
     }
     dirty(a0, a1) {
       const k0 = Math.floor(a0 / 4) - 3, k1 = Math.ceil(a1 / 4) + 3;
