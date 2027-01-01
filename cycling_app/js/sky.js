@@ -3,7 +3,7 @@
 // 絵には「日の光の当たり方(昼・夕方)・空からの光・不透明さ」だけが入っていて、色はここで時間帯に合わせて付ける。
 // 窓や車への映り込みを撮るときも、この空がそのまま写る。マグマのコースは js/world.js の空を使う
 const Sky = (() => {
-  let T = null, mesh = null, U = null, state = "none", key = "day";
+  let T = null, mesh = null, U = null, state = "none", key = "day", hdr = false;
   // z: 真上 / m: 高さ20度あたり / h: 地平線 / k: [地平線の色が消える速さ, 真上の色になる速さ, かすみのうすさ, 雲の光の段(0=昼 1=夕方)]
   // glow: 日の沈む方角の色 [色, 強さ, 上へうすれる速さ] / sun: 太陽(月)のまわりの光の色 / disc: [見かけの半径(度), まぶしさ, 上の光の色をまぜる割合]
   // cs・ca: 雲の、日の当たる所・かげの所の色 / el: 太陽の高さ(度)を光の向きと別にするとき(夕方は、地平線の近くに見せる)
@@ -17,7 +17,14 @@ const Sky = (() => {
   const FRAG = `
     varying vec3 vD;
     uniform sampler2D uC; uniform float uHas, uRot, uCap, uStar, uCity, uT, uSoft;
-    uniform vec3 uZ, uM, uH, uFog, uSD, uSC, uCS, uCA; uniform vec4 uK, uG; uniform vec3 uDisc; uniform float uGk;
+    uniform vec3 uZ, uM, uH, uFog, uSD, uSC, uCS, uCA; uniform vec4 uK, uG; uniform vec3 uDisc; uniform float uGk, uInv;
+    // 画面で見える明るさを、仕上げ(フィルムの色の出し方)の前の明るさに直す(js/post.js の postInv と同じ式)
+    vec3 inv(vec3 c) {
+      const mat3 outI = mat3(vec3(0.643038, 0.059269, 0.005962), vec3(0.311187, 0.931436, 0.063929), vec3(0.045775, 0.009295, 0.930118));
+      const mat3 inI = mat3(vec3(1.764741, -0.147028, -0.036337), vec3(-0.675778, 1.160252, -0.162436), vec3(-0.088963, -0.013224, 1.198773));
+      vec3 y = clamp(outI * min(c, 0.95), 0.0, 0.985), a = 1.0 - 0.983729 * y, b = 0.0245786 - 0.432951 * y, k = -(0.000090537 + 0.238081 * y);
+      return max(inI * ((sqrt(max(b * b - 4.0 * a * k, 0.0)) - b) / (2.0 * a)), 0.0) * 0.6 + clamp(c - 0.95, 0.0, 0.05) * 40.0 + max(c - 1.0, 0.0);
+    }
     float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
     float vn(vec2 p) { vec2 i = floor(p), f = p - i; f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
       return mix(mix(h1(i), h1(i + vec2(1.0, 0.0)), f.x), mix(h1(i + vec2(0.0, 1.0)), h1(i + 1.0), f.x), f.y); }
@@ -73,7 +80,16 @@ const Sky = (() => {
       // 地平線のかすみ。遠くの街が消えていく色(霧の色)に、つなげる
       col = mix(col, uFog, d.y > 0.0 ? exp(-el * uK.z) * 0.94 : 1.0);
       col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) * 0.0024 * (0.05 + sqrt(max(col, 0.0)));
-      gl_FragColor = vec4(max(col, 0.0), 1.0);
+      col = max(col, 0.0);
+      if (uInv > 0.0) {
+        // 仕上げ(js/post.js)を通すとき: 街と同じ「仕上げの前の明るさ」で描く。こうすると、建物と空の境目の点(両方の色が混ざる)も、正しい明るさになる
+        // (前は、空だけ画面の色のまま描いていて、境目に細い光の線が出ていた)。
+        // 白い雲や太陽は明るすぎて、そのままだと境目がギザギザになるので、1.2 をこえた分をちぢめて描く(post.js の skyOut が、空の点だけ元へ戻す)
+        col = inv(col); float m = max(col.r, max(col.g, col.b));
+        if (m > 1.2) col *= (1.2 + (m - 1.2) * 0.12) / m;
+        col /= uInv;
+      }
+      gl_FragColor = vec4(col, 1.0);
       #include <encodings_fragment>
     }`;
   const lin = (h) => new T.Color(h).convertSRGBToLinear();
@@ -81,7 +97,7 @@ const Sky = (() => {
     if (mesh) return mesh;
     T = THREE;
     const V = () => ({ value: new T.Vector3() });
-    U = { uC: { value: null }, uHas: { value: 0 }, uRot: { value: 0 }, uCap: { value: 0 }, uStar: { value: 0 }, uCity: { value: 0 }, uSoft: { value: 0 }, uT: { value: 0 }, uGk: { value: 4 }, uZ: V(), uM: V(), uH: V(), uFog: V(), uSD: V(), uSC: V(), uCS: V(), uCA: V(), uK: { value: new T.Vector4() }, uG: { value: new T.Vector4() }, uDisc: { value: new T.Vector3(2, 0, 0) } };
+    U = { uC: { value: null }, uHas: { value: 0 }, uRot: { value: 0 }, uCap: { value: 0 }, uStar: { value: 0 }, uCity: { value: 0 }, uSoft: { value: 0 }, uT: { value: 0 }, uGk: { value: 4 }, uInv: { value: 0 }, uZ: V(), uM: V(), uH: V(), uFog: V(), uSD: V(), uSC: V(), uCS: V(), uCA: V(), uK: { value: new T.Vector4() }, uG: { value: new T.Vector4() }, uDisc: { value: new T.Vector3(2, 0, 0) } };
     const m = new T.ShaderMaterial({
       uniforms: U,
       // カメラの位置によらず、いつも遠く(奥行きのいちばん奥)に見える
@@ -92,6 +108,10 @@ const Sky = (() => {
     });
     mesh = new T.Mesh(new T.SphereGeometry(100, 48, 32), m);
     mesh.name = "sky";
+    mesh.onBeforeRender = () => {
+      hdr = !U.uCap.value && typeof Post !== "undefined" && Post.drawing();
+      (U.uInv.value = hdr ? Post.exposure() : 0), (m.uniformsNeedUpdate = true);
+    };
     (mesh.frustumCulled = false), (mesh.renderOrder = 900); // ほかの物のあとに描く(隠れている所は、計算しなくてすむ)
     return mesh;
   }
@@ -147,7 +167,9 @@ const Sky = (() => {
     U.uSC.value.set(...L.sun), U.uCS.value.set(...L.cs), U.uCA.value.set(...L.ca);
     U.uDisc.value.set(L.disc[1] ? Math.cos((L.disc[0] * Math.PI) / 180) : 2, L.disc[1], L.disc[2]);
     (U.uStar.value = L.star), (U.uCity.value = L.city), (U.uSoft.value = L.soft || 0), (U.uHas.value = U.uC.value && key !== "rain" ? 1 : 0);
-    U.uFog.value.set(...film(lin(c.fog), e));
+    // 地平線は、遠くの街が溶けていく色(js/city.js の Air)と同じに
+    const q = c.air && (g ? film({ r: c.air[5][0], g: c.air[5][1], b: c.air[5][2] }, e) : lin(c.air[2]).toArray());
+    U.uFog.value.set(...(q || film(lin(c.fog), e)));
   }
   return {
     init,
@@ -160,5 +182,7 @@ const Sky = (() => {
     tick: (t) => U && ((U.uT.value = t % 3600), (U.uRot.value = (t * 0.00006) % 1)),
     waiting: () => state === "wait",
     state: () => state,
+    // いま描いた空が、「仕上げの前の明るさ」か(js/post.js の仕上げが、空の点の扱いを決める)
+    hdr: () => !!mesh && mesh.visible && hdr,
   };
 })();

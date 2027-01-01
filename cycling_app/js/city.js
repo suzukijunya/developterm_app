@@ -2185,9 +2185,9 @@ const City = (() => {
       // cell: 窓の明かりを窓ごとに変えるための、横の窓の区切り(u の小数 × A + B の整数部)
       // wins・wing: 上の階の窓・1階の窓の場所 [左, 右, 窓台の下, 窓の上](m。上の階は、その階の床から)。窓台のはしの下の雨だれに使う
       const V4 = (l, n) => Array.from({ length: n }, (_, i) => new THREE.Vector4(...(l[i] || [-99, -99, 0, 0]))), g0 = [[3.4, 5, 0.9, 2.1], [8, 9.6, 0.9, 2.1], [19, 20.6, 0.9, 2.1]];
-      const wins = V4({ 0: [[0.93, 2.953, 0.8, 2.25], [4.102, 5.633, 0.8, 2.25]], 1: [[0.394, 3.206, 0.76, 2.45], [3.994, 6.806, 0.76, 2.45]], 4: [[0.328, 1.688, 1.1, 2.57], [2.32, 3.68, 1.1, 2.57], [4.313, 5.672, 1.1, 2.57]], 5: [[0.82, 1.531, 0.6, 2.45], [3.008, 5.633, 1.15, 2.1]] }[kind] || [], 3);
+      const wins = V4({ 6: [[0, 6, 0.95, 2.9]], 7: [[0.45, 2.55, 0.95, 2.75], [3.45, 5.55, 0.95, 2.75]], 0: [[0.93, 2.953, 0.8, 2.25], [4.102, 5.633, 0.8, 2.25]], 1: [[0.394, 3.206, 0.76, 2.45], [3.994, 6.806, 0.76, 2.45]], 4: [[0.328, 1.688, 1.1, 2.57], [2.32, 3.68, 1.1, 2.57], [4.313, 5.672, 1.1, 2.57]], 5: [[0.82, 1.531, 0.6, 2.45], [3.008, 5.633, 1.15, 2.1]] }[kind] || [], 3);
       const wing = V4({ 0: g0, 5: g0, 1: [[2.07, 3.23, 0.96, 1.94], [5.67, 6.83, 0.96, 1.94], [16.47, 17.63, 0.96, 1.94], [20.07, 21.23, 0.96, 1.94]] }[kind] || [], 4);
-      m.userData.fac = { mask: lin(k), ground: tex(gf.cv), gmask: lin(gf.mk), gw: gf.gw, fw: [7, 7.2, 6, 7.2, 6, 7][kind], fh: [6.4, 5.8, 8, 6, 7, 6.4][kind], wins, wing, st: kind, cell: [[2, 0], [2, 0], [4, 0], [4.361, -0.17], [3, 0], [2, 0.352]][kind] };
+      m.userData.fac = { mask: lin(k), ground: tex(gf.cv), gmask: lin(gf.mk), gw: gf.gw, fw: [7, 7.2, 6, 7.2, 6, 7, 6, 6][kind], fh: [6.4, 5.8, 8, 6, 7, 6.4, 7.4, 7.6][kind], wins, wing, st: kind, cell: [[2, 0], [2, 0], [4, 0], [4.361, -0.17], [3, 0], [2, 0.352], [4, 0], [2, 0]][kind] };
       kind++;
       return m;
     };
@@ -2202,7 +2202,7 @@ const City = (() => {
     // 1階の絵(高さ3.2m)。玄関・窓・室外機、マンションの入口と郵便受け。
     // 横幅は 外壁の模様3〜4枚ぶん。st: 0=戸建て 1=マンション 2=店・オフィス
     function groundFloor(st) {
-      const GW = [21, 21.6, 24, 21.6, 24, 21][st], W = 2048, Hh = 256, X = W / GW, Y = Hh / 3.2;
+      const GW = [21, 21.6, 24, 21.6, 24, 21, 24, 24][st], W = 2048, Hh = 256, X = W / GW, Y = Hh / 3.2;
       const cv = document.createElement("canvas"), mkc = document.createElement("canvas");
       cv.width = mkc.width = W;
       cv.height = mkc.height = Hh;
@@ -2265,9 +2265,9 @@ const City = (() => {
             for (let q = 0; q < 26; q++) R(x0 + 0.35 + q * 0.25, 0.5, 0.18, 0.12 + (q % 3) * 0.06, q % 2 ? "#4a6a3c" : "#3c5a34");
           }
         }
-      } else if (st === 2 || st === 4) {
+      } else if (st === 2 || st === 4 || st > 5) {
         // 商業ビル・オフィス: 店の正面・看板・柱は、部品で付ける(plateau-worker.js)。ここは、部品の付かない所の壁
-        R(0, 0, GW, 3.2, st === 4 ? "#d6d0c4" : "#c4c5c2");
+        R(0, 0, GW, 3.2, st === 4 ? "#d6d0c4" : st > 5 ? "#d9d7d3" : "#c4c5c2");
         lines(0, 0, GW, 3.2, st === 4 ? 0.1 : 0.8, "rgba(0,0,0,0.1)");
         lines(0, 0, GW, 3.2, st === 4 ? 0.2 : 1.2, "rgba(0,0,0,0.08)", true);
         R(0, 0, GW, 0.35, "#8b8983");
@@ -2510,31 +2510,67 @@ const City = (() => {
         }
         pipe(w, 246);
       }),
+      // オフィス(横長の窓の帯): 6m×2階(7.4m)。壁は無地(材質の模様は画面の側で描く)。窓は 1.5m ごとの細い枠で区切る
+      mk((w) => {
+        w.fillStyle = "#d9d7d3";
+        w.fillRect(0, 0, S, S);
+        for (const fy of [0, 128]) {
+          const y0 = fy + (3.7 - 2.9) * (128 / 3.7), y1 = fy + (3.7 - 0.95) * (128 / 3.7);
+          glass(w, 0, y0, S, y1 - y0, "#8ea2b2", "#33414e");
+          (w.fillStyle = "#3a3e43"), (mask.fillStyle = "#000");
+          for (const c of [w, mask]) {
+            for (let x = 32; x < S; x += 64) c.fillRect(x - 1.3, y0, 2.6, y1 - y0);
+            c.fillRect(0, y0, S, 1.4), c.fillRect(0, y1 - 1.6, S, 1.6);
+            for (const x of [33, 161]) c.fillRect(x, y0 + 17, 62, 1.3); // 開く窓の横の枠
+          }
+          w.fillStyle = "rgba(0,0,0,0.3)"; // 窓の上の水切りの影
+          w.fillRect(0, y1, S, 1.6);
+        }
+      }),
+      // オフィス(柱と四角い窓): 6m×2階(7.6m)。3m ごとに、幅 2.1m の窓
+      mk((w) => {
+        w.fillStyle = "#d9d7d3";
+        w.fillRect(0, 0, S, S);
+        for (const fy of [0, 128]) for (const x of [19.2, 147.2]) win(w, x, fy + 35.4, 89.6, 60.6, { panes: 2, frame: "#8d9093" });
+      }),
     ];
   }
 
   function buildMats() {
     const THREE = T();
-    // 壁: 8×8 個の窓。いくつかは明かりがついている(光る分は別の絵に描く)
-    const N = 8, S = 256, c = S / N;
+    // 壁(実物の建物が届くまでの、仮の箱): 8×8 個の窓。昼は空の映ったガラスとカーテン、夜だけ 3割ほどに明かりがつく(光る分は別の絵に描く)
+    const N = 8, S = 512, c = S / N;
     const wall = document.createElement("canvas"), glow = document.createElement("canvas");
     wall.width = wall.height = glow.width = glow.height = S;
     const w = wall.getContext("2d"), g = glow.getContext("2d");
-    w.fillStyle = "#c9ccd2";
+    w.fillStyle = "#d3d4d3";
     w.fillRect(0, 0, S, S);
     g.fillStyle = "#000";
     g.fillRect(0, 0, S, S);
-    for (let i = 0; i < N; i++)
-      for (let j = 0; j < N; j++) {
-        const lit = hash(i * 31 + j * 17 + 5) < 0.42;
-        const x = i * c + c * 0.2, y = j * c + c * 0.22, ww = c * 0.6, hh = c * 0.5;
-        w.fillStyle = lit ? "#f2e2b0" : "#232a36";
+    for (let j = 0; j < N; j++) {
+      w.fillStyle = "#b3b5b6"; // 階の境の目地
+      w.fillRect(0, j * c, S, 2);
+      for (let i = 0; i < N; i++) {
+        const r = (k) => hash(i * 31 + j * 17 + 5 + k * 97), x = i * c + 11, y = j * c + 15, ww = c - 22, hh = 30;
+        const gl = (q, top, bot) => { const d = q.createLinearGradient(0, y, 0, y + hh); d.addColorStop(0, top); d.addColorStop(1, bot); return d; };
+        w.fillStyle = "#8d9194"; // 窓枠
+        w.fillRect(x - 2, y - 2, ww + 4, hh + 4);
+        const k = 0.75 + r(1) * 0.5, sh = (a) => `rgb(${a.map((v) => Math.round(Math.min(255, v * k))).join()})`;
+        w.fillStyle = gl(w, sh([126, 148, 166]), sh([52, 62, 72]));
         w.fillRect(x, y, ww, hh);
-        if (lit) {
-          g.fillStyle = hash(i * 7 + j * 3) < 0.25 ? "#bcd6ff" : "#ffd98a";
-          g.fillRect(x, y, ww, hh);
+        const cw = r(2) < 0.55 ? 0 : ww * (0.25 + 0.75 * r(3)); // カーテン
+        w.fillStyle = gl(w, "rgba(196,194,186,0.85)", "rgba(150,148,142,0.85)");
+        w.fillRect(r(4) < 0.5 ? x : x + ww - cw, y, cw, hh);
+        w.fillStyle = "#9a9ea0";
+        w.fillRect(x + ww / 2 - 1, y, 2, hh);
+        w.fillStyle = "rgba(70,68,64,0.16)"; // 窓の下の雨だれ
+        w.fillRect(x + 1, y + hh + 3, ww - 2, 9);
+        if (r(5) < 0.3) {
+          g.fillStyle = r(6) < 0.3 ? gl(g, "#c6d6e8", "#7f92a8") : gl(g, "#ffd596", "#b88746");
+          g.fillRect(x, y, ww / 2 - 1, hh), g.fillRect(x + ww / 2 + 1, y, ww / 2 - 1, hh);
         }
       }
+    }
     const tex = (cv) => {
       const t = new THREE.CanvasTexture(cv);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -2571,6 +2607,17 @@ const City = (() => {
   // 実物の建物: 読み込めたら、建物ごとに地面からばねのように立ち上がる(急にパッと出ない)。
   // anc = 建物の中心x・足もとy・中心z・出はじめる時刻(秒)。頂点シェーダーで高さを 0→1 に伸ばす
   // uG3: Googleの3Dと組み合わせるとき。自分の位置(x,z)と、きれいな建物を立てる範囲(ここまで全部 / ここから先は無し)。w=0 なら使わない
+  // 約200m より先の建物は、立ち上がらずに、うしろの空の色(Air)から 1.4秒かけて現れる。遠くでビルが地面からとび出すのが見えると、作り物に見えるため
+  const POP_GLSL = `float popT = clamp((uPopT - anc.w) / 0.95, 0.0, 1.0);
+        float popK = popT >= 1.0 ? 1.0 : (popT <= 0.0 ? 0.0 : 1.0 - exp(-6.0 * popT) * cos(8.0 * popT));
+        float popV = 0.0;
+        if (uPopT - anc.w < 1.4) {
+          popV = smoothstep(160.0, 240.0, length((viewMatrix * vec4(anc.xyz, 1.0)).xyz));
+          popK = mix(popK, step(0.0001, popT), popV);
+          popV *= 1.0 - clamp((uPopT - anc.w) / 1.4, 0.0, 1.0);
+        }`;
+  // 1340 = Air の END(ここから先は、すっかり空の色)
+  const POP_FOG = "#include <fog_vertex>\n#ifdef USE_FOG\n vFogDepth = mix(vFogDepth, 1340.0, popV);\n#endif";
   const popU = { uPopT: { value: 0 }, uG3: { value: null }, uShops: { value: null } };
   // 道・木・電柱など: Googleの3Dと組み合わせるときは、近くだけ描く(遠くは Google の街にまかせる)
   const clipU = { uClip: { value: 1e9 } };
@@ -2591,18 +2638,17 @@ const City = (() => {
       sh.uniforms.uG3 = popU.uG3;
       sh.uniforms.uShops = popU.uShops;
       sh.vertexShader = "attribute vec4 anc;\nuniform float uPopT;\nuniform vec4 uG3;\nuniform vec3 uShops[16];\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
-        float popT = clamp((uPopT - anc.w) / 0.95, 0.0, 1.0);
-        float popK = popT >= 1.0 ? 1.0 : (popT <= 0.0 ? 0.0 : 1.0 - exp(-6.0 * popT) * cos(8.0 * popT));
+        ${POP_GLSL}
         // Googleの3Dと組み合わせるとき: 建物ごとに、近くのものだけ立てる
         if (uG3.w > 0.0) popK *= 1.0 - smoothstep(uG3.z, uG3.w, distance(anc.xz, uG3.xy));
         // 店や施設を専用の形で建てた場所では、もとの建物(その敷地に中心があるもの)は出さない
         for (int si = 0; si < 16; si++) if (uShops[si].z > 0.0 && distance(anc.xz, uShops[si].xy) < uShops[si].z) popK = 0.0;
-        transformed.y = anc.y + (transformed.y - anc.y) * popK - (1.0 - min(popK, 1.0)) * 1.5;`);
+        transformed.y = anc.y + (transformed.y - anc.y) * popK - (1.0 - min(popK, 1.0)) * 1.5;`).replace("#include <fog_vertex>", POP_FOG);
       // 壁の写真は暗く写っていることが多いので、少し明るく起こす。起こすのは写真の色だけで、時間帯の色(夕方・夜に暗くする色)はそのあとに掛ける
       // (前は掛けたあとに起こしていたので、夜に暗くした分が起こしで打ち消され、夜でも白い壁が昼のように明るかった)
       if (photo) sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n vec3 photoBase = pow(max(sampledDiffuseColor.rgb, vec3(0.0)), vec3(0.78)) * 1.12;\n diffuseColor.rgb = photoBase * diffuse;");
     };
-    m.customProgramCacheKey = () => "pop4" + (photo ? 1 : 0);
+    m.customProgramCacheKey = () => "pop6" + (photo ? 1 : 0);
     return m;
   }
   // 実物の建物の壁と屋根の写真(PLATEAU のテクスチャ)。写真は光の当たり方まで写っているので、ライトでは照らさず写真の色のまま。
@@ -2696,10 +2742,47 @@ const City = (() => {
   }
   let lampAll = [], lampT = 0;
   const lampSel = [];
+  // ---------- 遠くの空気のかすみ ----------
+  // 前は three.js の霧で、昼は 800m で7割も白くなり、しかも霧の色が後ろの空より明るかった(霧の色は画面の色のつもりの数字なのに、仕上げの前の明るさとして使われていた)。
+  // そのため、遠くのビルは昼も夜も、白っぽい のっぺりした影絵に見えていた。本物の空気は、距離と一緒にじわじわ青くなるだけで、晴れた日は 1km 先の窓も見える。
+  // u[0] = かすみの色と、63% かすむ距離(m。0 なら three.js の霧のまま) / u[1] = 見える端の色(地平線の空と同じ)と、そこまでの距離 / u[2] = 空の、高さ8度の色。
+  // 端の手前の3割で、景色を、そのうしろの空の色に溶かす(高いビルほど、上の方は青い空に消える)
+  const Air = (() => {
+    const END = 1340;
+    let u = null;
+    return {
+      init(C, L) {
+        const { Vector4 } = T();
+        u = [new Vector4(0, 0, 0, 0), new Vector4(0, 0, 0, 0), new Vector4(0, 0, 0, 0)]; // (Vector4 の w は、何も書かないと 1 になる。1 だと、1m で全部かすむ)
+        // vAirY: カメラから見た高さの角度(たて ÷ 奥行き)
+        C.fog_pars_vertex += "\n#ifdef USE_FOG\n\tvarying float vAirY;\n#endif\n";
+        C.fog_vertex += "\n#ifdef USE_FOG\n\tvAirY = dot( mvPosition.xyz, viewMatrix[ 1 ].xyz ) / max( vFogDepth, 1.0 );\n#endif\n";
+        C.fog_pars_fragment += "\n#ifdef USE_FOG\n\tuniform vec4 uAir[ 3 ];\n\tvarying float vAirY;\n#endif\n";
+        C.fog_fragment = `#ifdef USE_FOG
+  if ( uAir[ 0 ].w > 0.0 ) gl_FragColor.rgb = mix( mix( uAir[ 0 ].rgb, gl_FragColor.rgb, exp( - vFogDepth / uAir[ 0 ].w ) ),
+    mix( uAir[ 1 ].rgb, uAir[ 2 ].rgb, clamp( vAirY * 7.2, 0.0, 1.0 ) ), smoothstep( uAir[ 1 ].w * 0.7, uAir[ 1 ].w, vFogDepth ) );
+  else {
+${C.fog_fragment}
+  }
+#endif`;
+        // (材質ごとに入れ物は写されるが、中の Vector4 は同じ物を指す。lampInit と同じ)
+        for (const k in L) if (L[k].uniforms && L[k].uniforms.fogColor) L[k].uniforms.uAir = { value: u };
+      },
+      // c: TIMES の1つ、post: 仕上げ(js/post.js)を通すか。通すときは、仕上げのあと その色に見える明るさ(計算ずみの a[4]〜a[6])を入れる
+      set(c, post) {
+        if (!u) return;
+        const a = c.air, h = (n) => [n >> 16, (n >> 8) & 255, n & 255].map((v) => v / 255);
+        if (!a) return void u[0].set(0, 0, 0, 0);
+        u[0].set(...(post ? a[4] : h(a[1])), a[0]), u[1].set(...(post ? a[5] : h(a[2])), END), u[2].set(...(post ? a[6] : h(a[3])), 0);
+        if (scene.fog) (scene.fog.near = END * 0.7), (scene.fog.far = END);
+      },
+    };
+  })();
   // 灯具の位置の入れ物を作り、three.js のライトの計算に街灯を足す。どの材質を描くよりも前に、1回だけ呼ぶ(init3D)
   function lampInit() {
     if (lampU.uLampW.value) return;
     const { ShaderChunk: C, ShaderLib: L, Vector4 } = T();
+    Air.init(C, L);
     lampU.uLampW.value = Array.from({ length: NLW + 1 }, (_, i) => new Vector4(0, i < NLW ? -1e4 : 0, 0, 0));
     // (材質ごとに値の入れ物は写されるが、中の Vector4 は同じ物を指すので、ここの値を変えれば全部に届く)
     for (const k of ["lambert", "phong", "standard", "physical"]) L[k].uniforms.uLampW = { value: lampU.uLampW.value };
@@ -3120,6 +3203,8 @@ const City = (() => {
       return mix(l, th * 2.0, smoothstep(0.25, 0.6, f));
     }
     float fHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    // 1枚ごとの色の違い(タイルなど)。1枚が画面の1点より小さい遠くでは、平均の 0.5 にならす(ちらつかないように)
+    float fCell(vec2 p) { vec2 f = fwidth(p); return mix(fHash(floor(p)), 0.5, smoothstep(0.35, 0.9, max(f.x, f.y))); }
     float fNoise(vec2 p) {
       vec2 i = floor(p), f = fract(p);
       f = f * f * (3.0 - 2.0 * f);
@@ -3281,11 +3366,30 @@ const City = (() => {
     }
     // ---- 昼と夕方の窓: ガラスごしに見える物の色(壁と同じ日の光・かげで照らされる)。その上に、空と向かいの家が映る ----
     vec3 facLobby(vec2 p, vec3 R, vec3 d);
-    vec3 facLit = vec3(0.0), facTl = vec3(0.0); // 室内の照明の光 / ガラス1枚ごとの、わずかな傾き(映る景色が、ガラスごとに少しずれる)
+    #define facOff (uSt > 1.5 && uSt < 2.5 || uSt > 5.5) // オフィス(2=全面ガラス 6=横長の窓の帯 7=柱と四角い窓)
+    float facNt = 0.0; // 夜の度合い(昼 0・夕方 0.75・夜 1。窓の明かりの強さ emissive から)
+    vec3 facLit = vec3(0.0), facTl = vec3(0.0), facRt = vec3(1.0); // 室内の照明の光 / ガラス1枚ごとの、わずかな傾き(映る景色が、ガラスごとに少しずれる)/ 映る景色の色(色のついたガラス)
+    float facTop = 0.0; // 全面ガラスの建物の、いちばん上の半ぱな階(中の見えない板ガラス)
     float facOn = 0.0; // 夕方・夜に、明かりのついた窓(中は facRoom・facCur が描く)
     float facF0 = 0.1, facRg = 0.05; // 正面から見たときに映る割合 / ざらつき(すりガラスは大きい)
     vec3 facCloth(float k) {
       return k < 0.2 ? vec3(0.46, 0.38, 0.28) : k < 0.36 ? vec3(0.33, 0.32, 0.3) : k < 0.5 ? vec3(0.17, 0.21, 0.26) : k < 0.62 ? vec3(0.25, 0.29, 0.21) : k < 0.72 ? vec3(0.21, 0.14, 0.1) : k < 0.86 ? vec3(0.5, 0.42, 0.34) : k < 0.93 ? vec3(0.08, 0.1, 0.15) : vec3(0.42, 0.24, 0.2);
+    }
+    // ブラインドの羽根の陰。w: 羽根の間(m)。羽根が見分けられない遠くでは、ならした明るさにする(前は、しま模様のうずが出ていた)
+    float facSlat(float y, float w, float px) { return 1.0 - 0.3 * mix(0.275, smoothstep(0.5, 0.95, fract(y / w)), smoothstep(0.45, 0.2, px / w)); }
+    // 幅 2w(m)の線が、画面の1点(幅 px)をどれだけ占めるか。d: 線のまん中までの距離
+    float facLn(float d, float w, float px) { return min(clamp((w - d) / px + 0.5, 0.0, 1.0), 2.0 * w / px); }
+    // オフィスのガラス。t: 1枚通るごとに残る光の色 / f: 正面から見たときに映る割合 / 映る景色の色は facRt
+    void facGlz(float bn, out vec3 t, out float f) {
+      float k = fract(bn * 0.7548777);
+      if (uSt > 5.5) k = k < 0.45 ? -1.0 : k < 0.65 ? 0.1 : k < 0.85 ? 0.7 : 0.8; // 窓の建物は、色のうすいガラスが多い
+      if (k < 0.0) { t = vec3(0.77, 0.81, 0.79); f = 0.1; }
+      else if (k < 0.24) { t = vec3(0.63, 0.73, 0.68); f = 0.15; } // うすい緑
+      else if (k < 0.44) { t = vec3(0.35, 0.48, 0.57); f = 0.25; facRt = vec3(0.9, 0.98, 1.06); } // 青
+      else if (k < 0.58) { t = vec3(0.23, 0.33, 0.45); f = 0.34; facRt = vec3(0.84, 0.97, 1.12); } // こい青
+      else if (k < 0.74) { t = vec3(0.36, 0.38, 0.395); f = 0.23; } // 灰色
+      else if (k < 0.87) { t = vec3(0.47, 0.38, 0.29); f = 0.23; facRt = vec3(1.08, 0.98, 0.84); } // 茶
+      else { t = vec3(0.5, 0.56, 0.58); f = 0.42; } // よく映る銀色
     }
     // 布のひだ。w: ひだの幅(m)
     float facFold(float x, float w, float r, float px) {
@@ -3321,28 +3425,43 @@ const City = (() => {
     vec3 facIn(vec2 tv, vec3 d, float px) {
       float bn = floor(vBh * 256.0 + 0.5), fine = smoothstep(0.07, 0.02, px), e = max(px, 0.004), up;
       vec3 q, c;
-      if (uSt > 1.5 && uSt < 2.5) {
-        // オフィスのガラスの壁: 1.5m ごとのガラス。上のほう(天井裏)と階のさかいは、中の見えない板ガラス
-        float X = (floor(tv.x) * 6.0 + fract(tv.x) * 6.0) + 0.75, h = fract(tv.y * 2.0) * 4.0, fl = floor(tv.y * 2.0), g = floor(X / 1.5), rm = floor(X / 6.0);
-        float r = fHash(vec2(g + fl * 31.0, bn + 5.0)), r1 = fHash(vec2(rm * 3.0 + fl * 17.0, bn + 9.0)), k = fract(bn * 0.7548777);
-        vec3 tint = k < 0.4 ? vec3(0.6, 0.67, 0.64) : k < 0.65 ? vec3(0.32, 0.41, 0.48) : k < 0.85 ? vec3(0.36, 0.38, 0.39) : vec3(0.45, 0.38, 0.31);
-        facF0 = k < 0.4 ? 0.13 : k < 0.65 ? 0.3 : 0.2;
-        facTl = vec3((r - 0.5) * 0.011, (fract(r * 37.1) - 0.5) * 0.009, 0.0);
-        if (h < 0.94) { facF0 *= 0.8; return k < 0.4 ? vec3(0.42, 0.44, 0.45) : tint * 0.3; }
-        if (h > 3.12) return tint * 0.16;
-        c = facBox(vec2(fract(X / 6.0) * 6.0, h - 0.1), vec3(6.0, 3.02, 7.5), d, r1, fine, q, up);
-        c *= 0.42 / (1.0 + q.z * q.z * 0.35);
-        if (r1 > (uRefl < 0.9 ? 0.5 : 0.3)) {
-          // 天井の、細長い照明の列。昼も、ついている階が多い
+      if (facOff) {
+        // オフィスのガラス: 1.5m ごと(7 は、1つの窓)。lo〜hi: 床から、窓の下と上の高さ。全面ガラスの、階のさかいと天井裏は、中の見えない板ガラス
+        float X = tv.x * 6.0 + 0.75, fl = floor(tv.y * 2.0), h = fract(tv.y * 2.0) * uFlr, lo = 0.94, hi = uSt < 2.5 ? 3.12 : uSt < 6.5 ? 2.9 : 2.75, wd = 1.5, rm = floor(X / 6.0);
+        float g = floor(X / 1.5), xp = fract(X / 1.5);
+        if (uSt > 6.5) (g = floor(tv.x * 2.0)), (wd = 2.1), (xp = clamp((fract(tv.x * 2.0) * 3.0 - 0.45) / 2.1, 0.0, 1.0));
+        g = mod(g, 4096.0), rm = mod(rm, 1024.0);
+        float r = fHash(vec2(g + fl * 31.0, bn + 5.0)), r1 = fHash(vec2(rm * 3.0 + fl * 17.0, bn + 9.0)), r2 = fract(r * 53.7), far = smoothstep(0.5, 1.6, px), bk = fract(bn * 0.5698403);
+        vec3 tint;
+        facGlz(bn, tint, facF0);
+        facF0 *= 0.9 + 0.2 * r2;
+        // ガラス1枚ごとの傾きと、まん中のふくらみ: 映る空と建物が、ガラスごとにずれて、ゆがんで見える
+        facTl = vec3((r - 0.5) * 0.017 + (xp - 0.5) * 0.012 * (r2 - 0.25), (fract(r * 37.1) - 0.5) * 0.013 + ((h - lo) / (hi - lo) - 0.5) * 0.009, 0.0) * (1.0 - far);
+        vec3 in2 = tint * tint; // 外の光は、入るときと出るときの2回、ガラスを通る
+        if (uSt < 2.5 && (h < lo || h > hi || facTop > 0.5)) return in2 * 0.3 + 0.006;
+        float top = uFlr - 0.98;
+        c = facBox(vec2(fract(X / 6.0) * 6.0, clamp(h - 0.1, 0.02, top - 0.02)), vec3(6.0, top, 7.5), d, r1, fine, q, up);
+        // 部屋の明かり。昼も、ついている部屋が多い。夜(nt)は、階ごとに「全部ついている・ほとんど消えている・まばら」に分かれる
+        float nt = facNt, rf = fHash(vec2(fl * 7.0 + 3.0, bn + 21.0));
+        bool on = nt < 0.5 ? r1 > 0.3 : r1 > (rf < 0.42 ? 0.08 : rf < 0.7 ? 0.93 : 0.5);
+        vec3 raw = c, lc = bk < 0.3 ? vec3(1.0, 0.92, 0.8) : vec3(0.95, 1.0, 1.0);
+        c *= 0.4 / (1.0 + q.z * q.z * 0.35);
+        if (on) {
+          // 天井の、細長い照明の列
           vec2 l = abs(vec2(fract(q.x / 2.0) - 0.5, fract(q.z / 1.9) - 0.5)) * vec2(2.0, 1.9);
           float w = px + 0.01;
-          facLit = c * 0.35 + (up > 0.5 ? vec3(0.95, 1.0, 1.0) * 1.1 * (1.0 - smoothstep(0.62, 0.62 + w, l.x)) * (1.0 - smoothstep(0.11, 0.11 + w, l.y)) + 0.07 : vec3(0.02));
+          facLit = mix(c * 0.35 + 0.02, raw * 0.6, nt) + (up > 0.5 ? lc * mix(1.1, 2.4, nt) * (1.0 - smoothstep(0.62, 0.62 + w, l.x)) * (1.0 - smoothstep(0.11, 0.11 + w, l.y)) + 0.05 : vec3(0.0));
+          facLit *= lc;
         }
-        // ブラインド: 窓ごとに下ろし方が違う
-        float yb = r < 0.34 ? 9.0 : r < 0.76 ? 3.12 - 2.2 * fract(r * 19.7) : 0.0, b = smoothstep(yb - e, yb + e, h);
-        c = mix(c, vec3(0.5, 0.5, 0.48) * (1.0 - 0.3 * fine * smoothstep(0.55, 0.95, fract(h / 0.035))) * (0.75 + 0.25 * smoothstep(3.12, 2.7, h)), b);
-        facLit *= (1.0 - b) * tint;
-        return c * tint;
+        // ブラインド: 部屋ごとにだいたいそろっていて、ときどき1枚だけ違う。よく閉める建物と、開けている建物がある
+        float st = r2 < 0.22 ? fract(r * 19.7) : fract(r1 * 91.3), dr = r2 < 0.22 ? fract(r * 7.3) : fract(r1 * 37.9), op = 0.4 + 0.34 * bk;
+        float yb = st < op ? 9.0 : st < 0.88 ? mix(hi, lo, 0.18 + 0.62 * dr) + 0.04 * (r - 0.5) : 0.0, b = smoothstep(yb - e, yb + e, h);
+        vec3 bl = (bk < 0.5 ? vec3(0.6, 0.6, 0.57) : bk < 0.8 ? vec3(0.5, 0.51, 0.52) : vec3(0.56, 0.5, 0.42)) * facSlat(h, 0.035, px) * (0.86 + 0.2 * r);
+        c = mix(c, bl, b);
+        // 夜: 明かりのついた部屋の、閉めたブラインドは、うすく光る
+        facLit = mix(facLit, on ? bl * lc * 0.42 * nt : vec3(0.0), b) * mix(tint, sqrt(tint), nt * 0.6);
+        c *= mix(0.42, 1.0, smoothstep(-0.02, uSt < 2.5 ? 0.16 : 0.34, hi - h)) * (uSt > 6.5 ? mix(0.7, 1.0, smoothstep(0.0, 0.08, min(xp, 1.0 - xp))) : 1.0); // 窓の上と横の、奥まった所のかげ
+        return c * in2;
       }
       vec2 p, s;
       float z, n = facPane(tv, p, s, z), r = fHash(vec2(n * 1.37 + 2.0, bn + 17.0)), k = fract(r * 23.7), r2 = fract(r * 71.9), r3 = fract(r * 157.3);
@@ -3363,7 +3482,7 @@ const City = (() => {
         if (r2 > 0.45) facLit = room * 0.45 + (up > 0.5 ? 0.9 * step(abs(fract(q.x / 1.7) - 0.5), 0.3) * step(abs(fract(q.z / 1.6) - 0.5), 0.06) : 0.0);
         if (k < 0.42) {
           float yb = s.y * (1.0 - (0.3 + 0.75 * r2)), b = smoothstep(yb - e, yb + e, p.y);
-          c = mix(c, vec3(0.55, 0.545, 0.52) * (1.0 - 0.3 * fine * smoothstep(0.5, 0.95, fract(p.y / 0.028))), b);
+          c = mix(c, vec3(0.55, 0.545, 0.52) * facSlat(p.y, 0.028, px), b);
           facLit *= 1.0 - b;
         } else if (k < 0.56) { c = vec3(0.5, 0.53, 0.53) * (0.9 + 0.12 * fNoise(p * 3.0 + n)); facRg = 0.2; facF0 = 0.07; facLit *= 0.12; } // くもりガラスのシート
         else if (k < 0.7) c = cl * facFold(p.x, 0.12, r, px), facLit *= 0.0;
@@ -3391,7 +3510,7 @@ const City = (() => {
       } else if (k < 0.95 || uSt > 2.5 && uSt < 3.5) {
         // ロールスクリーン・ブラインド
         float yb = s.y * (1.0 - (0.35 + 0.7 * r2)), b = smoothstep(yb - e, yb + e, p.y);
-        c = mix(c, mix(vec3(0.58, 0.55, 0.49), cl * 1.2, step(0.6, r3)) * (1.0 - 0.25 * fine * step(r3, 0.4) * smoothstep(0.5, 0.95, fract(p.y / 0.028))), b);
+        c = mix(c, mix(vec3(0.58, 0.55, 0.49), cl * 1.2, step(0.6, r3)) * mix(1.0, facSlat(p.y, 0.028, px), step(r3, 0.4)), b);
       } else {
         // 障子
         vec2 g = abs(fract(vec2(p.x / 0.215, p.y / 0.3)) - 0.5) * vec2(0.215, 0.3);
@@ -3428,11 +3547,11 @@ const City = (() => {
         if (v < 1.5) { float r = y / 0.455; return (1.0 - 0.16 * fLine(r, 0.03)) * (1.0 - 0.13 * fLine(xm / 3.03 + 0.5 * floor(r), 0.005)); }
         // タイル調サイディング(レンガのような並び)
         float r = y / 0.076, c = xm / 0.228 + 0.5 * floor(r);
-        return (1.0 - 0.17 * fLine(r, 0.07)) * (1.0 - 0.15 * fLine(c, 0.025)) * (0.95 + 0.1 * fHash(floor(vec2(r, c))));
+        return (1.0 - 0.17 * fLine(r, 0.07)) * (1.0 - 0.15 * fLine(c, 0.025)) * (0.95 + 0.1 * fCell(vec2(r, c)));
       } else if (st < 1.5) {
         if (v < 0.5) return 1.0;
         // 45二丁掛けのタイル
-        if (v < 1.5) { float r = y / 0.05, c = xm / 0.1 + 0.5 * floor(r); return (1.0 - 0.2 * fLine(r, 0.06)) * (1.0 - 0.14 * fLine(c, 0.03)) * (0.94 + 0.12 * fHash(floor(vec2(r, c)))); }
+        if (v < 1.5) { float r = y / 0.05, c = xm / 0.1 + 0.5 * floor(r); return (1.0 - 0.2 * fLine(r, 0.06)) * (1.0 - 0.14 * fLine(c, 0.03)) * (0.94 + 0.12 * fCell(vec2(r, c))); }
         // 打ち放しのコンクリート: 型枠の継ぎ目(0.9×1.8m)と、セパの穴
         float gx = xm / 0.9, gy = y / 1.8;
         float joint = (1.0 - 0.12 * fLine(gx, 0.006)) * (1.0 - 0.12 * fLine(gy, 0.006));
@@ -3443,6 +3562,12 @@ const City = (() => {
         // 商業ビル: ALCの板(たて0.6mごと)
         if (v < 1.5) return 1.0;
         return 1.0 - 0.14 * fLine(xm / 0.6, 0.012);
+      } else if (st > 5.5) {
+        // オフィス: 45二丁掛けのタイル / 金属やコンクリートの大きな板(1.5m × 1階ぶん)/ 石の板(0.9 × 0.63m)
+        if (v < 0.5) { float r = y / 0.05, c = xm / 0.1 + 0.5 * floor(r); return (1.0 - 0.17 * fLine(r, 0.06)) * (1.0 - 0.12 * fLine(c, 0.03)) * (0.93 + 0.14 * fCell(vec2(r, c))); }
+        if (v < 1.5) return (1.0 - 0.4 * fLine(xm / 1.5, 0.007)) * (1.0 - 0.4 * fLine(y / uFlr, 0.004)) * (0.94 + 0.12 * fCell(vec2(xm / 1.5, y / uFlr)));
+        float r = y / 0.6333, c = xm / 0.75 + 0.5 * floor(r);
+        return (1.0 - 0.26 * fLine(r, 0.007)) * (1.0 - 0.26 * fLine(c, 0.006)) * (0.92 + 0.16 * fCell(vec2(r, c)));
       }
       return 1.0;
     }
@@ -3461,6 +3586,7 @@ const City = (() => {
         facV /= facD;
         vec3 facDr = vec3(dot(facV, facT0) * facSg, facV.y, max(-dot(facV, vFn), 0.04));
         float facPx = facW * facD * 0.7 / max(facDr.z, 0.3);
+        facNt = clamp(emissive.r, 0.0, 1.0);
         vec2 facWp = vec2(dot(vFw, facT0), vFh), facGx = dFdx(facWp), facGy = dFdy(facWp);
         #ifdef USE_MAP
           // uv.y が負の大きな値: 印(-105=傾いた屋根 -101=色だけ -102=ガラス)。壁の uv.x は街の座標から出すので負にもなる(印には使えない)
@@ -3499,6 +3625,20 @@ const City = (() => {
               facGlass = 0.0;
               diffuseColor.rgb = diffuse * (vFh < 0.36 ? vec3(0.27, 0.26, 0.245) : texture2D(uGround, vec2(vUv.x * uGk, 0.16 + fract(vFh / 2.6) * 0.8125)).rgb * wallTex(vUv.x * uFw, vFh, uSt, vBh));
             } else {
+              if (facOff) {
+                float bn = floor(vBh * 256.0 + 0.5), ty = vUv.y > 32.0 ? vUv.y - 64.0 : vUv.y, h = fract(ty * 2.0) * uFlr;
+                vec2 pw = abs(facGx) + abs(facGy) + 1e-4; // 画面の1点が、壁の上で横・縦に何m か
+                // いちばん上の、窓がまるごとは入らない階は、窓の無い壁(パラペット)にする。前は、窓が屋根のふちで切れていた
+                float cut = vWt > -0.5 && vWt < 500.0 && floor(ty * 2.0) * uFlr + (uSt < 2.5 ? 3.12 : uSt < 6.5 ? 2.9 : 2.75) + 0.34 > vFh + vWt ? 1.0 : 0.0;
+                if (uSt < 2.5) {
+                  // 全面ガラス: 板ガラスのつなぎ目(1.5m ごと・階のさかい)。階のさかいがアルミの板の建物もある
+                  float j = max(facLn(abs(fract(vUv.x * 4.0) - 0.5) * 1.5, 0.03, pw.x), max(facLn(abs(h - 0.94), 0.032, pw.y), facLn(abs(h - 3.12), 0.024, pw.y)));
+                  float al = max(cut, 1.0 - clamp((h - 0.94) / pw.y + 0.5, 0.0, 1.0) * clamp((3.12 - h) / pw.y + 0.5, 0.0, 1.0)) * step(fract(bn * 0.3183099), 0.3);
+                  diffuseColor.rgb = diffuse * mix(vec3(0.5, 0.51, 0.52) * (0.94 + 0.12 * fCell(vec2(vUv.x * 4.0 + 0.5, ty * 2.0))), vec3(0.036), j);
+                  facGlass = (1.0 - j) * (1.0 - al);
+                  facTop = cut;
+                } else if (cut > 0.5) (facGlass = 0.0), (diffuseColor.rgb = diffuse * vec3(0.694, 0.679, 0.651));
+              }
               // 外壁の素材の模様と、大きな色むら(ガラス以外)
               float wt = wallTex(vUv.x * uFw, vFh, uSt, vBh) * (0.93 + 0.1 * fNoise(vec2(vUv.x * uFw, vFh) * 0.35 + vBh * 50.0));
               diffuseColor.rgb *= mix(wt, 1.0, facGlass);
@@ -3512,7 +3652,7 @@ const City = (() => {
             `#include <emissivemap_fragment>
         if (vUv.y < -50.0 || vUv.y > 96.0) totalEmissiveRadiance *= 0.0;
         else if (vWall > 0.5 && vFh < 3.2 && vUv.y < 32.0) (totalEmissiveRadiance = facGF * emissive.r * 0.9), (facOn = smoothstep(0.0, 0.02, max(facGF.r, facGF.g) * emissive.r));
-        else if (uSt > 1.5 && uSt < 2.5) {
+        else if (facOff) {
           // オフィス: 昼と同じ部屋(天井の照明の列・ブラインド)を、夜も見せる。前は、家の窓と同じ、黄色いカーテンだった
           if (uRefl < 0.9 && facGlass > 0.02) facIn(vUv, facDr, facPx), (facLit *= facGlass);
           totalEmissiveRadiance *= 0.0;
@@ -3569,12 +3709,12 @@ const City = (() => {
           .replace(
             "#include <lights_physical_fragment>",
             `#include <lights_physical_fragment>
-        if (uRefl > 0.9) (material.specularColor = mix(material.specularColor, vec3(facF0), facGlass)), (material.diffuseColor *= 1.0 - 0.94 * facGlass * facOn);
+        if (uRefl > 0.9) (material.specularColor = mix(material.specularColor, facF0 * facRt, facGlass)), (material.diffuseColor *= 1.0 - 0.94 * facGlass * facOn);
         totalEmissiveRadiance += facLit * (1.0 - facOn);`
           )
           .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
     };
-    m.customProgramCacheKey = () => "fac14";
+    m.customProgramCacheKey = () => "fac16";
     return m;
   }
   // ---------- 建物の細部の部品(窓枠・庇・室外機・手すり・階段など) ----------
@@ -3583,7 +3723,7 @@ const City = (() => {
   // kofs: 大きさで伸び縮みしない、ずらし(m)。窓の大きさによらず、枠の太さが同じになるように
   // (12, 13 は画面側だけで使う: 戸建ての前のブロック塀・生け垣。下の Yard)
   const KIT = { BOX: 0, GBOX: 1, EBOX: 2, BARS: 3, AWN: 4, WIN1: 5, WIN2: 6, WIN3: 7, DOOR: 8, AC: 9, STAIR: 10, BOX6: 11, BLOCK: 12, HEDGE: 13, CANOPY: 14, BRK: 15, VENT: 16, FRONT: 17, LAMP: 18 };
-  const kitU = { uWin: { value: 0 } };
+  const kitU = { uWin: { value: 0 }, uMs: { value: 0 } }; // uMs: 1 = いま描いている先が、1画素を4つに分けている
   let kitGeo = null, kitMatL = null;
   function kitGeos() {
     if (kitGeo) return kitGeo;
@@ -3859,7 +3999,7 @@ const City = (() => {
     if (!popU.uG3.value) popU.uG3.value = new THREE.Vector4(0, 0, 0, 0);
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uPopT: popU.uPopT, uG3: popU.uG3, uShops: popU.uShops, uWin: kitU.uWin, uRefl: facU.uRefl, uRefC: facU.uRefC, uAmb: facU.uAmb, uSign: { value: signSheet() }, uShop: { value: shopSheet() }, uWear: { value: wearTex() } }, pvUniforms());
+      Object.assign(sh.uniforms, { uPopT: popU.uPopT, uG3: popU.uG3, uShops: popU.uShops, uWin: kitU.uWin, uMs: kitU.uMs, uRefl: facU.uRefl, uRefC: facU.uRefC, uAmb: facU.uAmb, uSign: { value: signSheet() }, uShop: { value: shopSheet() }, uWear: { value: wearTex() } }, pvUniforms());
       sh.vertexShader =
         "attribute vec4 anc;\nattribute vec3 kofs;\nattribute float kfl;\nuniform float uPopT;\nuniform vec4 uG3;\nuniform vec3 uShops[16];\nvarying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nvarying vec4 vKd;\nvarying vec3 vKn;\n" +
         PV_GLSL +
@@ -3875,8 +4015,7 @@ const City = (() => {
           `vec3 kX = normalize(instanceMatrix[0].xyz), kY = normalize(instanceMatrix[1].xyz), kZ = normalize(instanceMatrix[2].xyz);
         vec4 kp = instanceMatrix * vec4(transformed, 1.0);
         kp.xyz += kX * kofs.x + kY * kofs.y + kZ * kofs.z;
-        float popT = clamp((uPopT - anc.w) / 0.95, 0.0, 1.0);
-        float popK = popT >= 1.0 ? 1.0 : (popT <= 0.0 ? 0.0 : 1.0 - exp(-6.0 * popT) * cos(8.0 * popT));
+        ${POP_GLSL}
         if (uG3.w > 0.0) popK *= 1.0 - smoothstep(uG3.z, uG3.w, distance(anc.xz, uG3.xy));
         for (int si = 0; si < 16; si++) if (uShops[si].z > 0.0 && distance(anc.xz, uShops[si].xy) < uShops[si].z) popK = 0.0;
         kp.y = anc.y + (kp.y - anc.y) * popK - (1.0 - min(popK, 1.0)) * 1.5;
@@ -3912,9 +4051,9 @@ const City = (() => {
         }
         vec4 mvPosition = modelViewMatrix * kp;
         gl_Position = projectionMatrix * mvPosition;`
-        );
+        ).replace("#include <fog_vertex>", POP_FOG);
       sh.fragmentShader =
-        REF_GLSL + "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nvarying vec4 vKd;\nvarying vec3 vKn;\nuniform sampler2D uSign;\nuniform sampler2D uShop;\nuniform float uWin;\nuniform float uRefl;\nuniform float uAmb;\n" +
+        REF_GLSL + "varying vec2 vKf;\nvarying vec3 vKw;\nvarying vec3 vKt;\nvarying vec4 vSg;\nvarying vec4 vKd;\nvarying vec3 vKn;\nuniform sampler2D uSign;\nuniform sampler2D uShop;\nuniform float uWin;\nuniform float uMs;\nfloat kCov = 1.0;\nuniform float uRefl;\nuniform float uAmb;\n" +
         // 生け垣の葉に使う、なめらかなむら(3D の値ノイズ)。升の番号は 289 で回して、大きな座標でも乱数がくずれないようにする
         "float kH3(vec3 p) { p = mod(p, 289.0); return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }\n" +
         "float kVN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n" +
@@ -4060,11 +4199,18 @@ const City = (() => {
           float s = dot(vKw.xz, normalize(vKt.xz)) / 0.5;
           if (fract(s) > 0.5) diffuseColor.rgb = vec3(0.9, 0.89, 0.86);
         } else if (vKf.x < -5.5) {
-          // 縦格子・面格子: 0.11mごとの細い棒(上と下の横の枠は残す)。棒が画面の点より細い遠くでは、まばらに抜いて透けて見せる
+          // 縦格子・面格子: 0.11mごとの細い棒(上と下の横の枠は残す)。1画素の中で棒がしめる割合を計算して、その分だけおおう
+          // (1画素を4つに分けた「おおい具合」。選手を透かす nfMat と同じ)。前は、遠くの手すりの点をまばらに抜いていて、太い「×」の並びに見えていた
           if (vKf.y > 0.05 && vKf.y < 0.94) {
-            float s = dot(vKw.xz, normalize(vKt.xz)) / 0.11, fw = fwidth(s);
+            // 棒の間が画面の5点より細かくなったら、数える幅を「棒1本分」まで広げて、平均の濃さにしていく(2〜3点しかないと、画面の点の並びと重なって、波のもようが出る)
+            float s = dot(vKw.xz, normalize(vKt.xz)) / 0.11, f1 = max(fwidth(s), 1e-3), av = smoothstep(0.2, 0.4, f1), fw = mix(f1, max(f1, 1.0), av), sa = s - 0.5 * fw, sb = s + 0.5 * fw;
+            float c = (floor(sb) * 0.32 + min(fract(sb), 0.32) - floor(sa) * 0.32 - min(fract(sa), 0.32)) / fw;
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-            if (fw < 0.4 ? fract(s) > 0.32 : ign > 0.45) discard;
+            if (uMs > 0.5) {
+              c = floor(c * 4.0 + 0.5 + (ign - 0.5) * 0.8 * (1.0 - av));
+              if (c < 0.5) discard;
+              kCov = min(1.0, c * 0.25 + 0.02);
+            } else if (c <= ign) discard;
           }
         } else if (vKf.x < -1.5 && vKf.x > -2.5) kGlass = 0.7;
         else if (vKf.x > -1.5) diffuseColor.rgb = kitWear(diffuseColor.rgb);
@@ -4104,9 +4250,11 @@ const City = (() => {
         if (vKf.x < -2.5 && vKf.x > -3.5) totalEmissiveRadiance += diffuseColor.rgb * uWin * (vSg.w < -1.5 ? 0.12 : abs(vSg.w) > 0.5 ? 0.8 : 1.4);
         totalEmissiveRadiance += kIn;`
           )
-          .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;");
+          .replace("#include <lights_fragment_maps>", "#include <lights_fragment_maps>\n iblIrradiance *= uAmb;")
+          .replace("#include <dithering_fragment>", "#include <dithering_fragment>\n gl_FragColor.a *= kCov;");
     };
-    m.customProgramCacheKey = () => "kit10";
+    m.alphaToCoverage = true; // 細い棒の「おおい具合」(kCov)を、1画素を4つに分けて出す。棒のほかは kCov = 1(全部おおう)
+    m.customProgramCacheKey = () => "kit14";
     return (kitMatL = m);
   }
   // ワーカーの書き出し(1つぶん15個の数)を描く。
@@ -5666,7 +5814,7 @@ const City = (() => {
   }
   function wantTiles(along) {
     const want = new Map();
-    for (const d of [0, 300, 600]) {
+    for (const d of innerWidth < 900 ? [0, 300, 600] : [0, 300, 600, 900]) {
       const p = at(along + d);
       const lat = route.lat0 - p.z / route.kz, lon = route.lon0 + p.x / route.kx;
       const cx = tileX(lon), cy = tileY(lat);
@@ -5802,7 +5950,8 @@ const City = (() => {
       const need = new Map();
       // 先読み: 早送りのときほど先まで(20秒ぶん。最大3km)
       // Googleの3Dと組み合わせるときは、きれいな建物を遠く(約650m)まで立てるので、先まで読む
-      const ahead = Math.min(3000, Math.max(typeof G3 !== "undefined" && G3.on() ? 800 : 500, (sim ? sim.v * sim.speedX : 7) * 20));
+      // PC では、かすみに溶ける所(Air の END)まで本物の建物にする。近い所から順に読むので、走り出すまでの時間は変わらない
+      const ahead = Math.min(3000, Math.max(innerWidth < 900 ? (typeof G3 !== "undefined" && G3.on() ? 800 : 500) : 1100, (sim ? sim.v * sim.speedX : 7) * 20));
       const marks = [0, 250, 500];
       for (let d = 800; d <= ahead; d += 300) marks.push(d);
       for (const d of marks) {
@@ -9089,7 +9238,7 @@ const City = (() => {
     function want(along) {
       if (!IDX.length) return;
       const need = new Map();
-      const ahead = Math.min(2500, Math.max(typeof G3 !== "undefined" && G3.on() ? 750 : 500, (sim ? sim.v * sim.speedX : 7) * 18));
+      const ahead = Math.min(2500, Math.max(innerWidth < 900 && !(typeof G3 !== "undefined" && G3.on()) ? 500 : 750, (sim ? sim.v * sim.speedX : 7) * 18));
       for (let d = -100; d <= ahead; d += 150) {
         const p = at(along + d);
         const lat = route.lat0 - p.z / route.kz, lon = route.lon0 + p.x / route.kx;
@@ -14594,6 +14743,14 @@ const City = (() => {
     }
     // その種類の通る位置(センターラインから左へ何m。+が左)。q: roadAt の値。ro: 自転車の走る線(rideAt)
     const halfW = (e) => (e.obj.userData.size ? e.obj.userData.size[1] / 3 : 0.85), halfL = (e) => (e.obj.userData.size ? e.obj.userData.size[0] / 2.5 : 1.9); // 車の半分の幅・長さ
+    // 前の車 o の後ろについて走る速さ: 車と車のすき間を 2.4m あける。すき間は、本当の距離と、それぞれの車の長さで測る。
+    // 角の内側を走る車は、コースにそった速さの3割ほどしか進まない(線がちぢむ)ので、前の車が実際に離れていく速さと、自分が実際に進む割合(e.st)も使う
+    // (前は「コースにそって 7m」で決めていたので、きつい角の内側で、車どうしが最大85cm重なることがあった)
+    const follow = (e, o, v) => {
+      const a = e.obj.position, b = o.obj.position, dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 1e-3;
+      const away = o.vx == null ? o.cv || 0 : (o.vx * dx + o.vz * dz) / d;
+      return Math.min(v, Math.max(0, (away + (d - halfL(e) - halfL(o) - 2.4) * 0.9) / (e.st || 1)));
+    };
     const ahead = (e) => (e.kind === "car" ? 9 + (e.cv || 0) * 0.9 : 9); // 道が細くなるのを、何m先まで見るか
     function laneOff(e, q, ro) {
       const W = q ? q.W : 4, L = q ? q.L : 2; // 左端までの距離
@@ -14792,10 +14949,8 @@ const City = (() => {
         // 進む(車は前に自分がいたら速さを合わせる)
         let v = e.v;
         if (e.kind === "car" && e.dir > 0) {
-          // 前の車(同じ車線)との間をあける: 7mより近づいたら止まる(信号待ちで重ならないように)
-          let ahead = null;
-          for (const o of list) if (o !== e && o.kind === "car" && o.dir > 0 && o.along > e.along && o.along - e.along < 14 && (!ahead || o.along < ahead.along)) ahead = o;
-          if (ahead) v = Math.min(v, Math.max(0, (ahead.cv || 0) + (ahead.along - e.along - 7) * 0.9)); // (前は、7m を切ると その場で止まり、また走り出すのをくり返して、ガクガクした)
+          // 前の車(同じ車線)との間をあける(信号待ちで重ならないように)
+          for (const o of list) if (o !== e && o.kind === "car" && o.dir > 0 && o.along > e.along && o.along - e.along < 40) v = follow(e, o, v);
         }
         // 車は自転車(自分)をひかない: 後ろから来た車は、横に1m以上あけて追い越す。あけられない狭い道では、後ろについて走る。
         // 前を走る車に自分が追いついたら、車のほうが先へ逃げる
@@ -14834,7 +14989,7 @@ const City = (() => {
         v = Math.min(v, Trains.limit(e.along, e.dir, v));
         if (e.raceHold > now || e.raceSlow > now) v = 0; // レース: 選手とぶつかった車・人は、少しの間止まる(raceHold は その場で、raceSlow は ブレーキをかけて)
         // 向こうから来る車どうしも、前の車との間をあける
-        if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 14) v = Math.min(v, Math.max(0, (o.cv || 0) + (e.along - o.along - 7) * 0.9));
+        if (e.kind === "car" && e.dir < 0) for (const o of list) if (o !== e && o.kind === "car" && o.dir < 0 && o.along < e.along && e.along - o.along < 40) v = follow(e, o, v);
         if (kart && e.kind === "car") v = raceCap(e, v, dt);
         // 人・自転車: すぐ前で止まっている人(同じ向き・同じ線)には、入っていかない(信号や、選手の手前で待つ人どうしが、1か所に重ならないように。レースでは walkRound・swerve)
         if (!kart && e.kind !== "car" && v > 0)
@@ -14874,6 +15029,14 @@ const City = (() => {
         if (e.kind === "ped") {
           const hy = e.W >= 5.5 ? 0.17 * Math.max(0, Math.min(1, (off - e.L - 0.1) / 0.5)) : 0;
           e.hy = e.hy == null ? hy : e.hy + (hy - e.hy) * (1 - Math.exp(-dt * 9));
+        }
+        if (e.kind === "car" && dt > 0) {
+          // 実際に動いた速さと、コースにそった速さに対する割合(角の内側では 0.3 ほど、外側では 1.5 ほど)
+          const q = e.obj.position;
+          if (e.st) {
+            (e.vx = (x - q.x) / dt), (e.vz = (z - q.z) / dt);
+            if (v > 0.3) e.st = Math.max(0.3, Math.min(2, Math.hypot(e.vx, e.vz) / v));
+          } else e.st = 1; // 出てきた最初の1コマ
         }
         e.obj.position.set(x, H(x, z) + (e.hy || 0), z);
         // 向き: 実際に動いている向き(車線を変えるときは、少しななめを向く)。ばねで、なめらかに
@@ -18703,12 +18866,13 @@ void main() {
   // 夜: 写真(壁・地面)は昼の光で撮ったものなので、夜は「夜の光 ÷ 昼の光」ほど暗くする(photo)。
   // 前の 0x6a6e80 では、夜の写真の壁が昼とほぼ同じ明るさで、暗い空の下に白い建物が浮いて見えた。
   // 写真を貼らない建物(手で作った家・形だけの建物)も、空と月の光を少し弱めて、夜らしい暗さにそろえる
+  // air: 遠くのかすみ(Air)。[63% かすむ距離 m, 画面で見えるかすみの色, 見える端の色(地平線の空), 高さ8度の空の色, その3つの、仕上げの前の明るさ]
   const TIMES = {
-    day: { sky: [[0, "#3f7fd0"], [0.5, "#8fbbe8"], [0.7, "#d6e4f0"], [1, "#e4ebf0"]], fog: 0xc9d6e2, near: 220, far: 1100, hemi: [0xe6efff, 0x8a8478, 1.05], sun: [0xfff4e2, 1.1, [-0.35, 0.8, 0.45]], glow: 0, win: 0, ground: 0x3b3d40, photo: 0xffffff },
-    dusk: { sky: [[0, "#0b1230"], [0.45, "#27306a"], [0.62, "#b0567a"], [0.72, "#f0a060"], [1, "#f0a060"]], fog: 0x675768, near: 120, far: 620, hemi: [0xaab4ff, 0x3a3038, 0.85], sun: [0xffa35c, 0.9, [-0.6, 0.35, 0.5]], glow: 0.85, win: 0.75, ground: 0x23272b, photo: 0xb8aab4 },
-    night: { sky: [[0, "#02040c"], [0.6, "#0a1430"], [0.75, "#1c2340"], [1, "#2a2a3a"]], fog: 0x141a2c, near: 90, far: 520, hemi: [0x5a6aa0, 0x10121a, 0.4], sun: [0x8aa0ff, 0.2, [0.3, 0.6, -0.4]], glow: 1.1, win: 1, ground: 0x15171a, photo: 0x2c3042 },
+    day: { sky: [[0, "#3f7fd0"], [0.5, "#8fbbe8"], [0.7, "#d6e4f0"], [1, "#e4ebf0"]], fog: 0xc9d6e2, near: 220, far: 1100, air: [2400, 0xb0cbe6, 0xd8e0e6, 0xa0bee0, [0.271, 0.497, 1.054], [0.586, 0.792, 1.125], [0.2224, 0.4014, 0.8587]], hemi: [0xe6efff, 0x8a8478, 1.05], sun: [0xfff4e2, 1.1, [-0.35, 0.8, 0.45]], glow: 0, win: 0, ground: 0x3b3d40, photo: 0xffffff },
+    dusk: { sky: [[0, "#0b1230"], [0.45, "#27306a"], [0.62, "#b0567a"], [0.72, "#f0a060"], [1, "#f0a060"]], fog: 0x675768, near: 120, far: 620, air: [1700, 0x807086, 0xac8e8f, 0x9a8693, [0.1375, 0.1186, 0.1571], [0.24, 0.1753, 0.18], [0.1901, 0.1585, 0.1892]], hemi: [0xaab4ff, 0x3a3038, 0.85], sun: [0xffa35c, 0.9, [-0.6, 0.35, 0.5]], glow: 0.85, win: 0.75, ground: 0x23272b, photo: 0xb8aab4 },
+    night: { sky: [[0, "#02040c"], [0.6, "#0a1430"], [0.75, "#1c2340"], [1, "#2a2a3a"]], fog: 0x141a2c, near: 90, far: 520, air: [1500, 0x2c3042, 0x35333c, 0x272731, [0.0334, 0.0336, 0.0398], [0.0395, 0.0356, 0.0345], [0.0305, 0.0277, 0.0254]], hemi: [0x5a6aa0, 0x10121a, 0.4], sun: [0x8aa0ff, 0.2, [0.3, 0.6, -0.4]], glow: 1.1, win: 1, ground: 0x15171a, photo: 0x2c3042 },
     // 雨の夜: 低い雲が街の明かりを受けて、うすい紫がかった灰色に見える。空気は雨でかすむ
-    rain: { sky: [[0, "#1a1a1d"], [0.5, "#252426"], [0.75, "#373434"], [1, "#4b4644"]], fog: 0x2d2c2e, near: 26, far: 430, hemi: [0x8b8e98, 0x201f21, 0.42], sun: [0x9aa4d0, 0.05, [0.3, 0.6, -0.4]], glow: 1.15, win: 1, ground: 0x161617, photo: 0x2d2e33 },
+    rain: { sky: [[0, "#1a1a1d"], [0.5, "#252426"], [0.75, "#373434"], [1, "#4b4644"]], fog: 0x2d2c2e, near: 26, far: 430, air: [480, 0x68656a, 0x545052, 0x413d3f, [0.0808, 0.0781, 0.083], [0.0603, 0.057, 0.0581], [0.0443, 0.0415, 0.0419]], hemi: [0x8b8e98, 0x201f21, 0.42], sun: [0x9aa4d0, 0.05, [0.3, 0.6, -0.4]], glow: 1.15, win: 1, ground: 0x161617, photo: 0x2d2e33 },
   };
   let skyFlat = null;
   // 異世界のコースの空のうしろの色: ぐるり360度の絵(噴煙の雲・遠くの山なみは js/world.js が描く)。返すのは、映り込みを撮るとき用の、色のぼかしだけの空
@@ -18796,7 +18960,11 @@ void main() {
     L.halo.size = rainy ? 7.5 : 5; // 雨の日は、雨つぶに光が散って、にじみが大きい
     L.pool.visible = L.halo.visible = on > 0;
   }
-  const skyTime = () => Sky.time(todKey(), TIMES[todKey()] || TIMES.day, Pretty.on() ? Post.exposure() : renderer.toneMappingExposure, Pretty.on() ? Post.grade() : null);
+  const skyTime = () => {
+    const c = TIMES[todKey()] || TIMES.day;
+    Sky.time(todKey(), c, Pretty.on() ? Post.exposure() : renderer.toneMappingExposure, Pretty.on() ? Post.grade() : null);
+    Air.set(c, Pretty.on());
+  };
   function setTime(m) {
     // 異世界のコース: 光と空は、そのワールドのもの(暗い世界なので、明かりなどは「夜」の扱い)。選んだ時間帯の保存は変えない
     const wl = WD ? World.look() : null;
@@ -18839,6 +19007,7 @@ void main() {
     lights.sun.userData.dir = [sd.x, sd.y, sd.z];
     Pretty.time();
     if (!wl) skyTime();
+    else Air.set(c, false); // 異世界のコースは、three.js の霧のまま
     if (mats) {
       mats.bld.emissiveIntensity = c.glow;
       for (const f of mats.fac) f.emissiveIntensity = c.win;
@@ -20446,10 +20615,12 @@ void main() {
         nf = nf && me && me.g;
         RiderSh.frame(kart ? Race.objs() : [me && me.g, rival && rival.g], camera);
         CpuBike.nearFade(nf ? camera : null, nf ? me.g.position : null, post || multiS);
+        kitU.uMs.value = post || multiS ? 1 : 0;
         try {
           if (!(!WD && PV.render(p, s, real))) renderer.render(scene, camera);
         } finally {
           CpuBike.nearFade(null);
+          kitU.uMs.value = 0;
         }
       }
     } finally {

@@ -131,8 +131,8 @@ function topOf(groups) {
 }
 // 走る線からこの距離(m)までの建物は、壁の写真を使わない。PLATEAU の壁の写真は航空写真から作ったもので、1m に 4〜9点しかない。
 // 道から見ると黒と白のにじみにしか見えないので、写真のない建物と同じ、くっきりした外壁の絵と、窓・ベランダの部品で作る。
-// 壁の色は、その写真から読み取る(photoColors)。遠くの建物は写真のまま
-const CRISP_FAR = 90;
+// 壁の色は、その写真から読み取る(photoColors)。前は 90m より遠い建物は写真のままで、遠くのビルだけ、ぼけてのっぺりして見えた
+const CRISP_FAR = 2000;
 // 走る線(地図の道の中心)からこれより近い建物は「near」。建てるか・下げるか・外すかは、本当の道の形を見て画面側で決める(m)
 let CLEAR = 3.5;
 let TEXMAX = 4096;
@@ -143,7 +143,7 @@ let TERRAIN = false;
 // 2回目からは、ここで保存した形を読むだけにして、展開と組み立てを飛ばす。読み書きはワーカーの中でやる(画面を止めない)。
 // 保存するのは PLATEAU から自前で組み立てた結果だけ。
 // ★ 出力の形式や作り方(建物・道の形に関わる所)を変えたら、SHAPE_VER を上げる。古い版の保存は使われず、消される。
-const SHAPE_VER = 7; // 5: 走る道に重なって外した建物の輪郭(cut)を出すようにした / 6: 走る線に近い建物を near として残す / 7: すぐ近く(1.5m未満)の物も near に入れる
+const SHAPE_VER = 8; // 8: オフィスを3種類に・遠くの建物も くっきりした壁に / 5: 走る道に重なって外した建物の輪郭(cut)を出すようにした / 6: 走る線に近い建物を near として残す / 7: すぐ近く(1.5m未満)の物も near に入れる
 const SHAPE_MAX = 600 * 1048576; // 上限(約600MB)。超えたら、使っていない古い順に消す
 const Shapes = (() => {
   const PRE = "s" + SHAPE_VER + ":";
@@ -586,13 +586,15 @@ async function build(parts, center, bt, raw, pixels) {
   const style = new Uint8Array(NB);
   for (let b = 0; b < NB; b++) {
     const us = String(usage[b] || ""), h = maxY[b] - minY[b], st = +storeys[b] || 0;
-    // 0=戸建て 1=マンション 2=オフィス(ガラスの壁) 3=タワーマンション 4=商業ビル(店の入ったビル) 5=戸建て(黒い外壁)
+    // 0=戸建て 1=マンション 2=オフィス(全面ガラス) 3=タワーマンション 4=商業ビル(店の入ったビル) 5=戸建て(黒い外壁) 6=オフィス(横長の窓の帯) 7=オフィス(柱と四角い窓)
     const hk = hash(b * 53 + Math.round(bx0[b] * 3)), house = hk < 0.22 ? 5 : 0;
+    // オフィスの外壁は3種類。高いビルほど、全面ガラスが多い
+    const ok = hash(b * 2377 + Math.round(bz0[b] * 3)), off = ok < (h >= 45 ? 0.6 : h >= 20 ? 0.42 : 0.24) ? 2 : ok < (h >= 45 ? 0.78 : h >= 20 ? 0.72 : 0.62) ? 6 : 7;
     if (/共同住宅/.test(us)) style[b] = h >= 45 || st >= 15 ? 3 : h >= 7 || st >= 3 ? 1 : house;
-    else if (/商業|宿泊|娯楽|商業系複合/.test(us)) style[b] = h >= 45 ? 2 : h >= 7 ? 4 : house;
-    else if (/業務|官公庁|文教|医療|運輸/.test(us)) style[b] = h >= 9 ? 2 : house;
+    else if (/商業|宿泊|娯楽|商業系複合/.test(us)) style[b] = h >= 45 ? off : h >= 7 ? 4 : house;
+    else if (/業務|官公庁|文教|医療|運輸/.test(us)) style[b] = h >= 9 ? off : house;
     else if (/住宅/.test(us)) style[b] = h >= 45 ? 3 : h >= 12 ? 1 : house;
-    else style[b] = h >= 45 ? 3 : h >= 22 ? (hk < 0.5 ? 2 : 4) : h >= 11 ? (hk < 0.75 ? 1 : 4) : house;
+    else style[b] = h >= 45 ? 3 : h >= 22 ? (hk < 0.5 ? off : 4) : h >= 11 ? (hk < 0.75 ? 1 : 4) : house;
   }
   // 地図の建物(raw: 平らな箱をのばした形)だけ: ほかの建物の中にすっぽり隠れる物は作らない(見た目は変わらない)
   // ・となりの建物の中に入る建物(建物の輪郭と、その中の「部分」が重なって二重にある所など)
@@ -676,7 +678,7 @@ async function build(parts, center, bt, raw, pixels) {
   };
   const PG = [];
   {
-    const cnt = new Float64Array(6); // 外壁の種類ごとの、頂点の数
+    const cnt = new Float64Array(FW.length); // 外壁の種類ごとの、頂点の数
     let b0 = 0;
     for (const pt of parts) {
       const ix = pt.idx;
@@ -688,7 +690,7 @@ async function build(parts, center, bt, raw, pixels) {
       b0 += pt.pos.length / 3;
     }
     // (屋根を足すぶん、少し多めに場所を取る)
-    for (let k = 0; k < 6; k++) if (cnt[k]) (PG[k] = G("p" + k, "p", null, cnt[k] * 8)), (PG[k].style = k);
+    for (let k = 0; k < FW.length; k++) if (cnt[k]) (PG[k] = G("p" + k, "p", null, cnt[k] * 8)), (PG[k].style = k);
   }
   // anc: その頂点が属する建物の「中心x・足もとy・中心z」。近づくと建物ごとに立ち上がる動きに使う
   for (const g of groups.values()) Object.assign(g, { pos: new Float32Array(g.cap * 3), nor: new Int8Array(g.cap * 3), uv: new Float32Array(g.cap * 2), col: new Uint8Array(g.cap * 3), anc: new Float32Array(g.cap * 3) });
@@ -806,7 +808,7 @@ async function build(parts, center, bt, raw, pixels) {
     };
     for (let b = 0; b < NB; b++)
       for (const w of WALLS[b] || []) {
-        if (style[b] !== 2 && style[b] !== 4) {
+        if (!isOff(style[b]) && style[b] !== 4) {
           // 絵を 0.25m ずつずらして、壁の端で切れる窓や玄関がいちばん少ない所をさがす(同じなら、まるごと入る数が多い所。あとは壁ごとの乱数)
           const st = style[b], L = w.s1 - w.s0, H = w.y1 - w.y0, r = hash(b * 61 + Math.round(w.nx * 9) * 7 + Math.round(w.nz * 9) * 131 + Math.round(L)), fl = Math.min(4, Math.max(0, Math.floor((H - 3.4) / (FH[st] / 2) + 0.4)));
           let best = 1e9, N = GR[st] * 4, k0 = Math.floor(r * N);
@@ -829,9 +831,9 @@ async function build(parts, center, bt, raw, pixels) {
           w.m0 = m < 1.3 ? m / 2 : h < 0.5 ? 0.15 : m - 0.15;
           w.sh = 6 * Math.floor(h * 97.3 % 4) - (w.s0 + w.m0);
         } else {
-          const p = style[b] === 4 ? 2 : 1.5, k = Math.max(1, Math.floor((L - 0.1) / p));
+          const p = style[b] === 4 ? 2 : style[b] === 7 ? 3 : 1.5, k = Math.max(1, Math.floor((L - 0.1) / p));
           w.sh = -(w.s0 + (L - p * k) / 2);
-          w.plain = style[b] === 4 && L < 1.72;
+          w.plain = (style[b] === 4 && L < 1.72) || (style[b] === 7 && L < 2.6) || (style[b] === 6 && L < 1.4);
         }
       }
   }
@@ -846,7 +848,7 @@ async function build(parts, center, bt, raw, pixels) {
       const ix = pt.idx;
       for (let t = 0; t < ix.length; t += 3) {
         const i = (b0 + ix[t]) * 3, j = (b0 + ix[t + 1]) * 3, k = (b0 + ix[t + 2]) * 3, b = B[b0 + ix[t]];
-        if (skip[b] || style[b] < 1 || style[b] > 4 || maxY[b] - minY[b] < 9) continue;
+        if (skip[b] || style[b] < 1 || style[b] === 5 || maxY[b] - minY[b] < 9) continue;
         const lo = Math.min(P[i + 1], P[j + 1], P[k + 1]);
         if (Math.max(P[i + 1], P[j + 1], P[k + 1]) - lo > 0.06 || lo < minY[b] + 5) continue;
         (FLAT[b] || (FLAT[b] = [])).push(P[i], P[i + 2], P[j], P[j + 2], P[k], P[k + 2], lo - minY[b]);
@@ -888,8 +890,8 @@ async function build(parts, center, bt, raw, pixels) {
       }
   };
   // 外壁の絵の窓: [左px, 右px, 上px, 下px, 部品]
-  const WINS = { 0: [[34, 108, 38, 92, KIT_WIN2], [150, 206, 38, 92, KIT_WIN2]], 5: [[30, 56, 30, 100, KIT_WIN1], [110, 206, 44, 78, KIT_WIN3]], 1: [[14, 114, 20, 90, KIT_WIN2], [142, 242, 20, 90, KIT_WIN2]], 4: [[14, 72, 34, 84, KIT_WIN2], [99, 157, 34, 84, KIT_WIN2], [184, 242, 34, 84, KIT_WIN2]] };
-  const FRAME = [[238, 238, 234], [178, 182, 186], [82, 68, 58], [46, 46, 48]];
+  const WINS = { 0: [[34, 108, 38, 92, KIT_WIN2], [150, 206, 38, 92, KIT_WIN2]], 5: [[30, 56, 30, 100, KIT_WIN1], [110, 206, 44, 78, KIT_WIN3]], 1: [[14, 114, 20, 90, KIT_WIN2], [142, 242, 20, 90, KIT_WIN2]], 4: [[14, 72, 34, 84, KIT_WIN2], [99, 157, 34, 84, KIT_WIN2], [184, 242, 34, 84, KIT_WIN2]], 7: [[19.2, 108.8, 35.4, 96, KIT_WIN2], [147.2, 236.8, 35.4, 96, KIT_WIN2]] };
+  const FRAME = [[238, 238, 234], [178, 182, 186], [82, 68, 58], [46, 46, 48]], METAL = [[72, 78, 86], [186, 190, 194], [124, 128, 132], [98, 84, 70], [46, 48, 52], [204, 207, 210]];
   // 文字の入った看板(絵は city.js の signSheet)。色のかわりに、絵の番号を渡す(2つ目の数 510 が印。ふつうの色は 255 まで)
   const BAND = (k) => [k * 255, 510, 0], PLATE = (k) => [k * 255, 510, 255], NAMEP = (h) => [h * 255, 510, 765], pick = (L, r) => L[Math.floor(r * L.length)];
   const UPPER = [8, 9, 10, 11, 12, 13, 15, 16, 17, 24, 26, 27, 28, 29, 30, 31, 34, 35, 0, 18, 6]; // 上の階に入る店・事務所
@@ -909,7 +911,7 @@ async function build(parts, center, bt, raw, pixels) {
     nz /= nl;
     const mx = (ax + bx) / 2, mz = (az + bz) / 2, hk = hash(b * 131 + ei * 17 + Math.round(ax));
     const bk = hash(b * 977 + Math.round(bx0[b] * 7)), bk2 = hash(b * 389 + 11); // 建物ごとの選び(どの辺でも同じ)
-    const wa = wallAt(b, nx, nz, mx * nx + mz * nz), wl = st === 2 || st === 4 ? wa : null;
+    const wa = wallAt(b, nx, nz, mx * nx + mz * nz), wl = isOff(st) || st === 4 ? wa : null;
     const E = { mx, mz, ex, ez, nx, nz, L, sh: wa ? wa.sh : 0 };
     exA = [(bx0[b] + bx1[b]) / 2, y0, (bz0[b] + bz1[b]) / 2];
     // P: 辺の中心から t・壁から外へ d・高さ y(足もとから)に置く。B: 壁から d0〜d1、高さ ya〜yb の箱(長さ len)
@@ -923,7 +925,7 @@ async function build(parts, center, bt, raw, pixels) {
       const nb = Math.max(2, Math.round(len / step) + 1), bc = c.map((v) => v * 0.86), bh = Math.min(0.42, 0.18 + d * 0.22);
       for (let i = 0; i < nb; i++) B(KIT_BRK, t + (-0.5 + 0.1 / len + (i * (1 - 0.2 / len)) / (nb - 1)) * len, 0.05, 0, d * 0.62, ya - bh, ya, bc, fl);
     };
-    const fc = st === 5 ? [34, 34, 36] : st === 1 ? (bk < 0.6 ? [178, 182, 186] : [112, 96, 80]) : st === 4 ? [186, 188, 190] : FRAME[Math.floor(bk * 4)];
+    const fc = st === 5 ? [34, 34, 36] : st === 1 ? (bk < 0.6 ? [178, 182, 186] : [112, 96, 80]) : st === 4 ? [186, 188, 190] : st === 7 ? METAL[Math.floor(hash(b * 311 + 29) * METAL.length)] : FRAME[Math.floor(bk * 4)];
     // 上の階の窓: 枠・水切り・中桟。戸建ては、シャッターボックスや戸袋、小さな窓の面格子
     const W = WINS[st];
     if (W && L >= 1.6) {
@@ -1071,7 +1073,7 @@ async function build(parts, center, bt, raw, pixels) {
           const t = TS(e0 + 6 * i + 3), r = hash(b * 53 + i * 19 + Math.round(wl.h * 9999)), r2 = (r * 131.7) % 1;
           if (i) seg(e0 + 6 * i - 0.2, e0 + 6 * i + 0.2, 0, D, 0, 3.2, pc); // 店と店の間の柱
           if (Math.abs(t) > L / 2 - 2.9) continue;
-          const lob = st === 2 && r2 < 0.3, [k, kd] = pick(STREET, r), kind = lob ? 10 : r2 > 0.9 ? 9 : kd, X = (m) => t + (m - 2.8) * rt;
+          const lob = isOff(st) && r2 < 0.3, [k, kd] = pick(STREET, r), kind = lob ? 10 : r2 > 0.9 ? 9 : kd, X = (m) => t + (m - 2.8) * rt;
           B(KIT_FRONT, t, 5.6, 0, 0.04, 0, 2.5, [kind * 255, 510, ((r * 17.9) % 1) * 255]);
           for (const m of BARS[kind]) B(KIT_BOX, X(m), 0.065, 0.04, 0.1, 0, 2.48, BARC[kind]);
           B(KIT_BOX, t, 5.6, 0, D + 0.02, 2.46, 2.52, trim); // 看板の下と上の枠
@@ -1120,10 +1122,28 @@ async function build(parts, center, bt, raw, pixels) {
           }
         if (!wl.n && L > 2) B(KIT_BOX, (hk < 0.5 ? 1 : -1) * (L / 2 - 0.14), 0.09, 0.03, 0.12, 0, hB - 0.25, [198, 198, 192]);
       }
-      // カーテンウォールの方立て(1.5mごと)と、階ごとの帯の出っ張り
-      if (st === 2 && hB > 4.5) {
-        for (let q = 0; q < 4; q++) along(E, 6, ((32 + 64 * q) / 256) * 6, 0.06, (t) => B(KIT_BOX, t, 0.1, 0, 0.16, wl.n ? 3.2 : 0.36, hB - 0.12, [78, 86, 95]));
-        for (let f = 1; f * 4 + 1 < hB; f++) B(KIT_BOX, 0, L - 0.04, 0, 0.1, f * 4 + 0.86, f * 4 + 0.96, [204, 207, 212]);
+      // オフィスの外壁の出っ張り。建物ごとに作りが違う(前は、どのビルも同じ、灰色の方立てと白い帯だった)
+      if (isOff(st) && hB > 4.5) {
+        const va = hash(b * 701 + 3), fh = FH[st] / 2, y1 = wl.n ? 3.2 : 0.36, mc = METAL[Math.floor(hash(b * 311 + 29) * METAL.length)];
+        if (st === 2) {
+          // 全面ガラス: 細い方立てと階の帯 / 深い縦のフィン / 横のひさし / 出っ張りなし(ガラスだけ)
+          if (va < 0.64) for (let q = 0; q < 4; q++) along(E, 6, 0.75 + 1.5 * q, 0.06, (t) => B(KIT_BOX, t, va < 0.38 ? 0.09 : 0.06, 0, va < 0.38 ? 0.14 : 0.32, y1, hB - 0.12, mc));
+          if (va < 0.38 || (va > 0.64 && va < 0.86)) for (let f = 1; f * fh + 1 < hB; f++) va < 0.38 ? B(KIT_BOX, 0, L - 0.04, 0, 0.09, f * fh + 0.86, f * fh + 0.96, mc) : B(KIT_BOX6, 0, L + 0.1, 0, 0.46, f * fh + 0.02, f * fh + 0.16, mc);
+        } else {
+          const piers = va < 0.45, w0 = 0.95, w1 = st === 6 ? 2.9 : 2.75, tc = (colors[b] || pal(b)).map((v) => v * 0.845); // 壁と同じ色(絵の地の色 #d9d7d3 を掛ける)
+          if (st === 6) {
+            // 横長の窓の帯: 窓台と、上の枠(深いひさしの建物も)
+            for (let f = 1; f * fh + w1 < hB - 0.3; f++) {
+              B(KIT_BOX, 0, L - 0.04, 0, 0.1, f * fh + w0 - 0.07, f * fh + w0, mc);
+              B(KIT_BOX, 0, L - 0.04, 0, va > 0.8 ? 0.4 : 0.06, f * fh + w1, f * fh + w1 + 0.07, mc);
+            }
+          } else if (!piers) for (let f = 1; f * fh + 0.3 < hB; f++) B(KIT_BOX, 0, L - 0.04, 0, 0.07, f * fh - 0.1, f * fh + 0.12, tc.map((v) => Math.min(255, v * 1.12))); // 階のさかいの帯
+          // 外に出た柱
+          if (piers) {
+            along(E, st === 6 ? 6 : 3, 0, 0.3, (t) => B(KIT_BOX, t, st === 6 ? 0.7 : 0.58, 0, 0.2, y1, hB - 0.05, tc));
+            for (const o of [-1, 1]) if (L > 2) B(KIT_BOX, o * (L / 2 - 0.2), 0.44, 0, 0.2, y1, hB - 0.05, tc);
+          }
+        }
       }
     }
     if (st === 1 || st === 3) {
@@ -1183,7 +1203,7 @@ async function build(parts, center, bt, raw, pixels) {
             const r = hash(b * 71 + ei * 29 + f * 13 + q * 5);
             if (r < (few ? 0.1 : 0.5)) B(KIT_EBOX, ((q + 0.5) / ns - 0.5) * L, Math.min(5.2, L / ns - 0.7), 0, 0.13, f * 3.5 + 0.15, f * 3.5 + 0.76, BAND(pick(UPPER, (r * 97.3) % 1)));
           }
-    } else if (st === 2) {
+    } else if (isOff(st)) {
       // オフィス: 入口の庇(長い辺の一部)
       if (L >= 10 && hk < 0.5) CAN(0, Math.min(8, L * 0.4), 1.6, 3.3, 3.5, [70, 74, 80], 0);
     } else if (hB >= 5 && L >= 5 && hk < 0.3) {
@@ -1204,8 +1224,10 @@ async function build(parts, center, bt, raw, pixels) {
     }
     // 屋上のふち(笠木)。平らな屋根の建物だけ
     if (!hs && !slopeB[b] && hB >= 2.6) B(KIT_BOX, 0, L + 0.04, -0.22, 0.03, hB - 0.04, hB + (house ? 0.1 : 0.16), house ? [200, 198, 194] : [188, 188, 184], 1);
+    // 屋上の手すり(ふちの少し内側)。人が上がれる屋上の建物だけ
+    if (!house && !slopeB[b] && hB >= 9 && L > 2 && hE >= hR - 0.3 && hash(b * 47 + 1) < (st === 3 ? 0.9 : 0.42)) B(KIT_BARS, 0, L - 0.9, -0.5, -0.46, hB + 0.1, hB + 1.15, hash(b * 59) < 0.6 ? [198, 200, 202] : [92, 94, 98], 1);
     // 屋上(平らな屋根の建物に1回だけ): 機械室と、室外機のならび、給水タンク、屋上の看板
-    if (!roofDone[b] && st >= 1 && st <= 4 && hR >= 9 && !slopeB[b] && hE >= hR - 0.3) {
+    if (!roofDone[b] && !house && hR >= 9 && !slopeB[b] && hE >= hR - 0.3) {
       roofDone[b] = 1;
       const cx = exA[0], cz = exA[2], top = y0 + hB, w = Math.min(bx1[b] - bx0[b], bz1[b] - bz0[b]);
       // fit: 中心から横 a・外へ d の所を中心に、横 ±ha・奥行き ±hd の四角が、まるごと屋根の上にのるか。
@@ -1232,6 +1254,43 @@ async function build(parts, center, bt, raw, pixels) {
           R(KIT_BOX6, 3.2, -0.9, 0.8, 1.8, 1.8, 1.8, [226, 226, 222]); // 給水タンク
           R(KIT_BOX6, 3.2, -0.95, 2.6, 1.9, 0.08, 1.9, [206, 206, 202]);
         }
+        if (hB > 24 && hash(b * 23) < 0.6) R(KIT_BOX6, 1.1, -0.6, 2.8, 0.07, 3 + hash(b * 29) * 4, 0.07, [196, 198, 200]); // アンテナ(避雷針)
+        // オフィス・タワー: 機械を囲む目隠し(横の板を、すき間をあけて積む・たての細い棒・金属の板 の3種類)。遠くからも、屋上の形が見える
+        if ((isOff(st) || st === 3) && w > 11 && hash(b * 31 + 5) < 0.7) {
+          let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+          for (let i = 0, q = FLAT[b]; i < q.length; i += 7)
+            if (Math.abs(q[i + 6] - hB) < 0.4)
+              for (let j = 0; j < 6; j += 2) {
+                const a = (q[i + j] - cx) * ex + (q[i + j + 1] - cz) * ez - ca, d = (q[i + j] - cx) * nx + (q[i + j + 1] - cz) * nz - cd;
+                (x0 = Math.min(x0, a)), (x1 = Math.max(x1, a)), (z0 = Math.min(z0, d)), (z1 = Math.max(z1, d));
+              }
+          const A = Math.min(-x0, x1), Dz = Math.min(-z0, z1);
+          for (let k = 0.8; k > 0.4; k -= 0.1) {
+            const ha = Math.min(A * k, 14), hd = Math.min(Dz * k, 12);
+            if (ha < 3.6 || hd < 3) break;
+            if (!fit(0, 0, ha, hd)) continue;
+            const c = pick([[172, 176, 180], [146, 150, 154], [190, 184, 172], [104, 108, 112], [98, 86, 76], [200, 202, 202], [160, 166, 170]], hash(b * 41)), n = hB > 40 ? 5 : 4;
+            const ty = hash(b * 43 + 3), kit = ty < 0.5 || ty > 0.78 ? KIT_BOX6 : KIT_BARS, rows = ty < 0.5 ? n : 1, rh = ty < 0.5 ? 0.58 : n * 0.72 - 0.14;
+            for (const s of [-1, 1]) {
+              for (let i = 0; i < rows; i++) {
+                R(kit, 0, s * hd - 0.04, 0.5 + i * 0.72, 2 * ha, rh, 0.08, c);
+                put(kit, cx + ex * (ca + s * ha - 0.04) + nx * cd, top + 0.5 + i * 0.72, cz + ez * (ca + s * ha - 0.04) + nz * cd, ex, ez, 2 * hd, rh, 0.08, c, 1);
+              }
+              // 金属の板: 継ぎ目の細い柱(約2.4mごと)
+              if (ty > 0.78) for (let i = 1, m = Math.round((2 * ha) / 2.4); i < m; i++) R(KIT_BOX6, -ha + (2 * ha * i) / m, s * hd - 0.06, 0.45, 0.06, rh + 0.1, 0.12, c.map((v) => v * 0.82));
+              for (const t of [-1, 1]) R(KIT_BOX6, t * ha, s * hd - 0.08, 0, 0.16, 0.5 + n * 0.72, 0.16, c);
+            }
+            break;
+          }
+        }
+        // 60m 以上の建物: 屋上のすみの赤い灯り(飛行機のための航空障害灯)
+        if (hR >= 60) for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) for (let k = 1; k > 0.3; k -= 0.1) {
+          const a = i * 0.46 * k * (bx1[b] - bx0[b]), d = j * 0.46 * k * (bz1[b] - bz0[b]);
+          if (!onRoof(b, hB, cx + a, cz + d)) continue;
+          put(KIT_BOX6, cx + a, top, cz + d, nx, nz, 0.12, 1.1, 0.12, [150, 152, 154], 1);
+          put(KIT_EBOX, cx + a, top + 1.1, cz + d, nx, nz, 0.34, 0.4, 0.34, [255, 34, 22], 1);
+          break;
+        }
         if (st === 4 && bk < 0.4 && L >= 6) {
           // 屋上の看板(光る板と、鉄骨の脚)
           const sw = Math.min(L - 1.5, 6);
@@ -1250,6 +1309,9 @@ async function build(parts, center, bt, raw, pixels) {
     [[236, 236, 232], [214, 216, 220], [196, 190, 182], [226, 220, 210]],
     [[244, 240, 232], [232, 222, 206], [216, 210, 202], [240, 232, 214], [206, 196, 184]],
     [[250, 250, 250], [236, 236, 240], [244, 240, 234]],
+    // オフィス(6・7): タイル・石・金属の板
+    [[222, 216, 204], [196, 182, 162], [160, 134, 112], [134, 102, 84], [206, 208, 210], [168, 172, 176], [238, 236, 230], [118, 120, 124], [180, 162, 140]],
+    [[226, 220, 208], [202, 188, 168], [168, 140, 116], [144, 108, 88], [210, 210, 208], [176, 174, 170], [240, 238, 232], [130, 126, 122], [186, 168, 146]],
   ];
   const ROOF = [[78, 80, 86], [96, 74, 62], [62, 72, 88], [120, 118, 114], [140, 92, 70]];
   const pal = (b) => {
@@ -1489,9 +1551,10 @@ const KIT_BOX = 0, KIT_GBOX = 1, KIT_EBOX = 2, KIT_BARS = 3, KIT_AWN = 4, KIT_WI
 const roofKind = (b) => { const h = hash(b * 57 + 3); return h < 0.4 ? 0 : h < 0.8 ? 1 : 2; };
 const bk3 = (b) => hash(b * 613 + 5);
 // 外壁の模様1枚ぶんの大きさ(m)と、屋根に使う模様の中の無地の場所
-const FW = [7, 7.2, 6, 7.2, 6, 7], FH = [6.4, 5.8, 8, 6, 7, 6.4];
+const FW = [7, 7.2, 6, 7.2, 6, 7, 6, 6], FH = [6.4, 5.8, 8, 6, 7, 6.4, 7.4, 7.6];
+const isOff = (st) => st === 2 || st > 5; // オフィス(3種類)
 const LOW_H = 2.35; // これより低い建物(物置の台・地下の入口など)には、玄関も窓も入らない(m)
-const RUV = [[0.02, 0.98], [0.015, 0.5], [0.5, 0.07], [0.015, 0.5], [0.02, 0.98], [0.02, 0.98]];
+const RUV = [[0.02, 0.98], [0.015, 0.5], [0.5, 0.07], [0.015, 0.5], [0.02, 0.98], [0.02, 0.98], [0.5, 0.02], [0.02, 0.98]];
 
 function hash(n) {
   let x = (n ^ 0x9e3779b9) >>> 0;

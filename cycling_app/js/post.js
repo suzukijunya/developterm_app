@@ -98,13 +98,29 @@ const Post = (() => {
       }
       gl_FragColor = vec4(s / w, z, 0.0, 1.0);
     }`;
+  // フィルムの色の出し方と、空の点の色の戻し方
+  const FILM_GLSL = `
+    vec3 RRTAndODTFit(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
+    // three.js の ACESFilmicToneMapping と同じ式(切ったときと明るさがそろうように)
+    vec3 aces(vec3 color){
+      const mat3 inM = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+      const mat3 outM = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+      color *= 1.0 / 0.6; color = inM * color; color = RRTAndODTFit(color); color = outM * color; return clamp(color, 0.0, 1.0);
+    }
+    // 空の点(js/sky.js が「仕上げの前の明るさ」で描いたもの)。c は明るさ(exposure)をかけたあと。1.2 をこえた分はちぢめてあるので、元へ戻す
+    vec3 skyOut(vec3 c){ float m = max(c.r, max(c.g, c.b)); return m > 1.2 ? c * ((1.2 + (m - 1.2) / 0.12) / m) : c; }`;
   // 2) にじみ: 明るい所だけ取り出す → 小さくしながらぼかす → 大きくしながら足し戻す
   const BRIGHT_FRAG = `
-    varying vec2 vUv; uniform sampler2D tColor; uniform sampler2D tDepth; uniform float uThr; uniform float uExp; uniform float uSky; uniform vec2 uPx;
+    varying vec2 vUv; uniform sampler2D tColor; uniform sampler2D tDepth; uniform float uThr; uniform float uExp; uniform float uSky, uSkyH; uniform vec2 uPx;
+    ${FILM_GLSL}
     vec3 pick(vec2 uv){
       vec3 c = texture2D(tColor, uv).rgb; float d = texture2D(tDepth, uv).x;
       float l = max(c.r, max(c.g, c.b));
-      if (d >= 0.9999999) return c * smoothstep(0.8, 1.0, l) * uSky; // 空は描いた色のまま(0〜1)なので、太陽や明るい雲だけ
+      if (d >= 0.9999999) {
+        // 空は、画面で見える色(0〜1。太陽は1より明るい)にして、太陽や明るい雲だけ
+        if (uSkyH > 0.5) { if (l * uExp < 1.1) return vec3(0.0); c = skyOut(c * uExp); c = aces(c) + max(c - 5.9, 0.0); l = max(c.r, max(c.g, c.b)); }
+        return c * smoothstep(0.8, 1.0, l) * uSky;
+      }
       c *= uExp; l *= uExp;
       float k = max(0.0, l - uThr) / max(l, 1e-4);
       return min(c * k, vec3(6.0));
@@ -278,15 +294,9 @@ const Post = (() => {
   const HASH_GLSL = "float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }"; // 点ごとの細かいノイズ
   const FINAL_FRAG = `
     varying vec2 vUv; uniform sampler2D tColor; uniform sampler2D tAO; uniform sampler2D tBloom;
-    uniform vec2 uPxAO; uniform float uExp, uCon, uSat, uBloom, uAO, uVig, uDbg, uWetA, uMk; uniform vec3 uLift, uGain, uSunV; uniform vec4 uHaze;
+    uniform vec2 uPxAO; uniform float uExp, uCon, uSat, uBloom, uAO, uVig, uDbg, uWetA, uMk, uSkyH; uniform vec3 uLift, uGain, uSunV; uniform vec4 uHaze;
     ${DEPTH}
-    vec3 RRTAndODTFit(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
-    // three.js の ACESFilmicToneMapping と同じ式(切ったときと明るさがそろうように)
-    vec3 aces(vec3 color){
-      const mat3 inM = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
-      const mat3 outM = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
-      color *= 1.0 / 0.6; color = inM * color; color = RRTAndODTFit(color); color = outM * color; return clamp(color, 0.0, 1.0);
-    }
+    ${FILM_GLSL}
     vec3 toSRGB(vec3 c){ return mix(pow(c, vec3(0.41666)) * 1.055 - 0.055, c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308)))); }
     ${HASH_GLSL}
     void main(){
@@ -297,7 +307,7 @@ const Post = (() => {
       vec3 bloom = texture2D(tBloom, vUv).rgb * uBloom;
       vec3 o; float dbg = 1.0;
       if (sky) {
-        o = c + bloom;
+        o = uSkyH > 0.5 ? aces(skyOut(c * uExp) + bloom * uExp) : c + bloom; // 街の空は、街と同じ明るさで描いてある。ほかの世界の空は、描いた色のまま
       } else {
         // 陰は半分の細かさで作ってあるので、奥行きが近い点を選んで拾う(輪郭ににじませない)
         float ao = 0.0, w = 0.0;
@@ -398,10 +408,10 @@ const Post = (() => {
     M = {
       ao: mat(AO_FRAG, { ...dep(), uPx: { value: new V2() }, uPxD: { value: new V2() }, uRad: { value: 1.8 } }),
       blur: mat(AOBLUR_FRAG, { tAO: { value: null }, uPx: { value: new V2() } }),
-      bright: mat(BRIGHT_FRAG, { tColor: { value: sceneRT.texture }, tDepth: { value: sceneRT.depthTexture }, uThr: { value: 1 }, uExp: { value: 1 }, uSky: { value: 0.3 }, uPx: { value: new V2() } }),
+      bright: mat(BRIGHT_FRAG, { tColor: { value: sceneRT.texture }, tDepth: { value: sceneRT.depthTexture }, uThr: { value: 1 }, uExp: { value: 1 }, uSky: { value: 0.3 }, uSkyH: { value: 0 }, uPx: { value: new V2() } }),
       down: mat(DOWN_FRAG, { tSrc: { value: null }, uPx: { value: new V2() } }),
       up: mat(UP_FRAG, { tSrc: { value: null }, tAdd: { value: null }, uPx: { value: new V2() } }),
-      fin: mat(FINAL_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tBloom: { value: bloomU[0].texture }, uPxAO: { value: new V2() }, uExp: { value: 1.25 }, uCon: { value: 1 }, uSat: { value: 1 }, uBloom: { value: 0.1 }, uAO: { value: 0.8 }, uWetA: { value: 0 }, uVig: { value: 0.2 }, uDbg: { value: 0 }, uMk: { value: 0 }, uLift: { value: new T.Vector3() }, uGain: { value: new T.Vector3(1, 1, 1) }, uSunV: { value: new T.Vector3(0, 1, 0) }, uHaze: { value: new T.Vector4(1, 1, 1, 0) } }),
+      fin: mat(FINAL_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tBloom: { value: bloomU[0].texture }, uPxAO: { value: new V2() }, uExp: { value: 1.25 }, uCon: { value: 1 }, uSat: { value: 1 }, uBloom: { value: 0.1 }, uSkyH: { value: 0 }, uAO: { value: 0.8 }, uWetA: { value: 0 }, uVig: { value: 0.2 }, uDbg: { value: 0 }, uMk: { value: 0 }, uLift: { value: new T.Vector3() }, uGain: { value: new T.Vector3(1, 1, 1) }, uSunV: { value: new T.Vector3(0, 1, 0) }, uHaze: { value: new T.Vector4(1, 1, 1, 0) } }),
       wet: mat(WET_FRAG, { ...dep(), tColor: { value: sceneRT.texture }, tAO: { value: aoRT2.texture }, tC0: { value: null }, tC1: { value: null }, tC2: { value: null }, tC3: { value: null }, uVW: { value: new T.Matrix4() }, uUp: { value: new T.Vector3(0, 1, 0) }, uAt: { value: new T.Vector3() }, uOut: { value: new T.Vector3() }, uWet: { value: new T.Vector4(0, 0, 0.6, 0) }, uCov: { value: 0 }, uPxD: { value: new V2() }, uLampW: { value: Array.from({ length: WET_LAMPS }, () => new T.Vector4()) } }),
       shr: mat(SHRINK_FRAG, { tSrc: { value: null }, uPx: { value: new V2() }, uMax: { value: 9 } }),
       mb: mat(MB_FRAG, { ...dep(), tSrc: { value: null }, uC: { value: new V2(0.5, 0.5) }, uAmt: { value: 0 }, uAsp: { value: 1 }, uKeep: { value: 2 }, uLast: { value: 1 } }),
@@ -496,6 +506,7 @@ const Post = (() => {
     M.fin.uniforms.uWetA.value = wetO ? 1 : 0;
     // 2) にじみ
     M.bright.uniforms.uPx.value.set(1 / W, 1 / H);
+    M.fin.uniforms.uSkyH.value = M.bright.uniforms.uSkyH.value = typeof Sky !== "undefined" && Sky.hdr() ? 1 : 0; // いまの空は、街と同じ明るさで描いてあるか
     M.bright.uniforms.uThr.value = L.thr;
     M.bright.uniforms.uExp.value = L.exp;
     M.bright.uniforms.uSky.value = L.sky;
