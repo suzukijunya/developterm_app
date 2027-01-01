@@ -26,3 +26,6 @@ SOFTWARE.
 Changes made for this app: the FBX was converted to glTF (binary), textures were
 resized to 1024/512 px JPEG, and cycling clothing (jersey, bib shorts, arm covers,
 gloves, socks, shoes) was painted onto the skin textures.
+
+wear.bin (the cloth jersey, shorts, sleeves, gloves, socks and shoes) was made for this
+app by kart/tools/wear.cpp, which drapes new cloth over the body shape of this model.

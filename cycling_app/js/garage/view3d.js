@@ -2474,9 +2474,10 @@ const View3D = (() => {
       t.anisotropy = 4;
       return t;
     };
+    const wearP = window.Wear ? Wear.load() : Promise.resolve(null); // 服(js/wear.js)。読めなければ、服を描いた体のまま
     new window.GLTFLoader().load(
       base + "rider.glb",
-      (gltf) => {
+      (gltf) => wearP.then((wd) => {
         const model = gltf.scene;
         const bodyMap = tex("body_color.jpg", true), headMap = tex("head_color.jpg", true), bodyN = tex("body_normal.jpg"), headN = tex("head_normal.jpg");
         model.traverse((o) => {
@@ -2490,6 +2491,18 @@ const View3D = (() => {
           });
           o.material = Array.isArray(o.material) ? out : out[0];
         });
+        // 体の上に、別の布の服を着せる(服に隠れる体は、外す)
+        let wear = null;
+        if (wd) {
+          const list = [];
+          model.traverse((o) => o.isSkinnedMesh && list.push(o));
+          if (list.length && Wear.trim(THREE, wd, list)) {
+            const mt = Wear.material(THREE);
+            mt.envMapIntensity = 0.35;
+            wear = Wear.mesh(THREE, wd, list[0], mt);
+            list[0].parent.add(wear);
+          }
+        }
         const g = new THREE.Group();
         g.name = "riderRig";
         g.add(model);
@@ -2514,13 +2527,13 @@ const View3D = (() => {
         for (const n of ["Spine", "Spine1", "Spine2", "Neck"]) frac[n] = (rest[n].p.y - hipY) / (shY - hipY);
         // 身長(足の裏〜頭のてっぺん)。頭の骨は首の付け根のあたりなので、頭の分を足す
         const height = rest.Head.p.y + 14 - Math.min(rest.R_Toe0.p.y, 0);
-        rig = { root: g, model, bones, rest, fwd, up, right, frac, height, scale: 0.01, headPos: new THREE.Vector3(), headAng: Math.PI / 2 };
+        rig = { root: g, model, wear, bones, rest, fwd, up, right, frac, height, scale: 0.01, headPos: new THREE.Vector3(), headAng: Math.PI / 2 };
         rigLoading = false;
         root.add(g);
         g.visible = anim.rider;
         updateRider();
         photo.dirty = true;
-      },
+      }).catch((e) => ((rigLoading = false), console.error(e))),
       undefined,
       () => (rigLoading = false)
     );
@@ -3687,6 +3700,13 @@ const View3D = (() => {
     const bake = (o, matrix) => {
       // 細長い三角形を減らすため、作り直せる形は細かく作り直す(写真を貼った形はそのまま)
       if (o.material && o.material.visible === false) return; // タップ判定用の見えない柱など
+      if (o.geometry.index && !o.geometry.index.count) return; // 服に全部かくれた体の部分
+      if (o.userData.wear) return Wear.still(THREE, o).forEach((w) => { // 人の服: いまの姿勢の形を、部品ごとに
+        const m = new THREE.Mesh(w.geometry, w.material);
+        m.userData.projected = true; // 形は、もう十分に細かい
+        bake(m, matrix);
+        w.geometry.dispose();
+      });
       const sx = new THREE.Vector3().setFromMatrixColumn(matrix, 0).length();
       // 皮膚つきのメッシュ(整備士の人体モデル)は、いまの姿勢を頂点に焼き込む
       let skinned = null;
@@ -3695,7 +3715,7 @@ const View3D = (() => {
         const pos = skinned.attributes.position, nrm = skinned.attributes.normal;
         const v = new THREE.Vector3();
         for (let i = 0; i < pos.count; i++) {
-          o.boneTransform(i, v);
+          o.boneTransform(i, v.fromBufferAttribute(pos, i)); // v に、動かす前の場所を入れて渡す(この版の three.js の決まり)
           pos.setXYZ(i, v.x, v.y, v.z);
         }
         if (nrm) skinned.computeVertexNormals();
@@ -4502,6 +4522,7 @@ const View3D = (() => {
   }
   function brightHands(on) {
     on = !!on;
+    if (rig && rig.wear) Wear.bright(rig.wear.material, on);
     if (!rig || (on ? handsOn : !handsSwapped)) return;
     const body = (x) => !/head/i.test(x.name || "") && !!x.map;
     if (on && !handTex) {

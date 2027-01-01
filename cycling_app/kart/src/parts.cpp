@@ -83,8 +83,8 @@ static void frame(MB& m, const Spec& s) {
   sweep(m, {HT, HT + V3(0, .028f, -.009f)}, {{.020f, .020f}}, 12, M_CARBON, K);                                          // コラム
   V3 d0 = mix(HB, HT, .14f), d1 = BB + V3(0, .012f, .012f);
   sweep(m, {d0, mix(d0, d1, .12f), mix(d0, d1, .5f), mix(d0, d1, .9f), d1}, {{s.dtx, s.dty * .9f}, {s.dtx, s.dty}, {s.dtx * 1.04f, s.dty}, {s.dtx * 1.2f, s.dty}, {s.dtx * 1.35f, s.dty * .9f}}, 16, M_TINT, P);
-  // 下のチューブの、2つめの色の帯
-  sweep(m, {mix(d0, d1, .30f), mix(d0, d1, .62f)}, {{s.dtx * 1.06f, s.dty * 1.02f}}, 16, M_TINTB, rgb(0xffffff, 30), V3(1, 0, 0), false);
+  // 下のチューブの、2つめの色の帯(チューブの太さの変わり方に合わせて、どこでも少しだけ外側)
+  sweep(m, {mix(d0, d1, .30f), mix(d0, d1, .5f), mix(d0, d1, .62f)}, {{s.dtx * 1.045f, s.dty * 1.022f}, {s.dtx * 1.065f, s.dty * 1.022f}, {s.dtx * 1.113f, s.dty * 1.022f}}, 16, M_TINTB, rgb(0xffffff, 30), V3(1, 0, 0), false);
   V3 t0 = mix(HB, HT, .84f), t1 = ST + V3(0, -.018f, 0);
   sweep(m, {t0, mix(t0, t1, .5f), t1}, {{s.ttx * 1.15f, s.tty * 1.1f}, {s.ttx, s.tty}, {s.ttx * .95f, s.tty * .9f}}, 14, M_TINT, P);
   sweep(m, {BB, mix(BB, ST, .5f), ST}, {{s.stx * 1.3f, s.sty}, {s.stx, s.sty}, {s.stx, s.sty * .9f}}, 14, M_TINT, P);

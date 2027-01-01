@@ -11,11 +11,13 @@ const Race = (() => {
   opt.view ??= 0;
   const MAGMA = sel.course === 2, TOD = ["day", "dusk", "night", "rain"];
   World.pick(MAGMA ? "magma" : "");
-  // 乗り手8人(KT.RIDERS と同じ順): 自転車の型の番号・ジャージ・差し色・フレームの色・背の高さ・体の横幅
+  // 乗り手8人(KT.RIDERS と同じ順): 自転車の型の番号・ジャージ・差し色・フレームの色・背の高さ・体の横幅・ジャージの柄(js/wear.js)・うでカバー・靴下・くつ
   const TYPE = ["aero", "sprint", "all", "crit", "heavy"];
   const CAST = [
-    [0, 0xd4122a, 0xf2f2f2, 0xb3122a, 1.8, 1.03], [3, 0xff8cc4, 0xffffff, 0xf2f2f2, 1.62, 0.93], [2, 0x1f7dff, 0xffffff, 0x123a7a, 1.76, 0.98], [1, 0xffc21a, 0x15161a, 0x1c1c1c, 1.72, 1.0],
-    [3, 0x22c98a, 0xf4fff8, 0x0b5f48, 1.64, 0.94], [2, 0x8a4bff, 0xffe9ff, 0x2a1840, 1.68, 0.95], [4, 0xff6a1a, 0x15161a, 0x26282b, 1.86, 1.08], [0, 0xe9edf2, 0x15161a, 0xdfe8ff, 1.78, 1.0],
+    [0, 0xd4122a, 0xf2f2f2, 0xb3122a, 1.8, 1.03, 2, 0xf2f2f2, 0xf2f2f2, 0xf2f2f2], [3, 0xff8cc4, 0xffffff, 0xf2f2f2, 1.62, 0.93, 4, 0xffffff, 0xff8cc4, 0xf2f2f2],
+    [2, 0x1f7dff, 0xffffff, 0x123a7a, 1.76, 0.98, 1, 0x1f7dff, 0xf2f2f2, 0xf2f2f2], [1, 0xffc21a, 0x15161a, 0x1c1c1c, 1.72, 1.0, 5, 0x1b1c20, 0xffc21a, 0x17181b],
+    [3, 0x22c98a, 0xf4fff8, 0x0b5f48, 1.64, 0.94, 3, 0x22c98a, 0xf2f2f2, 0xf2f2f2], [2, 0x8a4bff, 0xffe9ff, 0x2a1840, 1.68, 0.95, 6, 0x8a4bff, 0xf2f2f2, 0x17181b],
+    [4, 0xff6a1a, 0x15161a, 0x26282b, 1.86, 1.08, 1, 0x1b1c20, 0xff6a1a, 0x17181b], [0, 0xe9edf2, 0x15161a, 0xdfe8ff, 1.78, 1.0, 5, 0xe9edf2, 0xf2f2f2, 0xf2f2f2],
   ];
   // 空・地面・まわりの明るさと、光る物の強さ(js/kart/parts3.js が、アイテムや煙を街の明るさに合わせるのに使う)
   const LIGHT = {
@@ -79,8 +81,8 @@ const Race = (() => {
     for (let i = 2; i < 8; i++) { const b = C.makeBiker(0x555555, 0x222222); C.scene.add(b.g), B.push(b); }
     (cast = [...CAST.keys()].filter((k) => k !== sel.look)), (L.models = 7);
     cast.forEach((k, i) => {
-      const b = B[i + 1], [t, kit, acc, frame, h, wt] = CAST[k];
-      C.cpuBike({ bike: TYPE[t], kit, acc, frame, h, wt }).then((m) => {
+      const b = B[i + 1], [t, kit, acc, frame, h, wt, design, cover, sock, shoe] = CAST[k];
+      C.cpuBike({ bike: TYPE[t], kit, acc, frame, h, wt, design, cover, sock, shoe }).then((m) => {
         L.models--;
         if (!m) return;
         for (const o of b.g.children) o.visible = false;

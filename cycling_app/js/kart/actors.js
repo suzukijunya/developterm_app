@@ -12,6 +12,8 @@
     { d: "assets/clerk/", f: "clerk.glb", head: "head_color.webp", op: "hair.webp", up: true },
     ...["f02", "f05", "bf2", "bf3", "m03", "cf1", "cm1"].map((n) => ({ d: P + n + "/", f: "model.glb", mask: "mask.png", op: n[0] === "c" ? null : "opacity.webp", gl: n === "bf2" ? "glasses.webp" : null })),
   ];
+  // 布の服(js/wear.js)を着る選手(rider.glb の人)の、服の色: ショーツ・うでカバー・手袋・靴下・くつ・ジャージの柄。ジャージと差し色は C++(scene.cpp の LOOKS)から来る
+  const CLOTH = { 0: [0x16171a, 0xf2f2f2, 0x1b1c20, 0xf2f2f2, 0xf2f2f2, 2], 3: [0x16171a, 0x1b1c20, 0x1b1c20, 0xffc21a, 0x17181b, 5], 6: [0x16171a, 0x1b1c20, 0x1b1c20, 0xff6a1a, 0x17181b, 1] };
   const LOGO = [762 / 4096, 3702 / 3840, 400 / 4096, 68 / 3840]; // 看板の絵の中の「AMAAKARI GP」(tools/signs.py の band)
   const RIGS = [0, 2, 1, 0, 4, 5, 0, 7, 3, 4, 5, 6, 7, 8, 9]; // 0〜7 選手 / 8〜 観客
   const BONES = ["Pelvis", "Spine", "Spine1", "Spine2", "Neck", "Head", "L_Thigh", "R_Thigh", "L_Calf", "R_Calf", "L_Foot", "R_Foot", "L_Toe0", "R_Toe0", "L_UpperArm", "R_UpperArm", "L_Forearm", "R_Forearm", "L_Hand", "R_Hand"];
@@ -105,7 +107,7 @@ vec4 kit(bool head){
 uniform sampler2DArray uPC,uPN,uPO; uniform vec4 uInfo; uniform vec4 uMean; uniform vec4 uLogo;
 in vec3 P; in vec3 vN; in vec2 UV; flat in int M; in vec3 g0; in vec3 g1; flat in vec4 cA; flat in vec4 cB; in float AO; in vec3 Q; in vec3 QN;
 layout(location=0) out vec4 O;
-${KIT}
+${KIT}${Wear.RAIN}
 void main(){
   vec3 V=uEye.xyz-P; float dist=length(V); V/=dist; vec3 N=normalize(vN); if(dot(N,V)<0.&&M>1) N=-N;
   float SHARP=uInfo.z; float see=clearK(uInfo.w*.5); if(see<=0.) discard; vec3 col; float ly=uInfo.x*2.+float(M==1?1:0);
@@ -129,18 +131,58 @@ void main(){
     if(M==0){ // 服の色をぬりかえる(しわの陰は、そのまま)
       alb=mix(alb,cA.rgb*clamp(lm/uMean.x,.30,1.9),b.z*cA.a); alb=mix(alb,cB.rgb*clamp(lm/uMean.y,.30,1.9),b.w*cB.a);
     }
-    float kit_=0.; if(uInfo.x<.5){ vec4 k=kit(M==1); kit_=k.a; alb=mix(alb,k.rgb,k.a); skin*=1.-k.a; hair*=1.-k.a; }
-    float rough=mix(.52,.40,skin); rough=mix(rough,.36,hair);
+    float kit_=0.; if(uInfo.x<.5&&uMean.z<.5){ vec4 k=kit(M==1); kit_=k.a; alb=mix(alb,k.rgb,k.a); skin*=1.-k.a; hair*=1.-k.a; }
+    float cloth=(1.-skin)*(1.-hair), rough=mix(.66,.40,skin); rough=mix(rough,.52,hair);
+    // 雨にぬれた肩・髪は、少し暗くつやが出る。布は、ぬれ方にむらがあって、水の玉がのる
+    float wet=smoothstep(.1,.8,N.y)*.8; alb*=1.-.22*wet*(1.-skin); rough-=.16*wet*(1.-cloth*.6)*(1.-hair*.4);
+#ifndef LITE
+    if(cloth>.3){ vec3 wq=vec3(Q.x,-Q.z,Q.y); wwPx=clamp(max(length(dFdx(Q)),length(dFdy(Q)))*.75,.004,3.); float k=wet*wwPatch(wq)*cloth, h=0.; alb*=1.-.16*k; rough+=.08*wet*cloth-.16*k; wwDrop(h,rough,wq,N.y*1.1-.1); n=normalize(n+wwBump(P,N,h*.0098)-N); }
+#endif
     float nv=clamp(dot(n,V),0.,1.);
-    // 雨にぬれた肩・髪は、少し暗くつやが出る
-    float wet=smoothstep(.1,.8,N.y)*.8; alb*=1.-.22*wet*(1.-skin); rough-=.16*wet;
-    col=shade(P,N,n,V,alb,rough,.04,mix(.12,.38,skin),0.,g0,g1);
+    col=shade(P,N,n,V,alb,rough,mix(.04,.028,cloth),mix(.12,.38,skin),0.,g0,g1);
     vec3 E=irr(g0,g1,n);
     col+=E*alb*pow(1.-nv,3.)*mix(1.3,.5,skin);                       // 布の毛羽・ふちの光
     col+=skin*vec3(.30,.07,.035)*alb*(g0*.6)*pow(1.-nv,2.);          // 肌にしみこむ赤み
     col*=AO;
     if(uInfo.w>0.){ vec3 ir=.5+.5*cos(6.28318*(vec3(0.,.33,.67)+Q.y*.011-uEye.w*1.5)); col=col*mix(vec3(1.),.4+ir*1.5,uInfo.w*.7)+ir*uInfo.w*(.10+1.9*pow(1.-nv,2.4)); }
   }
+` + OUT + `}`;
+
+  // 布の服: 右ひざが上の形と、左ひざが上の形を、こぐ向きに合わせて混ぜてから、体と同じ骨で動かす
+  const WEAR_VS = (S, g) => S.HEAD + S.GRID(g) + `
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aD; layout(location=2) in vec3 aN; layout(location=3) in vec3 aM; layout(location=4) in uvec4 aJ; layout(location=5) in vec4 aW;
+layout(location=6) in vec4 iP; layout(location=7) in vec2 iR; layout(location=8) in vec4 iA; layout(location=9) in vec4 iB; layout(location=10) in vec3 aQ; layout(location=11) in vec4 aX;
+uniform sampler2D uBones;
+out vec3 P; out vec3 vN; out vec3 Q; out vec3 X; flat out int M; out vec3 g0; out vec3 g1; flat out vec4 cA; flat out vec4 cB;
+${Wear.VS_K}
+mat4 bone(int j,int row){ vec4 a=texelFetch(uBones,ivec2(j*3,row),0),b=texelFetch(uBones,ivec2(j*3+1,row),0),c=texelFetch(uBones,ivec2(j*3+2,row),0); return mat4(a.x,b.x,c.x,0.,-a.z,-b.z,-c.z,0.,a.y,b.y,c.y,0.,a.w,b.w,c.w,1.); }
+void main(){
+  int row=int(iR.x+.5); float t=wearK(bone(7,row),bone(9,row),bone(32,row)); vec4 q=vec4(aP+aD*t,1.),A=vec4(0),B=vec4(0),C=vec4(0); vec3 m=mix(aN,aM,t);
+  for(int k=0;k<4;k++){ float w=aW[k]; if(w<=0.) continue; int j=int(aJ[k])*3; A+=texelFetch(uBones,ivec2(j,row),0)*w; B+=texelFetch(uBones,ivec2(j+1,row),0)*w; C+=texelFetch(uBones,ivec2(j+2,row),0)*w; }
+  vec3 p=vec3(dot(A,q),dot(B,q),dot(C,q)), n=vec3(dot(A.xyz,m),dot(B.xyz,m),dot(C.xyz,m)); float s=sin(iP.w),c=cos(iP.w);
+  P=vec3(c*p.x+s*p.z,p.y,c*p.z-s*p.x)*iR.y+iP.xyz; vN=normalize(vec3(c*n.x+s*n.z,n.y,c*n.z-s*n.x)); Q=aQ; X=aX.yzw; M=int(aX.x+.5); cA=vec4(iA.rgb*iA.rgb,iA.a); cB=vec4(iB.rgb*iB.rgb,iB.a);
+  grid(P+vN*.12+vec3(0,.1,0),g0,g1); gl_Position=uVP*vec4(P,1.);
+}`;
+  const WEAR_FS = (S, g, o) => S.HEAD + (o.lite ? "#define LITE\n" : "") + `#define NPROBE ${o.nprobe}\n` + S.GRID(g) + S.OCC + S.DYN + (o.lite ? "" : S.FOG + S.PROBE) + LIT + `
+uniform sampler2D uSign; uniform vec4 uInfo; uniform vec4 uLogo; uniform vec3 uWC[7]; uniform float uWD;
+in vec3 P; in vec3 vN; in vec3 Q; in vec3 X; flat in int M; in vec3 g0; in vec3 g1; flat in vec4 cA; flat in vec4 cB;
+layout(location=0) out vec4 O;
+${Wear.GLSL}${Wear.KIT}
+void main(){
+  vec3 V=uEye.xyz-P; float dist=length(V); V/=dist; bool fr=gl_FrontFacing; vec3 N=normalize(vN)*(fr?1.:-1.);
+  float SHARP=uInfo.z, see=clearK(uInfo.w*.5); if(see<=0.) discard;
+  wwPx=clamp(max(length(dFdx(Q)),length(dFdy(Q)))*.75,.004,3.);
+  vec3 C[7]=uWC; C[0]=cA.rgb*.88+.004; C[1]=cB.rgb*.82+.006; vec3 kc=M<4?wwKit(Q,M,uWD,C[0],C[1]):vec3(0.);
+  if(M<1){ vec2 u=vec2((Q.y<0.?Q.x:-sign(Q.x)*wwCut(Q).w)/23.+.5,(abs(uWD-1.)<.5?131.4:140.6)/4.8-Q.z/4.8); // 胸と背中の文字(胸の帯がある柄は、帯の中)
+    if(u.x>0.&&u.x<1.&&u.y>0.&&u.y<1.) kc=mix(kc,lum(kc)>.2?vec3(.012,.013,.019):vec3(.72,.74,.78),smoothstep(.25,.7,lum(textureLod(uSign,uLogo.xy+u*uLogo.zw,log2(max(wwPx*17.,1.))).rgb)*1.4)); }
+  Wr w=wear(Q,M,X.x,X.z,kc,M<4?mix(kc,vec3(.16),.35):C[1]*.3+.03,C);
+  vec3 n=N; float wet=smoothstep(.1,.8,N.y)*.8*(M>8?.3:1.), ao=X.y*(fr?1.:.4), rgh=w.r+.06-.12*wet; // 雨にぬれた肩や背中は、少し暗くつやが出る
+#ifndef LITE
+  if(M<8){ float k=wet*wwPatch(Q); w.c*=1.-.16*k; rgh+=.10*wet-.16*k; } wwDrop(w.h,rgh,Q,N.y*1.1-.1); n=wwBump(P,N,w.h*.0098);
+#endif
+  float nv=clamp(dot(n,V),0.,1.); vec3 alb=w.c*(1.-.22*wet)*(fr?1.:.5), col=shade(P,N,n,V,alb,clamp(rgh,.1,1.),.04,.12,w.m,g0,g1);
+  col=(col+irr(g0,g1,n)*alb*pow(1.-nv,3.)*1.3*w.s)*mix(1.,ao,.8);
+  if(uInfo.w>0.){ vec3 ir=.5+.5*cos(6.28318*(vec3(0.,.33,.67)+Q.z*.011-uEye.w*1.5)); col=col*mix(vec3(1.),.4+ir*1.5,uInfo.w*.7)+ir*uInfo.w*(.10+1.9*pow(1.-nv,2.4)); }
 ` + OUT + `}`;
 
   const PART_VS = (S, g) => S.HEAD + S.GRID(g) + `
@@ -230,12 +272,16 @@ void main(){
 }`;
 
   class Actors {
-    constructor(R) { (this.R = R), (this.gl = R.gl), (this.core = R.core); R.layers.push(this); }
+    constructor(R) {
+      (this.R = R), (this.gl = R.gl), (this.core = R.core), R.layers.push(this);
+      this.cloth = !!window.Wear && innerWidth >= 900 && !matchMedia("(pointer: coarse)").matches; // スマホは、服を描いた体のまま(軽くする)
+    }
     u8(p, n) { return new Uint8Array(this.core.x.memory.buffer, p, n); }
     f32(k, n) { return new Float32Array(this.core.x.memory.buffer, this.core.x.kt_ptr(k), n); }
     compile(np) {
       const gl = this.gl, S = KT.glsl, g = KT.GRID, q = { nprobe: np }, l = { nprobe: np, lite: true }, P_ = (n, v, f) => G.program(gl, v, f, n);
       this.pg = { skin: P_("skin", SKIN_VS(S, g), SKIN_FS(S, g, q)), skinL: P_("skinL", SKIN_VS(S, g), SKIN_FS(S, g, l)), part: P_("part", PART_VS(S, g), PART_FS(S, g, q)), partL: P_("partL", PART_VS(S, g), PART_FS(S, g, l)), clear: P_("clear", PART_VS(S, g), CLEAR_FS(S, g, q)), dot: P_("dot", DOT_VS(S, g), DOT_FS(S)) };
+      if (this.cloth) (this.pg.wear = P_("wear", WEAR_VS(S, g), WEAR_FS(S, g, q))), (this.pg.wearL = P_("wearL", WEAR_VS(S, g), WEAR_FS(S, g, l)));
     }
     async load(progress = () => {}) {
       const gl = this.gl, x = this.core.x, ver = this.R.ver, N = 1024, nm = MODELS.length;
@@ -269,7 +315,9 @@ void main(){
           gl.activeTexture(gl.TEXTURE15), gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tN), gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, k * 2 + h, 512, 512, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(n.buffer));
         }
         for (const i of [bc, hc, bn, hn, mk_, op, gs]) i?.close?.();
-        this.mesh(m, parseGlb(buf));
+        const g = parseGlb(buf), wd = k || !this.cloth ? null : await Wear.load();
+        if (wd) this.wear(m, g, wd);
+        this.mesh(m, g);
         progress(++done / nm);
       };
       await Promise.all(MODELS.map(one));
@@ -286,6 +334,32 @@ void main(){
       gl.bindVertexArray(this.vaoD), gl.bindBuffer(gl.ARRAY_BUFFER, this.vbP);
       for (let i = 0; i < 3; i++) gl.enableVertexAttribArray(i), gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, i * 16), gl.vertexAttribDivisor(i, 1);
       gl.bindVertexArray(null);
+    }
+    // 布の服: 服に隠れる体を切り落とし(Wear.skin)、服の点の並びを作る
+    wear(m, g, d) {
+      const gl = this.gl, { j, acc } = g, prs = j.meshes.flatMap((q) => q.primitives), A = prs[0].attributes, N = { position: ["POSITION", 3], normal: ["NORMAL", 3], uv: ["TEXCOORD_0", 2], joints: ["JOINTS_0", 4], weights: ["WEIGHTS_0", 4] }, at = {};
+      for (const k in N) at[k] = { a: acc(A[N[k][0]]), n: N[k][1] };
+      if (at.position.a.length !== d.nb * 3 || prs.some((q) => q.attributes.POSITION !== A.POSITION)) return; // ちがうモデルなら、何もしない
+      const r = Wear.skin(d, at, prs.map((q) => acc(q.indices))), sub = new Map(prs.map((q, i) => [q.indices, r.lists[i]]));
+      for (const k in N) sub.set(A[N[k][0]], r.at[k]);
+      g.acc = (i) => sub.get(i) || acc(i);
+      // 服: 場所(右ひざが上)・左ひざが上との差・2つの向き・骨・重み・型紙の場所・[部品, ふちからの距離, かげ, 伸び]。y が上・z が前にそろえる
+      const n = d.nv, K = 1 / d.K, b = new ArrayBuffer(n * 68), f = new Float32Array(b), i8 = new Int8Array(b), u8 = new Uint8Array(b);
+      for (let i = 0; i < n; i++) {
+        const o = i * 17, q = i * 68, e = i * 3, D = (c) => (d.b[e + c] - d.a[e + c]) * K;
+        (f[o] = d.a[e] * K), (f[o + 1] = d.a[e + 2] * K), (f[o + 2] = -d.a[e + 1] * K), (f[o + 3] = D(0)), (f[o + 4] = D(2)), (f[o + 5] = -D(1));
+        [d.n0, d.n1].forEach((v, c) => [v[e], v[e + 2], -v[e + 1]].forEach((w, k) => (i8[q + 24 + c * 4 + k] = Math.round(w * 127))));
+        for (let k = 0; k < 4; k++) (u8[q + 32 + k] = d.j[i * 4 + k]), (u8[q + 36 + k] = d.w[i * 4 + k]);
+        for (let k = 0; k < 3; k++) f[o + 10 + k] = d.q[e + k] * K;
+        (f[o + 13] = d.x[i * 4]), (f[o + 14] = d.x[i * 4 + 1] / 20), (f[o + 15] = d.x[i * 4 + 2] / 255), (f[o + 16] = d.x[i * 4 + 3] / 200 + 0.5);
+      }
+      const v = (m.wvao = gl.createVertexArray());
+      gl.bindVertexArray(v), gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()), gl.bufferData(gl.ARRAY_BUFFER, b, gl.STATIC_DRAW), gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()), gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d.ix, gl.STATIC_DRAW);
+      for (const [i, c, t, nm, o] of [[0, 3, gl.FLOAT, false, 0], [1, 3, gl.FLOAT, false, 12], [2, 3, gl.BYTE, true, 24], [3, 3, gl.BYTE, true, 28], [5, 4, gl.UNSIGNED_BYTE, true, 36], [10, 3, gl.FLOAT, false, 40], [11, 4, gl.FLOAT, false, 52]]) gl.enableVertexAttribArray(i), gl.vertexAttribPointer(i, c, t, nm, 68, o);
+      gl.enableVertexAttribArray(4), gl.vertexAttribIPointer(4, 4, gl.UNSIGNED_BYTE, 68, 32);
+      for (let i = 6; i < 10; i++) gl.enableVertexAttribArray(i), gl.vertexAttribDivisor(i, 1);
+      gl.bindVertexArray(null);
+      m.wn = d.ni;
     }
     // 人の形: 材質ごとの三角形を、1つの頂点の並びにまとめる
     mesh(m, { j, acc }) {
@@ -401,7 +475,7 @@ void main(){
           if (!n || !c) continue;
           const a2c = r < 8 && !mirror && (soft || this.rc[this.cr[this.cd[i + 1]] * 16 + 12] < 0);
           if (a2c) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-          gl.uniform4f(p.u.uInfo, RIGS[r], m.oi, r < 8 ? 1 : 0, r < 8 ? Math.min(1, this.rc[this.cr[this.cd[i + 1]] * 16 + 12] * 2) : 0) /* 無敵の光(+)・カメラに近すぎる選手をすかす量(-) */, gl.uniform4f(p.u.uMean, m.mean[0], m.mean[1], 0, 0);
+          gl.uniform4f(p.u.uInfo, RIGS[r], m.oi, r < 8 ? 1 : 0, r < 8 ? Math.min(1, this.rc[this.cr[this.cd[i + 1]] * 16 + 12] * 2) : 0) /* 無敵の光(+)・カメラに近すぎる選手をすかす量(-) */, gl.uniform4f(p.u.uMean, m.mean[0], m.mean[1], m.wn ? 1 : 0, 0);
           gl.bindVertexArray(m.vao), gl.bindBuffer(gl.ARRAY_BUFFER, this.vbC);
           gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 32, f), gl.vertexAttribPointer(7, 2, gl.FLOAT, false, 32, f + 16), gl.vertexAttribPointer(8, 4, gl.UNSIGNED_BYTE, true, 32, f + 24), gl.vertexAttribPointer(9, 4, gl.UNSIGNED_BYTE, true, 32, f + 28);
           gl.drawElementsInstanced(gl.TRIANGLES, c, gl.UNSIGNED_SHORT, soft ? m.solid * 2 : 0, n);
@@ -410,11 +484,29 @@ void main(){
       }
       gl.bindVertexArray(null);
     }
+    // 布の服(選手の1人ずつ。裏も描く)
+    drawWear(p, mirror) {
+      const gl = this.gl, m = MODELS[0], lin = (h) => [16, 8, 0].map((b) => (((h >> b) & 255) / 255) ** 2 * 0.86 + 0.004);
+      if (!p || !m.wn) return;
+      gl.useProgram(p.p), gl.bindVertexArray(m.wvao), gl.bindBuffer(gl.ARRAY_BUFFER, this.vbC), gl.disable(gl.CULL_FACE);
+      for (let i = 0; i < this.cd.length; i += 4) {
+        const r = this.cd[i], c = r < 8 && CLOTH[r], f = this.cd[i + 1] * 32, n = mirror ? this.cd[i + 2] : this.cd[i + 3];
+        if (!n || !c) continue;
+        const k = this.rc[this.cr[this.cd[i + 1]] * 16 + 12], a2c = !mirror && k < 0;
+        if (a2c) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+        gl.uniform4f(p.u.uInfo, 0, 0, 1, Math.min(1, k * 2)), gl.uniform1f(p.u.uWD, c[5]), gl.uniform3fv(p.u.uWC, [0, 0, 0, 0, 0, 0, ...c.slice(0, 5).flatMap(lin)]);
+        gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 32, f), gl.vertexAttribPointer(7, 2, gl.FLOAT, false, 32, f + 16), gl.vertexAttribPointer(8, 4, gl.UNSIGNED_BYTE, true, 32, f + 24), gl.vertexAttribPointer(9, 4, gl.UNSIGNED_BYTE, true, 32, f + 28);
+        gl.drawElementsInstanced(gl.TRIANGLES, m.wn, gl.UNSIGNED_SHORT, 0, n);
+        if (a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      }
+      gl.bindVertexArray(null);
+    }
     draw(R, pass) {
       if (!this.cd) return;
       const gl = this.gl, mir = pass === "mirror";
       gl.enable(gl.DEPTH_TEST), gl.depthFunc(gl.LEQUAL), gl.depthMask(true), gl.disable(gl.BLEND), gl.enable(gl.CULL_FACE), gl.cullFace(gl.BACK), gl.frontFace(mir ? gl.CW : gl.CCW);
       this.drawSkins(mir ? this.pg.skinL : this.pg.skin, mir);
+      this.drawWear(mir ? this.pg.wearL : this.pg.wear, mir);
       gl.disable(gl.CULL_FACE);
       const p = mir ? this.pg.partL : this.pg.part;
       gl.useProgram(p.p);

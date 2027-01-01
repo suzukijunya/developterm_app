@@ -16807,7 +16807,7 @@ ${C.fog_fragment}
     function mergeSkin(rc) {
       const THREE = T();
       const list = [];
-      rc.traverse((o) => o.isSkinnedMesh && list.push(o));
+      rc.traverse((o) => o.isSkinnedMesh && !o.userData.wear && list.push(o));
       if (!list.length) return;
       const f = list[0], g0 = f.geometry, par = f.parent, isHead = (m) => /head/i.test((m && m.name) || "");
       if (list.some((o) => o.parent !== par || Array.isArray(o.material) || !o.geometry.index || o.skeleton.bones.length !== f.skeleton.bones.length || o.skeleton.bones.some((b, i) => b !== f.skeleton.bones[i]))) return;
@@ -16901,7 +16901,7 @@ ${C.fog_fragment}
     function kitMask(m) {
       if (mask) return mask;
       let sk = null;
-      m.root.traverse((o) => !sk && o.isSkinnedMesh && (sk = o));
+      m.root.traverse((o) => !sk && o.isSkinnedMesh && !o.userData.wear && (sk = o));
       if (!sk || !lib.img || !lib.head) return null;
       const g = sk.geometry, uv = g.attributes.uv, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, idx = g.index;
       const mats = Array.isArray(sk.material) ? sk.material : [sk.material];
@@ -17090,15 +17090,19 @@ ${C.fog_fragment}
       await prep();
       const m = master(d.bike);
       if (!m) return null;
-      kitMask(m);
       const obj = lib.clone(m.root);
+      // 服(js/wear.js の、別の布): 体と同じ骨の入れ物を使う(骨の行列の絵を、1人に1枚だけにする)
+      let wear = null, skin = null;
+      obj.traverse((o) => o.isSkinnedMesh && (o.userData.wear ? (wear = o) : (skin ||= o)));
+      if (wear && skin) wear.bind(skin.skeleton, wear.bindMatrix), (wear.customDepthMaterial = Wear.depth(T()));
+      else kitMask(m);
       const inner = obj.getObjectByName("cpuInner");
       const bones = m.bones.map((b) => obj.getObjectByName(b.name));
       const helmet = obj.getObjectByName("helmet"), glasses = obj.getObjectByName("glasses"), rigC = obj.getObjectByName("cpuRig");
       if (!inner || bones.some((b) => !b) || !helmet || !glasses || !rigC) return null;
       const cranks = [], pedals = [], spins = [];
       // 選手ごとの材質(フレームの塗装・ヘルメット・服の絵の体)。同じ見た目どうし(やり直したレース・アシスト列車の3人)は使い回す
-      const key = [d.bike, d.kit, d.acc, d.frame, d.shoe, d.shorts].join("|");
+      const key = [d.bike, d.kit, d.acc, d.frame, d.shoe, d.shorts, d.design, d.cover, d.sock].join("|");
       let lk = looks.get(key);
       if (!lk) {
         lk = { paint: new Map(), helmet: null, body: new Map() };
@@ -17127,7 +17131,14 @@ ${C.fog_fragment}
       }
       helmet.material = lk.helmet;
       // 体と顔(えりもと): ジャージ・グローブ・シューズの色を変えた絵
-      if (lk.tex === undefined) lk.tex = kitTex(d);
+      if (wear) {
+        if (!lk.wear) {
+          const on = (x, e) => (x != null ? x : e), m0 = wear.material;
+          lk.wear = Wear.material(T(), { kit: d.kit, acc: d.acc, shorts: on(d.shorts, 0x16171a), cover: on(d.cover, d.kit), glove: 0x1b1c20, sock: on(d.sock, 0xf0f1f3), shoe: on(d.shoe, 0xf2f2f2), design: d.design || 1 });
+          lk.wear.envMapIntensity = m0.envMapIntensity;
+        }
+        wear.material = lk.wear;
+      } else if (lk.tex === undefined) lk.tex = kitTex(d);
       if (lk.tex)
         rigC.traverse((o) => {
           if (!o.isSkinnedMesh) return;
@@ -18058,6 +18069,7 @@ void main() {
   })();
   // 雨の夜: 「夜」の仲間。窓・街灯・写真の暗さなどは夜と同じ(timeMode は "night")で、空と空気の色・ぬれた道・雨つぶだけが違う(js/wet.js と js/post.js)
   let rainy = timeMode === "rain";
+  if (window.Wear) (Wear.WET.value = rainy ? 1 : 0), (Wear.off = innerWidth < 900 || (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)); // スマホは、服を描いた体のまま(軽くする)
   if (rainy) timeMode = "night";
   const todKey = () => (rainy ? "rain" : timeMode);
   // ---------- 本格的な映り込み: 自分のまわりの景色を、6方向ぶん撮って「映り込み用の絵」にする ----------
@@ -18969,6 +18981,7 @@ void main() {
     // 異世界のコース: 光と空は、そのワールドのもの(暗い世界なので、明かりなどは「夜」の扱い)。選んだ時間帯の保存は変えない
     const wl = WD ? World.look() : null;
     rainy = !wl && m === "rain";
+    if (window.Wear) Wear.WET.value = rainy ? 1 : 0; // 選手の服も、ぬれた色とつやに
     if (wl || rainy) m = "night";
     if (!wl) Crowd.rain(rainy, () => Traffic.redress()); // 雨の日は、歩く人が傘をさす
     lampTime(TIMES[m] ? m : "day");
